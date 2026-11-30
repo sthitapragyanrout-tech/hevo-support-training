@@ -275,3 +275,35 @@ def _walk(node):
     yield node
     for child in node["children"]:
         yield from _walk(child)
+
+
+class TestVideoLinks:
+    """A video row's link becomes a playable YouTube or Drive video, as on the Studio Link tab."""
+
+    VIDEOS = (
+        "Module,Lesson,Activity,Type,URL\n"
+        "M,L,Intro,Video,https://www.youtube.com/watch?v=Dg1U-jwVUrg\n"
+        ",,Demo,Video,https://drive.google.com/file/d/1TO2CP24qAGBd8f4CLv2cI0t956VT-GwO/view\n"
+    )
+
+    def test_youtube_and_drive_links_are_configured_and_publishable(self, trainer_client, course):
+        response = upload(trainer_client, "import-commit", course["id"], csv_file(self.VIDEOS))
+        assert response.status_code == 201
+        configs = {
+            a.title: a.config
+            for a in Activity.objects.filter(content_node__course_version__course_id=course["id"])
+        }
+        assert configs["Intro"]["source"] == "youtube"
+        assert configs["Intro"]["youtube_url"].endswith("Dg1U-jwVUrg")
+        assert configs["Demo"]["source"] == "drive"
+        assert "video_asset_ref" not in configs["Intro"]
+        draft = Course.objects.get(pk=course["id"]).versions.get()
+        assert not [i for i in services.publish_checklist(draft) if "needs setup" in i.message]
+
+    def test_any_other_video_link_is_an_error_naming_the_row(self):
+        plan = plan_for("Module,Lesson,Activity,Type,URL\nM,L,V,Video,https://vimeo.com/123\n")
+        assert plan.errors and plan.errors[0].row == 2
+        assert "YouTube or Google Drive" in plan.errors[0].message
+
+    def test_a_video_without_a_link_still_imports_for_an_upload_later(self):
+        assert not plan_for("Module,Lesson,Activity,Type\nM,L,V,Video\n").errors

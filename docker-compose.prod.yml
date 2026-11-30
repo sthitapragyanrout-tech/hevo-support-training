@@ -7,8 +7,10 @@
 # host, and nginx in front serving the built frontend.
 
 x-app: &app
+  # Each app service builds from ./backend. No shared image name: several services tagging the
+  # same name made `up --build` fail with "image already exists". Docker's layer cache makes the
+  # repeat builds near-instant.
   build: ./backend
-  image: hevo-training-backend
   restart: unless-stopped
   env_file:
     - .env.prod

@@ -36,3 +36,6 @@ backend/.celery-broker/
 deploy/nginx/certs/*
 !deploy/nginx/certs/.gitkeep
 backups/
+
+# Course import sheets: internal links (Google Docs, Confluence) — never commit to this public repo
+course-imports/

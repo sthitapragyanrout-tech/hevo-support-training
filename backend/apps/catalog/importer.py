@@ -23,7 +23,7 @@ from typing import Any
 
 from django.db import transaction
 
-from apps.activities import registry
+from apps.activities import registry, video
 
 from . import services
 from .models import ContentNode, CourseVersion
@@ -76,10 +76,10 @@ TYPE_ALIASES: dict[str, str] = {
     "bot": "bot_sim",
 }
 
-# The config key a spreadsheet URL populates, per activity type.
+# The config key a spreadsheet URL populates, per activity type. (Video links are handled
+# by `_video_config`: a YouTube or Google Drive link, as on the Studio Link tab.)
 URL_CONFIG_KEY: dict[str, str] = {
     "reading": "source_url",
-    "video": "video_asset_ref",
 }
 
 FALSE_WORDS = {"n", "no", "false", "0", "optional"}
@@ -337,6 +337,16 @@ def build_plan(headers: list[str], rows: list[list[str]], mapping: dict[str, str
                     )
                 )
                 continue
+            url = cell(row, "url")
+            if type_key == "video" and url and _video_config(url) is None:
+                plan.errors.append(
+                    Message(
+                        number,
+                        "A video link must be a YouTube or Google Drive link "
+                        "(upload other videos in Studio instead).",
+                    )
+                )
+                continue
             points_raw = cell(row, "points")
             points = _parse_minutes(points_raw) if points_raw else 0
             if points is None:
@@ -346,7 +356,7 @@ def build_plan(headers: list[str], rows: list[list[str]], mapping: dict[str, str
                 PlanActivity(
                     activity_type=type_key,
                     title=activity_title,
-                    url=cell(row, "url"),
+                    url=url,
                     required=_parse_required(cell(row, "required")),
                     points=points,
                     row=number,
@@ -366,6 +376,15 @@ def _parse_minutes(raw: str) -> int | None:
 def _parse_required(raw: str) -> bool:
     """Blank or anything but an explicit no means required."""
     return raw.strip().lower() not in FALSE_WORDS
+
+
+def _video_config(url: str) -> dict[str, str] | None:
+    """The video settings for a YouTube or Google Drive link; None for anything else."""
+    if video.youtube_id(url):
+        return {"source": video.YOUTUBE, "youtube_url": url}
+    if video.drive_id(url):
+        return {"source": video.DRIVE, "drive_url": url}
+    return None
 
 
 def _resolve_type(raw: str) -> str | None:
@@ -422,6 +441,8 @@ def _write_activity(node: ContentNode, activity: PlanActivity) -> None:
     url_key = URL_CONFIG_KEY.get(activity.activity_type)
     if url_key and activity.url:
         config[url_key] = activity.url
+    if activity.activity_type == "video" and activity.url:
+        config.update(_video_config(activity.url) or {})
     services.add_activity(
         node,
         activity_type=activity.activity_type,
