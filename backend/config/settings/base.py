@@ -35,6 +35,11 @@ ENABLE_DJANGO_ADMIN = env.bool("ENABLE_DJANGO_ADMIN", default=True)
 # use anything else. Off by default while accounts are being set up and tested;
 # the flag is still recorded and the voluntary "Change password" screen still works.
 ENFORCE_PASSWORD_CHANGE = env.bool("ENFORCE_PASSWORD_CHANGE", default=False)
+
+# Debug Lab, the separate simulation app served next to this one (DEPLOY.md, "Debug Lab").
+# When set ("/debug-lab/" when it runs here, or its full address on another server), everyone
+# signed in sees it in the navigation. Empty = hidden.
+DEBUG_LAB_URL = env.str("DEBUG_LAB_URL", default="")
 ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=["localhost", "127.0.0.1"])
 
 INSTALLED_APPS = [

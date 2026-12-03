@@ -19,6 +19,20 @@ $COMPOSE exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -
 $COMPOSE run --rm --no-deps -T -v "$(pwd)/backups:/backups" --entrypoint sh web \
   -c "tar -czf /backups/media-$STAMP.tar.gz -C /var/media ."
 
+EXTRA=""
+# Debug Lab, if it's running: a consistent copy of its SQLite file (SQLite's own backup, safe
+# while the app writes) plus its screenshots, as one tarball.
+if [ -n "$($COMPOSE ps --status running -q debug-lab 2>/dev/null)" ]; then
+  $COMPOSE exec -T debug-lab sh -c '
+    set -e
+    rm -rf /tmp/bk && mkdir -p /tmp/bk
+    python -c "import sqlite3; s = sqlite3.connect(\"/data/sim.sqlite3\"); d = sqlite3.connect(\"/tmp/bk/sim.sqlite3\"); s.backup(d); d.close()"
+    tar -czf - -C /tmp/bk sim.sqlite3 -C /data uploads
+    rm -rf /tmp/bk' > "backups/debuglab-$STAMP.tar.gz"
+  EXTRA=" debuglab-$STAMP.tar.gz"
+fi
+
 find backups -name 'db-*.dump' -mtime +"$KEEP_DAYS" -delete
 find backups -name 'media-*.tar.gz' -mtime +"$KEEP_DAYS" -delete
-echo "$(date -u) backup ok: db-$STAMP.dump media-$STAMP.tar.gz"
+find backups -name 'debuglab-*.tar.gz' -mtime +"$KEEP_DAYS" -delete
+echo "$(date -u) backup ok: db-$STAMP.dump media-$STAMP.tar.gz$EXTRA"

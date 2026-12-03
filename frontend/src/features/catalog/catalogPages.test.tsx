@@ -58,6 +58,26 @@ describe('My courses', () => {
   })
 })
 
+describe('Debug Lab link', () => {
+  it('appears in the navigation when the server says where Debug Lab is, in a new tab', async () => {
+    mockApi({ user: { debug_lab_url: '/debug-lab/' } })
+    renderAt('/')
+    const nav = await screen.findByRole('navigation', { name: 'Main' })
+    const link = await within(nav).findByRole('link', { name: /Debug Lab/ })
+    expect(link).toHaveAttribute('href', '/debug-lab/')
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link).toHaveAccessibleName('Debug Lab (opens in a new tab)')
+  })
+
+  it('is hidden when Debug Lab is not set up here', async () => {
+    mockApi()
+    renderAt('/')
+    const nav = await screen.findByRole('navigation', { name: 'Main' })
+    await within(nav).findByRole('link', { name: 'My courses' })
+    expect(within(nav).queryByRole('link', { name: /Debug Lab/ })).not.toBeInTheDocument()
+  })
+})
+
 describe('Course landing', () => {
   it('shows outcomes, a derived "Includes" fact and the module journey', async () => {
     mockApi()

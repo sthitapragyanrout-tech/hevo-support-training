@@ -12,6 +12,8 @@ export interface User {
   /** Actions the server says this user may perform (from `can()`), e.g.
    * "catalog.author_content". Drives which UI is shown; the server still enforces. */
   capabilities: string[]
+  /** Where Debug Lab (the separate simulation app) is served; empty when it isn't set up. */
+  debug_lab_url?: string
 }
 
 interface SessionResponse {

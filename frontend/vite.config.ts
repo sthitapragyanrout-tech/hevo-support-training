@@ -1,10 +1,23 @@
 /// <reference types="vitest/config" />
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { defineConfig, type ProxyOptions } from 'vite'
 
 // Where the Django API lives in dev (override with API_TARGET to point the SPA
 // at another backend, e.g. a throwaway one for end-to-end checks).
 const apiTarget = process.env.API_TARGET ?? 'http://127.0.0.1:8000'
+
+// Debug Lab, if running locally (e.g. DEBUG_LAB_TARGET=http://127.0.0.1:8090). Mirrors the nginx
+// route in deploy/nginx/common.inc: strip /debug-lab and pass it on as X-Forwarded-Prefix.
+const debugLabTarget = process.env.DEBUG_LAB_TARGET
+const debugLabProxy: Record<string, ProxyOptions> = debugLabTarget
+  ? {
+      '/debug-lab': {
+        target: debugLabTarget,
+        rewrite: (path: string) => path.replace(/^\/debug-lab/, '') || '/',
+        headers: { 'X-Forwarded-Prefix': '/debug-lab' },
+      },
+    }
+  : {}
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -29,6 +42,7 @@ export default defineConfig({
         target: apiTarget,
         changeOrigin: true,
       },
+      ...debugLabProxy,
     },
   },
   test: {

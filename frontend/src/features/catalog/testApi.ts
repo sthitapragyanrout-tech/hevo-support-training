@@ -38,7 +38,7 @@ interface Options {
   /** Force a failure (status + detail) for `METHOD /path` calls. */
   fail?: Record<string, { status: number; detail: string }>
   courseStatus?: number
-  user?: { capabilities: string[] }
+  user?: { capabilities?: string[]; debug_lab_url?: string }
   /** Make the sample quiz (activity 2) required, so it gates lesson 3. */
   quizRequired?: boolean
   /** The quiz's answer key (one list of correct choices per question) and

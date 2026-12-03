@@ -143,3 +143,15 @@ class TestEnforcementSwitch:
     def test_the_voluntary_screen_works_either_way(self, client, ann, settings):
         client.force_login(ann)
         assert change(client).status_code == 200
+
+
+def test_the_session_says_where_debug_lab_is_only_when_it_is_set_up(client, ann, settings):
+    client.force_login(ann)
+
+    def url():
+        return client.get(reverse("accounts_api:session")).json()["user"]["debug_lab_url"]
+
+    settings.DEBUG_LAB_URL = ""
+    assert url() == ""
+    settings.DEBUG_LAB_URL = "/debug-lab/"
+    assert url() == "/debug-lab/"

@@ -86,6 +86,59 @@ there, remove the `postgres` service and its `depends_on` entries from
 `docker-compose.prod.yml`, and set `DATABASE_URL: postgres://user:pass@host:5432/dbname` in the
 `x-app` environment block instead of the line built from `POSTGRES_*`.
 
+## Debug Lab (optional)
+
+Debug Lab is a separate Flask app, in its own private repo, where interns build Hevo pipelines on
+practice databases and investigate the incidents that break them. It keeps its own sign-in
+(intern sign-up, plus a trainer login at `<its address>/admin/login`) and its own data (a SQLite
+file and screenshots). It never reads this app's database.
+
+It needs to reach the practice databases, so it runs wherever those are reachable:
+
+- **On another server** (one inside the practice databases' network): it's set up there with
+  its own files. Here, only add its address to `.env.prod`, e.g.
+  `DEBUG_LAB_URL=http://<that server>/training/`, and restart `web`. "Debug Lab" then appears
+  in everyone's navigation and opens it in a new tab.
+- **On this server**, as one more container served at `/debug-lab/`, if this server can reach
+  the practice databases. Steps below.
+
+**Turn it on here** (with `P="docker compose -f docker-compose.prod.yml --env-file .env.prod"`):
+
+1. Check out its repo next to this one (so `../debug-lab` from here), with a read-only deploy
+   key. Use another path by setting `DEBUG_LAB_DIR` in `.env.prod`.
+2. Create `.env.debuglab` in this folder (same place as `.env.prod`, never committed) from
+   Debug Lab's own `.env.example`. At least set `SECRET_KEY` (two workers share sessions, so it
+   must be set), `ADMIN_USERNAME` with `ADMIN_PASSWORD_HASH`, `SIGNUP_CODE` (otherwise anyone who
+   can open the site can sign up), and `PUBLIC_BASE_URL=http://<server>/debug-lab` (Hevo calls
+   the mock REST API there). `DATABASE`, `UPLOAD_DIR`, `HOST` and `PORT` are set by the
+   container; leave them out. `chmod 600 .env.debuglab`.
+3. In `.env.prod` add `COMPOSE_PROFILES=debuglab` and `DEBUG_LAB_URL=/debug-lab/`.
+4. Build and start it: `$P build debug-lab && $P up -d`, then `$P restart nginx` (nginx reads
+   its `/debug-lab/` route at start).
+5. Check: `curl localhost:<port>/debug-lab/health` returns `{"ok": true}`.
+
+**Update it** after its repo changes: `git -C ../debug-lab pull`, then
+`$P build debug-lab && $P up -d debug-lab`. Its data volume is kept.
+
+**What it needs from the network** (wherever it runs):
+
+- **Outbound** to the practice databases (MySQL 3306, PostgreSQL 5432, SQL Server 1433,
+  MongoDB 27017), to Hevo's API and to Snowflake (HTTPS).
+- **Inbound** to its `/mock/` path from Hevo's region IPs (shown on Hevo's source pages), for
+  the REST API exercises. If the site is limited to the VPN, those IPs still need access.
+- Interns type database admin passwords into it, so **serve it over HTTPS or the VPN only**
+  before real interns use it.
+
+Here, it's limited to 400 MB memory and half a CPU, matching its own systemd unit. `backup.sh`
+adds `debuglab-<time>.tar.gz` (a consistent copy of the SQLite file plus the screenshots) while
+it runs. To restore, stop `debug-lab`, put both back into the volume, start it. Its AI review
+sends write-ups and screenshots to Anthropic; leave `ANTHROPIC_API_KEY` empty until a company
+key is approved. Without `COMPOSE_PROFILES=debuglab` nothing about it runs here, and
+`/debug-lab/` answers 502.
+
+Needs Docker Compose 2.24 or newer (`docker compose version`), for the optional
+`.env.debuglab`.
+
 ## Updating to a new version
 
 ```bash
