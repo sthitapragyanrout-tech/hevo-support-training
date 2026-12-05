@@ -710,6 +710,13 @@ describe('Quiz editor', () => {
     expect(patches(calls)).toContainEqual({ max_attempts: 5 })
   })
 
+  it('turns exam mode on, saved in the quiz settings', async () => {
+    const calls = await open()
+    fireEvent.click(await screen.findByLabelText(/Exam mode/))
+    await waitFor(() => expect(patches(calls)).toHaveLength(1))
+    expect(patches(calls)[0]).toEqual({ config: expect.objectContaining({ exam_mode: true }) })
+  })
+
   it('refuses a pass mark that is not a percentage, without calling the server', async () => {
     const calls = await open()
     const pass = await screen.findByLabelText('Pass mark (%)')

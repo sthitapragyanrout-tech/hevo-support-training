@@ -48,6 +48,18 @@ export interface AttemptRow {
   total: number
   passed: boolean
   submitted_at: string
+  /** Exam-mode quizzes, and only for people allowed to see it (the server leaves it out otherwise). */
+  integrity?: QuizIntegrity
+}
+
+/** How often the learner left an exam-mode quiz while taking it. `left_count` null: not reported.
+ * A "tab" trip hid the page (another tab, minimised); a "window" trip only took focus elsewhere. */
+export interface QuizIntegrity {
+  left_count: number | null
+  away_seconds: number | null
+  tab_switches: number | null
+  window_switches: number | null
+  trips: { kind: 'tab' | 'window'; seconds: number; question: number | null }[]
 }
 
 export type ActivityStatus = 'not_started' | 'started' | 'completed' | 'exhausted'
@@ -65,6 +77,8 @@ export interface LearnerActivity {
   awaiting_review?: boolean
   best_score: number | null
   attempts: AttemptRow[]
+  /** The attempt still waiting for marks, when it was in exam mode (same visibility as `integrity`). */
+  awaiting_integrity?: QuizIntegrity & { number: number }
   max_attempts: number
   /** Mentor-rated simulations only: where the learner's work stands, for a trainer. */
   rated?: RatedOverview | null

@@ -46,6 +46,7 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
         "accounts.manage_roles",
         "progress.view_results",
         "progress.manage_attempts",
+        "progress.view_integrity",
         "audit.view_audit",
         "manual_sim.rate_submissions",
         "manual_sim.manage_reviews",
@@ -64,6 +65,7 @@ KNOWN_ACTIONS: tuple[str, ...] = (
     "accounts.manage_roles",
     "progress.view_results",
     "progress.manage_attempts",
+    "progress.view_integrity",
     "audit.view_audit",
     "manual_sim.rate_submissions",
     "manual_sim.manage_reviews",
@@ -90,6 +92,10 @@ ACTION_LABELS: dict[str, tuple[str, str]] = {
     "progress.manage_attempts": (
         "Reset quiz attempts",
         "Let a learner retake a quiz by clearing their attempts.",
+    ),
+    "progress.view_integrity": (
+        "View quiz integrity",
+        "See how often a learner left an exam-mode quiz (switched tab or window) while taking it.",
     ),
     "audit.view_audit": ("View the audit log", "See who changed what in the console."),
     "manual_sim.rate_submissions": (

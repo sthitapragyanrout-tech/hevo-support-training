@@ -76,6 +76,7 @@ def submit(
     auto_possible: int,
     choice_results: list[bool | None],
     now,
+    integrity: dict | None = None,
 ) -> QuizReview:
     """Park a quiz attempt for marking. Called from `progress.submit_attempt` inside its
     transaction, with the learner's progress row already locked, so two quick submits can't both
@@ -89,6 +90,7 @@ def submit(
         auto_earned=auto_earned,
         auto_possible=auto_possible,
         choice_results=choice_results,
+        **(integrity or {}),
         submitted_at=now,
         review_due_at=now + timedelta(hours=cfg.review_hours(activity.config)),
         assigned_mentor=mentor,
@@ -243,6 +245,13 @@ def rate(rater, review_id: int, marks, comments=None, overall=None, *, now=None)
         passed=passed,
         now=now,
         completes=passed,
+        # Exam mode travels from the waiting review onto the attempt it becomes.
+        integrity={
+            "exam_mode": review.exam_mode,
+            "left_count": review.left_count,
+            "away_seconds": review.away_seconds,
+            "away_trips": review.away_trips,
+        },
     )
     review.attempt = ActivityAttempt.objects.get(user=learner, activity=activity, number=taken + 1)
     for index, question in written_questions(config):

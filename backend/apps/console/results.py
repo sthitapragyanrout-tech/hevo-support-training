@@ -11,6 +11,7 @@ from rest_framework import status
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from apps.accounts.rbac import can
 from apps.audit import services as audit
 from apps.catalog.models import Activity
 from apps.certification import services as cert_services
@@ -24,6 +25,9 @@ User = get_user_model()
 
 VIEW_RESULTS = "progress.view_results"
 MANAGE_ATTEMPTS = "progress.manage_attempts"
+# How often a learner left an exam-mode quiz. Admin-only by default, and enforced here: without it
+# the fields are simply absent from the response.
+VIEW_INTEGRITY = "progress.view_integrity"
 
 
 class ResultCoursesView(ConsoleView):
@@ -57,7 +61,7 @@ class LearnerDetailView(ConsoleView):
 
     def get(self, request: Request, user_id: int) -> Response:
         user = get_object_or_404(User, pk=user_id)
-        detail = reporting.learner_detail(user)
+        detail = reporting.learner_detail(user, include_integrity=can(request.user, VIEW_INTEGRITY))
         # The courses they are on now, each at the version they are pinned to, with the same
         # summary as their own My progress page (plus what only staff see: mentor scores and the
         # breakdown of the course score).
@@ -241,10 +245,18 @@ class ResultsExportView(ConsoleView):
         "Type",
         "Score out of 5",
     ]
+    # Only for people holding `progress.view_integrity`.
+    INTEGRITY_HEADER = [
+        "Switched tab (times)",
+        "Clicked into another window (times)",
+        "Time away (min)",
+        "Questions open when leaving",
+    ]
 
     def get(self, request: Request) -> StreamingHttpResponse:
         course_id = optional_int(request.query_params.get("course"))
-        rows = list(reporting.export_rows(course_id))
+        integrity = can(request.user, VIEW_INTEGRITY)
+        rows = list(reporting.export_rows(course_id, include_integrity=integrity))
         audit.record(
             request,
             "results.export",
@@ -254,7 +266,8 @@ class ResultsExportView(ConsoleView):
             changes={"rows": len(rows)},
         )
         writer = csv.writer(_Echo())
-        stream = (writer.writerow(r) for r in [self.HEADER, *rows])
+        header = [*self.HEADER, *(self.INTEGRITY_HEADER if integrity else [])]
+        stream = (writer.writerow(r) for r in [header, *rows])
         response = StreamingHttpResponse(stream, content_type="text/csv")
         response["Content-Disposition"] = 'attachment; filename="results.csv"'
         return response

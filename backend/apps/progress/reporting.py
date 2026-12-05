@@ -205,21 +205,49 @@ def _course_title(version: CourseVersion) -> str:
     return version.root_node.title if version.root_node else version.course.slug
 
 
-def attempt_rows(user, activity: Activity) -> list[dict[str, Any]]:
+def integrity_of(row) -> dict[str, Any] | None:
+    """The exam-mode record of an attempt or waiting review, or None when it wasn't in exam mode.
+    Only for callers holding `progress.view_integrity`: never put this in a learner's or mentor's
+    payload."""
+    if not row.exam_mode:
+        return None
+    if row.left_count is None:  # in exam mode, but the browser didn't report
+        return {
+            "left_count": None,
+            "away_seconds": None,
+            "tab_switches": None,
+            "window_switches": None,
+            "trips": [],
+        }
+    trips = [t for t in (row.away_trips or []) if isinstance(t, dict)]
+    return {
+        "left_count": row.left_count,
+        "away_seconds": row.away_seconds,
+        "tab_switches": sum(1 for t in trips if t.get("kind") == "tab"),
+        "window_switches": sum(1 for t in trips if t.get("kind") == "window"),
+        "trips": trips,
+    }
+
+
+def attempt_rows(
+    user, activity: Activity, *, include_integrity: bool = False
+) -> list[dict[str, Any]]:
     rows = []
     for a in ActivityAttempt.objects.filter(user=user, activity=activity).order_by("number"):
         # Points, not questions, once a quiz has written ones (a bool is one point).
         earned, possible = quiz.tally(a.details)
-        rows.append(
-            {
-                "number": a.number,
-                "score": a.score,
-                "correct": earned,
-                "total": possible,
-                "passed": a.passed,
-                "submitted_at": a.submitted_at.isoformat(),
-            }
-        )
+        item: dict[str, Any] = {
+            "number": a.number,
+            "score": a.score,
+            "correct": earned,
+            "total": possible,
+            "passed": a.passed,
+            "submitted_at": a.submitted_at.isoformat(),
+        }
+        record = integrity_of(a) if include_integrity else None
+        if record is not None:
+            item["integrity"] = record
+        rows.append(item)
     return rows
 
 
@@ -301,7 +329,7 @@ def watch_row(watch: VideoWatch | None, activity: Activity) -> dict[str, Any] | 
     }
 
 
-def learner_detail(user) -> dict[str, Any]:
+def learner_detail(user, *, include_integrity: bool = False) -> dict[str, Any]:
     """One learner: for each course they've touched, lessons done and every
     completable activity with its state and (for quizzes) every attempt."""
     progress_by_activity = {
@@ -326,11 +354,11 @@ def learner_detail(user) -> dict[str, Any]:
     )
     watches = {w.activity_id: w for w in VideoWatch.objects.filter(user=user)}
     # Quiz attempts whose written answers are waiting for marks.
-    waiting_marks = set(
-        QuizReview.objects.filter(user=user, state=QuizReview.State.SUBMITTED).values_list(
-            "activity_id", flat=True
-        )
-    )
+    waiting_reviews = {
+        r.activity_id: r
+        for r in QuizReview.objects.filter(user=user, state=QuizReview.State.SUBMITTED)
+    }
+    waiting_marks = set(waiting_reviews)
     sims = sim_rows(user)
     rated = rated_rows(user)
     courses = []
@@ -362,28 +390,32 @@ def learner_detail(user) -> dict[str, Any]:
                 continue
             row = progress_by_activity.get(activity.id)
             scored = activity.activity_type in SCORED_TYPES
-            attempts = attempt_rows(user, activity) if scored else []
-            activities.append(
-                {
-                    "id": activity.id,
-                    "title": activity.title,
-                    "type": activity.activity_type,
-                    "lesson": _lesson_title(activity),
-                    "lesson_id": _lesson_id(activity),
-                    "required": activity.is_required,
-                    "state": row.state if row else "not_started",
-                    "scored": scored,
-                    "awaiting_review": activity.id in waiting_marks,
-                    "best_score": max((a["score"] for a in attempts), default=None),
-                    "attempts": attempts,
-                    "max_attempts": activity.max_attempts,
-                    "watch": watch_row(watches.get(activity.id), activity),
-                    "sim": _sim_for(sims, activity),
-                    "rated": rated.get(activity.id)
-                    if activity.activity_type == "manual_sim"
-                    else None,
-                }
+            attempts = (
+                attempt_rows(user, activity, include_integrity=include_integrity) if scored else []
             )
+            entry: dict[str, Any] = {
+                "id": activity.id,
+                "title": activity.title,
+                "type": activity.activity_type,
+                "lesson": _lesson_title(activity),
+                "lesson_id": _lesson_id(activity),
+                "required": activity.is_required,
+                "state": row.state if row else "not_started",
+                "scored": scored,
+                "awaiting_review": activity.id in waiting_marks,
+                "best_score": max((a["score"] for a in attempts), default=None),
+                "attempts": attempts,
+                "max_attempts": activity.max_attempts,
+                "watch": watch_row(watches.get(activity.id), activity),
+                "sim": _sim_for(sims, activity),
+                "rated": rated.get(activity.id) if activity.activity_type == "manual_sim" else None,
+            }
+            waiting = waiting_reviews.get(activity.id)
+            if include_integrity and waiting is not None:
+                record = integrity_of(waiting)
+                if record is not None:
+                    entry["awaiting_integrity"] = {"number": waiting.attempt_no, **record}
+            activities.append(entry)
         courses.append(
             {
                 "course_id": version.course_id,
@@ -510,9 +542,31 @@ def quiz_detail(activity: Activity) -> dict[str, Any]:
     }
 
 
-def export_rows(course_id: int | None = None):
+INTEGRITY_COLUMNS = 4
+
+
+def _integrity_cells(row) -> list[Any]:
+    """The exam-mode columns: tab switches, clicks into another window, minutes away, and the
+    questions open when the learner left. Blank when the attempt wasn't in exam mode; "Not
+    reported" when it was but the browser sent nothing."""
+    record = integrity_of(row)
+    if record is None:
+        return [""] * INTEGRITY_COLUMNS
+    if record["left_count"] is None:
+        return ["Not reported", "", "", ""]
+    questions = sorted({t["question"] for t in record["trips"] if t.get("question")})
+    return [
+        record["tab_switches"],
+        record["window_switches"],
+        round((record["away_seconds"] or 0) / 60, 1),
+        ", ".join(f"Q{q}" for q in questions),
+    ]
+
+
+def export_rows(course_id: int | None = None, *, include_integrity: bool = False):
     """One row per attempt (quizzes, practice tickets, mentor ratings): the spreadsheet a manager
-    asks for."""
+    asks for. `include_integrity` (callers holding `progress.view_integrity` only) adds the two
+    exam-mode columns."""
     attempts = ActivityAttempt.objects.select_related(
         "user",
         "activity__content_node__course_version__root_node",
@@ -540,6 +594,7 @@ def export_rows(course_id: int | None = None):
             a.submitted_at.isoformat(),
             {"bot_sim": "Practice ticket", "manual_sim": "Mentor-rated"}.get(kind, "Quiz"),
             round(a.score * 5, 2) if scored_out_of_five else "",
+            *(_integrity_cells(a) if include_integrity else []),
         ]
     # Quiz attempts whose written answers are still waiting for marks have no score yet; say so
     # rather than listing them as "Not passed".
@@ -565,4 +620,5 @@ def export_rows(course_id: int | None = None):
             r.submitted_at.isoformat(),
             "Quiz",
             "",
+            *(_integrity_cells(r) if include_integrity else []),
         ]

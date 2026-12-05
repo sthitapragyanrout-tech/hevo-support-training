@@ -457,22 +457,40 @@ export const notificationsApi = {
   readAll: () => request<{ unread_count: number }>(notifications('read-all/'), { method: 'POST' }),
 }
 
+/** One time the learner left a quiz with copy and paste turned off: "tab" when the page was
+ * hidden (another tab, minimised), "window" when it stayed visible but lost focus. */
+export interface AwayTrip {
+  kind: 'tab' | 'window'
+  ms: number
+  /** The 1-based number of the question on screen. */
+  question: number
+}
+
+/** Sent with an attempt at a quiz with copy and paste turned off. */
+export interface AttemptSession {
+  trips: AwayTrip[]
+}
+
 export const progressApi = {
   summary: () => request<{ courses: ProgressCourse[] }>(progress('summary/')),
   course: (versionId: number | string) =>
     request<CourseProgressPayload>(progress(`courses/${versionId}/`)),
-  startActivity: (id: number) =>
-    request<{ state: ActivityState }>(progress(`activities/${id}/start/`), { method: 'POST' }),
+  /** `attempt`: a quiz attempt is beginning (the server notes its settings until submit). */
+  startActivity: (id: number, opts: { attempt?: boolean } = {}) =>
+    request<{ state: ActivityState }>(progress(`activities/${id}/start/`), {
+      method: 'POST',
+      ...(opts.attempt ? { body: JSON.stringify({ attempt: true }) } : {}),
+    }),
   completeActivity: (id: number) =>
     request<{ state: ActivityState }>(progress(`activities/${id}/complete/`), { method: 'POST' }),
   uncompleteActivity: (id: number) =>
     request<{ state: ActivityState | null }>(progress(`activities/${id}/complete/`), {
       method: 'DELETE',
     }),
-  submitAttempt: (id: number, answers: Answer[]) =>
+  submitAttempt: (id: number, answers: Answer[], session?: AttemptSession) =>
     request<AttemptResult>(progress(`activities/${id}/attempts/`), {
       method: 'POST',
-      body: JSON.stringify({ answers }),
+      body: JSON.stringify(session ? { answers, session } : { answers }),
     }),
   attempts: (id: number) => request<AttemptReport>(progress(`activities/${id}/attempts/`)),
   resetAttempts: (id: number) =>

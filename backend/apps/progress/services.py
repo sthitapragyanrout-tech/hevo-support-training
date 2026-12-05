@@ -193,12 +193,19 @@ def lesson_of(activity: Activity) -> ContentNode | None:
 # ------------------------------------------------------------------ activities
 
 
-def start_activity(user, activity_id: int) -> str:
+def start_activity(user, activity_id: int, *, attempt: bool = False) -> str:
+    """Mark the activity started. With `attempt`, the learner is beginning a quiz attempt: note
+    when, and whether the quiz is in exam mode, so that setting holds until they submit."""
     activity = _activity(activity_id, user)
     _assert_lesson_open(user, _lesson_of(activity))
+    now = timezone.now()
     row, _ = ActivityProgress.objects.get_or_create(
-        user=user, activity=activity, defaults={"started_at": timezone.now()}
+        user=user, activity=activity, defaults={"started_at": now}
     )
+    if attempt and activity.activity_type == "mcq":
+        row.run_started_at = now
+        row.run_exam_mode = quiz.exam_mode(activity.config)
+        row.save(update_fields=["run_started_at", "run_exam_mode"])
     return row.state
 
 
@@ -285,12 +292,15 @@ def record_attempt(
     passed: bool,
     now,
     completes: bool | None = None,
+    integrity: dict | None = None,
 ) -> int | None:
     """Write one try and move the progress row: a pass completes the activity
     (permanently); using the last try without a pass finishes it as exhausted.
     `completes` lets a kind of activity decide completion by its own rule (a practice
     ticket completes after enough finished tickets, whatever each one scored); `passed`
-    is still what is recorded on the attempt. Returns the tries left (None when unlimited)."""
+    is still what is recorded on the attempt. `integrity` is the exam-mode record
+    (`exam_mode`, `left_count`, `away_seconds`; see `exam_integrity`). Returns the tries left
+    (None when unlimited)."""
     number = taken + 1
     ActivityAttempt.objects.create(
         user=user,
@@ -301,6 +311,7 @@ def record_attempt(
         score=score,
         passed=passed,
         submitted_at=now,
+        **(integrity or {}),
     )
     attempts_left = max(limit - number, 0) if limit else None
     if passed if completes is None else completes:
@@ -313,11 +324,71 @@ def record_attempt(
     return attempts_left
 
 
+# Bounds on what a browser may report for an exam-mode attempt.
+MAX_TRIPS = 500
+MAX_AWAY_SECONDS = 24 * 60 * 60
+# Shorter trips away (a notification, a stray click) are not counted.
+MIN_TRIP_MS = 2000
+TRIP_KINDS = ("tab", "window")
+
+
+def _trip(raw, question_count: int) -> dict | None:
+    """One trip away as the browser reported it, or None if it is malformed. `kind` is "tab" when
+    the page was hidden during it (another tab, minimised, screen locked) and "window" when the page
+    stayed visible but lost focus (another app or window, a notification)."""
+    if not isinstance(raw, dict) or raw.get("kind") not in TRIP_KINDS:
+        return None
+    ms = raw.get("ms")
+    if isinstance(ms, bool) or not isinstance(ms, int | float) or ms != ms or ms < 0:
+        return None
+    question = raw.get("question")
+    if isinstance(question, bool) or not isinstance(question, int):
+        question = None
+    elif not 1 <= question <= question_count:
+        question = None
+    seconds = min(ms, MAX_AWAY_SECONDS * 1000) / 1000
+    return {"kind": raw["kind"], "ms": ms, "seconds": round(seconds), "question": question}
+
+
+def exam_integrity(row: ActivityProgress, activity: Activity, session) -> dict:
+    """What to record about how the attempt was taken. Exam mode is the setting when the learner
+    pressed Start (`row.run_*`), or the quiz's current setting if that is on (the stricter wins).
+
+    The browser reports each trip away (`{"trips": [{"kind", "ms", "question"}]}`). It is kept only
+    in exam mode; trips under `MIN_TRIP_MS` and malformed entries are dropped and the rest capped,
+    and it never stops a submit. In exam mode with no usable report the counts stay null, which
+    admins see as "not reported"."""
+    exam = quiz.exam_mode(activity.config) or (row.run_started_at is not None and row.run_exam_mode)
+    record: dict = {"exam_mode": exam, "left_count": None, "away_seconds": None, "away_trips": []}
+    raw = session.get("trips") if exam and isinstance(session, dict) else None
+    if not isinstance(raw, list):
+        return record
+    count = len(quiz.questions(activity.config))
+    trips = [t for t in (_trip(item, count) for item in raw[: MAX_TRIPS * 4]) if t]
+    kept = [
+        {"kind": t["kind"], "seconds": t["seconds"], "question": t["question"]}
+        for t in trips
+        if t["ms"] >= MIN_TRIP_MS
+    ][:MAX_TRIPS]
+    record["away_trips"] = kept
+    record["left_count"] = len(kept)
+    record["away_seconds"] = min(sum(t["seconds"] for t in kept), MAX_AWAY_SECONDS)
+    return record
+
+
+def _end_run(row: ActivityProgress) -> None:
+    if row.run_started_at is not None or row.run_exam_mode:
+        row.run_started_at = None
+        row.run_exam_mode = False
+        row.save(update_fields=["run_started_at", "run_exam_mode"])
+
+
 @transaction.atomic
-def submit_attempt(user, activity_id: int, raw_answers) -> dict:
+def submit_attempt(user, activity_id: int, raw_answers, session=None) -> dict:
     """Judge and record one try at a scored activity. The progress row is
     locked first, so two quick submits can't both take the last attempt or
-    skip a number. A pass completes the activity (permanently)."""
+    skip a number. A pass completes the activity (permanently). `session` is the
+    browser's exam-mode report (see `exam_integrity`); nothing about it is returned."""
     activity = _activity(activity_id, user)
     _assert_lesson_open(user, _lesson_of(activity))
     descriptor = get_type(activity.activity_type)
@@ -326,14 +397,18 @@ def submit_attempt(user, activity_id: int, raw_answers) -> dict:
 
     now = timezone.now()
     row, taken, limit = lock_attempts(user, activity)
+    integrity = exam_integrity(row, activity, session) if activity.activity_type == "mcq" else None
 
     if activity.activity_type == "mcq" and quiz.has_written(activity.config):
-        return _submit_with_written(user, activity, row, taken, limit, raw_answers, now)
+        return _submit_with_written(
+            user, activity, row, taken, limit, raw_answers, now, integrity or {}
+        )
 
     try:
         result, answers = descriptor.score(activity.config, raw_answers)
     except ValueError as exc:
         raise BadAnswers(str(exc)) from exc
+    _end_run(row)
 
     attempts_left = record_attempt(
         user,
@@ -346,6 +421,7 @@ def submit_attempt(user, activity_id: int, raw_answers) -> dict:
         score=result.score,
         passed=result.passed,
         now=now,
+        integrity=integrity,
     )
 
     # The answer key is revealed only when trying again can no longer be gamed
@@ -366,7 +442,14 @@ def submit_attempt(user, activity_id: int, raw_answers) -> dict:
 
 
 def _submit_with_written(
-    user, activity: Activity, row: ActivityProgress, taken: int, limit: int, raw_answers, now
+    user,
+    activity: Activity,
+    row: ActivityProgress,
+    taken: int,
+    limit: int,
+    raw_answers,
+    now,
+    integrity: dict,
 ) -> dict:
     """A quiz with written questions: score the choice part now and park the written answers for
     marking. No attempt is recorded until they are marked (see `manual_sim.quiz_reviews`); the
@@ -379,6 +462,7 @@ def _submit_with_written(
     except quiz.InvalidAnswers as exc:
         raise BadAnswers(str(exc)) from exc
     earned, possible, results = quiz.choice_part(config, answers)
+    _end_run(row)
     quiz_reviews.submit(
         user,
         activity,
@@ -388,6 +472,7 @@ def _submit_with_written(
         auto_possible=possible,
         choice_results=results,
         now=now,
+        integrity=integrity,
     )
     return {
         "state": row.state,

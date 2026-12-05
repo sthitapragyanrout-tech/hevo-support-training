@@ -10,12 +10,53 @@ import { ProgressBar } from '../../components/ProgressBar'
 import { OutlineLayout, ProgressOutline } from '../catalog/ProgressOutline'
 import { ProgressScores } from '../catalog/ProgressScores'
 import { RATED_STATUS } from '../catalog/progressLabels'
-import { adminApi, type EnrolledCourse, type LearnerActivity, type LearnerDetail } from './adminApi'
+import {
+  adminApi,
+  type EnrolledCourse,
+  type LearnerActivity,
+  type LearnerDetail,
+  type QuizIntegrity,
+} from './adminApi'
 import { CertificatePanel } from './CertificatePanel'
 import { CaseActions } from './CaseActions'
 import { formatDateTime, percent, statusLabel, typeLabel, untilText } from './format'
 import { useQuery } from './useQuery'
 import styles from './results.module.css'
+
+/** One line per exam-mode attempt: how often the learner left the quiz. The API sends this only to
+ * people allowed to see it, so nothing renders for anyone else. */
+function integrityLines(a: LearnerActivity): string[] {
+  const rows: [string, QuizIntegrity][] = a.attempts.flatMap((t) =>
+    t.integrity ? [[`Attempt ${t.number}`, t.integrity] as [string, QuizIntegrity]] : [],
+  )
+  if (a.awaiting_integrity) {
+    rows.push([`Attempt ${a.awaiting_integrity.number} (awaiting review)`, a.awaiting_integrity])
+  }
+  return rows.map(([label, record]) => `${label}: ${leftText(record)}`)
+}
+
+function leftText(record: QuizIntegrity): string {
+  const { left_count, away_seconds, tab_switches, window_switches, trips } = record
+  if (left_count === null) return 'leaving the quiz not reported'
+  if (left_count === 0) return 'didn’t leave the quiz'
+  const times = (n: number) => (n === 1 ? 'once' : `${n} times`)
+  const parts: string[] = []
+  if (tab_switches) parts.push(`switched tab ${times(tab_switches)}`)
+  if (window_switches) parts.push(`clicked into another window ${times(window_switches)}`)
+  parts.push(`${duration(away_seconds ?? 0)} away`)
+  const questions = [...new Set(trips.map((t) => t.question).filter((q) => q !== null))].sort(
+    (a, b) => (a ?? 0) - (b ?? 0),
+  )
+  if (questions.length > 0) parts.push(`while on ${questions.map((q) => `Q${q}`).join(', ')}`)
+  return parts.join(' · ')
+}
+
+function duration(seconds: number): string {
+  if (seconds < 60) return `${seconds} s`
+  const minutes = Math.floor(seconds / 60)
+  const rest = seconds % 60
+  return rest ? `${minutes} min ${rest} s` : `${minutes} min`
+}
 
 export function LearnerDetailPage() {
   const { userId = '' } = useParams()
@@ -80,6 +121,11 @@ export function LearnerDetailPage() {
                     {a.attempts.length}
                     {a.max_attempts > 0 ? ` of ${a.max_attempts}` : ''} attempts
                   </span>
+                  {integrityLines(a).map((line) => (
+                    <span key={line} className={styles.sub}>
+                      {line}
+                    </span>
+                  ))}
                 </span>
               )}
               {a.watch && (

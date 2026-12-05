@@ -215,6 +215,7 @@ ACTIVITY_TYPES: dict[str, ActivityTypeDescriptor] = {
                         "maximum": 1,
                         "title": "Pass mark (0–1)",
                     },
+                    "exam_mode": {"type": "boolean", "title": "Exam mode"},
                 },
                 "required": ["questions"],
                 "additionalProperties": True,

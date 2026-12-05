@@ -413,6 +413,76 @@ describe('Learner detail', () => {
     expect(attempts).toHaveTextContent('50%')
   })
 
+  it('shows how often the learner left an exam-mode quiz when the API sends it', async () => {
+    const quiz = DETAIL.courses[0].activities[1]
+    const detail = {
+      ...DETAIL,
+      courses: [
+        {
+          ...DETAIL.courses[0],
+          activities: [
+            DETAIL.courses[0].activities[0],
+            {
+              ...quiz,
+              attempts: [
+                {
+                  ...quiz.attempts[0],
+                  integrity: {
+                    left_count: 3,
+                    away_seconds: 150,
+                    tab_switches: 2,
+                    window_switches: 1,
+                    trips: [
+                      { kind: 'tab', seconds: 70, question: 13 },
+                      { kind: 'tab', seconds: 70, question: 12 },
+                      { kind: 'window', seconds: 10, question: 12 },
+                    ],
+                  },
+                },
+                {
+                  ...quiz.attempts[1],
+                  integrity: {
+                    left_count: 0,
+                    away_seconds: 0,
+                    tab_switches: 0,
+                    window_switches: 0,
+                    trips: [],
+                  },
+                },
+              ],
+              awaiting_integrity: {
+                number: 3,
+                left_count: null,
+                away_seconds: null,
+                tab_switches: null,
+                window_switches: null,
+                trips: [],
+              },
+            },
+          ],
+        },
+      ],
+    }
+    mockApi([VIEW], { 'GET /api/v1/admin/results/learners/11/': { body: detail } })
+    renderAt('/admin/results/learners/11')
+    expect(
+      await screen.findByText(
+        'Attempt 1: switched tab 2 times · clicked into another window once · 2 min 30 s away · while on Q12, Q13',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Attempt 2: didn’t leave the quiz')).toBeInTheDocument()
+    expect(
+      screen.getByText('Attempt 3 (awaiting review): leaving the quiz not reported'),
+    ).toBeInTheDocument()
+  })
+
+  it('says nothing about leaving a quiz when the API leaves it out', async () => {
+    mockApi([VIEW], base)
+    renderAt('/admin/results/learners/11')
+    await screen.findByRole('heading', { name: 'Ann Ames' })
+    expect(screen.queryByText(/leave the quiz|switched tab|another window/)).not.toBeInTheDocument()
+  })
+
   it('puts the courses and modules in a side panel, lessons jumping to their activities', async () => {
     mockApi([VIEW], base)
     renderAt('/admin/results/learners/11')

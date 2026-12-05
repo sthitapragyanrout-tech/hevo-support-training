@@ -352,3 +352,11 @@ fieldset:disabled .choice[data-picked]:hover {
   padding-top: var(--sp-2);
   border-top: 1px dashed var(--border);
 }
+
+/* Copy and paste turned off: question text and choices can't be selected either. Only those
+   parts: an ancestor with user-select: none stops typing in a textarea in Safari. */
+.noCopy .prompt,
+.noCopy .choices {
+  -webkit-user-select: none;
+  user-select: none;
+}

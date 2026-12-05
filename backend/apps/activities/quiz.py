@@ -53,6 +53,12 @@ def pass_threshold(config: Any) -> float:
     return float(value)
 
 
+def exam_mode(config: Any) -> bool:
+    """Exam mode: copy and paste are turned off for the learner (they are told so), and how often
+    they leave the quiz is recorded for admins (they are not told; see `progress.services`)."""
+    return isinstance(config, dict) and config.get("exam_mode") is True
+
+
 def is_multiple(question: dict[str, Any]) -> bool:
     return isinstance(question.get("answer"), list)
 
@@ -145,7 +151,11 @@ def learner_view(config: Any) -> dict[str, Any]:
             out.append(
                 {"text": q.get("text", ""), "choices": _choices(q), "multiple": is_multiple(q)}
             )
-    return {"questions": out, "pass_threshold": pass_threshold(config)}
+    view: dict[str, Any] = {"questions": out, "pass_threshold": pass_threshold(config)}
+    # Only what the learner is told about: nothing here mentions the leave count.
+    if exam_mode(config):
+        view["no_copy_paste"] = True
+    return view
 
 
 # ------------------------------------------------------------------ authoring

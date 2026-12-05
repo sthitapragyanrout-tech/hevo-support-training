@@ -14,6 +14,7 @@ function courseFor(options: Options): TreeNode {
       if (a.id === QUIZ_ID) {
         a.is_required = options.quizRequired ?? false
         a.max_attempts = options.quizMaxAttempts ?? 3
+        if (options.quizNoCopyPaste) a.config = { ...a.config, no_copy_paste: true }
       }
     }
     n.children.forEach(walk)
@@ -25,6 +26,8 @@ function courseFor(options: Options): TreeNode {
 export interface Call {
   method: string
   path: string
+  /** The JSON body sent, if any. */
+  body?: unknown
 }
 
 interface Options {
@@ -41,6 +44,8 @@ interface Options {
    * try limit (0 = unlimited). The key stays inside this fake "server". */
   quizKey?: number[][]
   quizMaxAttempts?: number
+  /** The sample quiz has copy and paste turned off (exam mode, as the learner payload says it). */
+  quizNoCopyPaste?: boolean
   /** Let the learner reset their own quiz attempts (the dev-only switch). */
   canReset?: boolean
   /** `sequential`: lesson 7 (Failures) is locked until lesson 3 (Pipelines) is complete. */
@@ -85,7 +90,11 @@ export function mockLearnerApi(options: Options = {}) {
     vi.fn(async (url: string, init: RequestInit = {}) => {
       const method = (init.method ?? 'GET').toUpperCase()
       const path = url.split('?')[0]
-      calls.push({ method, path })
+      calls.push({
+        method,
+        path,
+        ...(typeof init.body === 'string' ? { body: JSON.parse(init.body) } : {}),
+      })
       const reply = (status: number, body: unknown) => ({
         ok: status >= 200 && status < 300,
         status,

@@ -40,7 +40,9 @@ class CourseProgressView(ProgressView):
 
 class ActivityStartView(ProgressView):
     def post(self, request: Request, pk: int) -> Response:
-        return Response({"state": services.start_activity(request.user, pk)})
+        body = request.data if isinstance(request.data, dict) else {}
+        attempt = body.get("attempt") is True
+        return Response({"state": services.start_activity(request.user, pk, attempt=attempt)})
 
 
 class ActivityCompleteView(ProgressView):
@@ -54,7 +56,9 @@ class ActivityCompleteView(ProgressView):
 class ActivityAttemptView(ProgressView):
     def post(self, request: Request, pk: int) -> Response:
         body = request.data if isinstance(request.data, dict) else {}
-        outcome = services.submit_attempt(request.user, pk, body.get("answers"))
+        outcome = services.submit_attempt(
+            request.user, pk, body.get("answers"), session=body.get("session")
+        )
         return Response(outcome, status=status.HTTP_201_CREATED)
 
     def get(self, request: Request, pk: int) -> Response:

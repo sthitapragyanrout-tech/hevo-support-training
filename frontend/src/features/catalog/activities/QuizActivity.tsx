@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 
 import { progressApi, type Answer, type AttemptResult } from '../../../lib/api'
 import { useCourse } from '../courseContext'
 import { pluralize } from '../treeUtils'
 import { ActivityShell } from './ActivityShell'
+import { useAwayCounter } from './awayTracker'
 import styles from './QuizActivity.module.css'
 import { QuizResults } from './QuizResults'
 import { QuizRun } from './QuizRun'
@@ -41,6 +42,12 @@ export function QuizActivity({ activity }: RendererProps) {
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const canRecord = progress.available && !preview
+  // Copy and paste are turned off for this quiz (the learner is told). For a real attempt the
+  // server also notes the setting at Start, and how often they leave goes with the submit.
+  const noCopyPaste = activity.config.no_copy_paste === true
+  const examAttempt = noCopyPaste && canRecord
+  const onScreen = useRef(0) // the question being shown, 0-based
+  const away = useAwayCounter(view === 'run' && examAttempt, () => onScreen.current + 1)
 
   const requirement = activity.is_required ? 'Required' : 'Optional'
   const tries = summary ? pluralize(summary.count, 'attempt') : null
@@ -77,6 +84,12 @@ export function QuizActivity({ activity }: RendererProps) {
     setResult(null)
     setProblem(null)
     setPicks(blankAnswers(questions))
+    onScreen.current = 0
+    if (examAttempt) {
+      away.reset()
+      // If this doesn't reach the server, the quiz's own setting applies at submit.
+      void progressApi.startActivity(activity.id, { attempt: true }).catch(() => undefined)
+    }
     setView('run')
   }
 
@@ -84,7 +97,9 @@ export function QuizActivity({ activity }: RendererProps) {
     setBusy(true)
     setProblem(null)
     try {
-      setResult(await progress.submitAttempt(activity.id, picks))
+      setResult(
+        await progress.submitAttempt(activity.id, picks, examAttempt ? away.read() : undefined),
+      )
       setView('results')
     } catch (err) {
       setProblem(err instanceof Error ? err.message : 'Something went wrong. Please try again.')
@@ -136,6 +151,10 @@ export function QuizActivity({ activity }: RendererProps) {
         canRecord={canRecord}
         preview={preview}
         problem={problem}
+        noCopyPaste={noCopyPaste}
+        onStep={(step) => {
+          onScreen.current = step
+        }}
       />
     ) : view === 'results' && result ? (
       <QuizResults

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 
 import type { Answer } from '../../../lib/api'
 import { pluralize } from '../treeUtils'
@@ -18,7 +18,13 @@ interface Props {
   canRecord: boolean
   preview: boolean
   problem: string | null
+  /** Copy, cut, paste and drop are turned off, and the learner is told so. */
+  noCopyPaste?: boolean
+  /** Told which question (0-based) is on screen whenever it changes. */
+  onStep?: (step: number) => void
 }
+
+const block = (e: SyntheticEvent) => e.preventDefault()
 
 /** One question at a time: answer, Next, … then Submit on the last one.
  * Going Back keeps every answer. */
@@ -33,10 +39,16 @@ export function QuizRun({
   canRecord,
   preview,
   problem,
+  noCopyPaste = false,
+  onStep,
 }: Props) {
   const [step, setStep] = useState(0)
   const promptRef = useRef<HTMLLegendElement>(null)
   const moved = useRef(false)
+
+  useEffect(() => {
+    onStep?.(step)
+  }, [step, onStep])
 
   // After Next/Back, bring the new question to a screen-reader's attention.
   useEffect(() => {
@@ -52,8 +64,12 @@ export function QuizRun({
   const text = typeof picks[step] === 'string' ? (picks[step] as string) : ''
   const hasWritten = questions.some((q) => q.written)
 
+  const guard = noCopyPaste
+    ? { onCopy: block, onCut: block, onPaste: block, onDrop: block, onDragStart: block }
+    : {}
+
   return (
-    <div className={styles.run}>
+    <div className={`${styles.run} ${noCopyPaste ? styles.noCopy : ''}`} {...guard}>
       <p className={styles.step}>
         Question {step + 1} of {questions.length}
         <span className={styles.track} aria-hidden="true">
@@ -63,6 +79,7 @@ export function QuizRun({
           />
         </span>
       </p>
+      {noCopyPaste && <p className={styles.hint}>Copy and paste are turned off for this quiz.</p>}
 
       <fieldset className={styles.question} disabled={busy}>
         <legend ref={promptRef} tabIndex={-1} className={styles.prompt}>

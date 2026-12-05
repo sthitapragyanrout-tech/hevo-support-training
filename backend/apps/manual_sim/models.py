@@ -258,6 +258,13 @@ class QuizReview(models.Model):
     auto_earned = models.PositiveIntegerField(default=0)
     auto_possible = models.PositiveIntegerField(default=0)
     choice_results = models.JSONField(default=list)
+    # Exam mode, as on `progress.ActivityAttempt`, carried onto the attempt when marked. Never
+    # shown to the mentor marking it.
+    exam_mode = models.BooleanField(default=False)
+    left_count = models.PositiveIntegerField(null=True, blank=True)
+    away_seconds = models.PositiveIntegerField(null=True, blank=True)
+    # Each counted trip away: {kind: "tab" | "window", seconds, question (1-based or null)}.
+    away_trips = models.JSONField(default=list, blank=True)
     submitted_at = models.DateTimeField()
     review_due_at = models.DateTimeField()
 

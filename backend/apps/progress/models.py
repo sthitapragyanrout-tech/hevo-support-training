@@ -30,6 +30,11 @@ class ActivityProgress(models.Model):
     state = models.CharField(max_length=16, choices=State.choices, default=State.STARTED)
     started_at = models.DateTimeField()
     completed_at = models.DateTimeField(null=True, blank=True)
+    # The quiz attempt under way: when the learner pressed Start and whether the quiz was in exam
+    # mode then. Set by `start_activity(attempt=True)`, read and cleared by `submit_attempt`, so
+    # the setting is fixed for the whole attempt.
+    run_started_at = models.DateTimeField(null=True, blank=True)
+    run_exam_mode = models.BooleanField(default=False)
 
     class Meta:
         constraints = [
@@ -58,12 +63,21 @@ class ActivityAttempt(models.Model):
     score = models.FloatField()
     passed = models.BooleanField()
     submitted_at = models.DateTimeField()
+    # Exam mode (see `activities.quiz.exam_mode`): how often the learner left the quiz and for how
+    # long. Null when not recorded; `exam_mode` with a null count means the browser didn't report
+    # it. Only people with `view_integrity` ever see these.
+    exam_mode = models.BooleanField(default=False)
+    left_count = models.PositiveIntegerField(null=True, blank=True)
+    away_seconds = models.PositiveIntegerField(null=True, blank=True)
+    # Each counted trip away: {kind: "tab" | "window", seconds, question (1-based or null)}.
+    away_trips = models.JSONField(default=list, blank=True)
 
     class Meta:
         ordering = ["activity_id", "number"]
         permissions = [
             ("view_results", "Can view learners' results"),
             ("manage_attempts", "Can reset a learner's quiz attempts"),
+            ("view_integrity", "Can see how often a learner left an exam-mode quiz"),
         ]
         constraints = [
             models.UniqueConstraint(

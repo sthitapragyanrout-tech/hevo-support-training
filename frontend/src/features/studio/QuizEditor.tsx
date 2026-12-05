@@ -113,6 +113,16 @@ export function QuizEditor({ activity, disabled, save }: EditorProps) {
           />
         </div>
       </div>
+      <label className={styles.check}>
+        <input
+          type="checkbox"
+          checked={config.exam_mode === true}
+          disabled={disabled}
+          onChange={(e) => run(write((cfg) => ({ ...cfg, exam_mode: e.target.checked })))}
+        />
+        Exam mode: turn off copy and paste, and record how often the learner leaves the quiz
+        (visible to admins only)
+      </label>
 
       {questions.length === 0 && (
         <p className={styles.empty}>No questions yet. Add the first one below.</p>
