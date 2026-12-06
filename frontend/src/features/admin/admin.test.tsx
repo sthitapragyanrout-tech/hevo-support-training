@@ -476,6 +476,93 @@ describe('Learner detail', () => {
     ).toBeInTheDocument()
   })
 
+  function scheduledDetail() {
+    const quiz = DETAIL.courses[0].activities[1]
+    return {
+      ...DETAIL,
+      courses: [
+        {
+          ...DETAIL.courses[0],
+          activities: [
+            DETAIL.courses[0].activities[0],
+            {
+              ...quiz,
+              schedule: {
+                opens_at: '2026-12-12T04:30:00Z',
+                closes_at: '2026-12-12T06:00:00Z',
+                time_limit_minutes: 60,
+              },
+              run: {
+                in_progress: true,
+                started_at: '2026-12-12T04:35:00Z',
+                deadline: '2026-12-12T05:35:00Z',
+                saved_at: '2026-12-12T05:00:00Z',
+                unlocked_until: null,
+              },
+            },
+          ],
+        },
+      ],
+    }
+  }
+
+  it('shows a scheduled attempt in progress, and lets an admin extend it', async () => {
+    const calls = mockApi([VIEW, 'progress.manage_exams'], {
+      'GET /api/v1/admin/results/learners/11/': { body: scheduledDetail() },
+      'POST /api/v1/admin/results/learners/11/activities/6/extend/': {
+        body: { deadline: ['a', 'b'], minutes: 15 },
+      },
+    })
+    renderAt('/admin/results/learners/11')
+    expect(await screen.findByText(/^In progress since/)).toHaveTextContent(/ends .*last saved/)
+    fireEvent.click(screen.getByRole('button', { name: 'Extend time' }))
+    fireEvent.change(screen.getByLabelText('Extra minutes'), { target: { value: '15' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Extend' }))
+    await waitFor(() =>
+      expect(calls).toContainEqual(
+        expect.objectContaining({
+          method: 'POST',
+          path: '/api/v1/admin/results/learners/11/activities/6/extend/',
+          body: { minutes: 15 },
+        }),
+      ),
+    )
+  })
+
+  it('unlocks a scheduled quiz for one learner until a chosen time', async () => {
+    const calls = mockApi([VIEW, 'progress.manage_exams'], {
+      'GET /api/v1/admin/results/learners/11/': { body: scheduledDetail() },
+      'POST /api/v1/admin/results/learners/11/activities/6/unlock/': {
+        body: { unlocked_until: [null, 'x'], attempt_ends_at_unlock: false },
+      },
+    })
+    renderAt('/admin/results/learners/11')
+    fireEvent.click(await screen.findByRole('button', { name: 'Unlock for this learner' }))
+    fireEvent.change(screen.getByLabelText('They may start until'), {
+      target: { value: '2026-12-13T10:00' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock' }))
+    await waitFor(() =>
+      expect(calls).toContainEqual(
+        expect.objectContaining({
+          method: 'POST',
+          path: '/api/v1/admin/results/learners/11/activities/6/unlock/',
+          body: { until: new Date('2026-12-13T10:00').toISOString() },
+        }),
+      ),
+    )
+  })
+
+  it('shows the attempt but no unlock or extend without Manage exams', async () => {
+    mockApi([VIEW], { 'GET /api/v1/admin/results/learners/11/': { body: scheduledDetail() } })
+    renderAt('/admin/results/learners/11')
+    await screen.findByText(/^In progress since/)
+    expect(screen.queryByRole('button', { name: 'Extend time' })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Unlock for this learner' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('says nothing about leaving a quiz when the API leaves it out', async () => {
     mockApi([VIEW], base)
     renderAt('/admin/results/learners/11')

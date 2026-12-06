@@ -18,6 +18,7 @@ import {
   type QuizIntegrity,
 } from './adminApi'
 import { CertificatePanel } from './CertificatePanel'
+import { ExamControls } from './ExamControls'
 import { CaseActions } from './CaseActions'
 import { formatDateTime, percent, statusLabel, typeLabel, untilText } from './format'
 import { useQuery } from './useQuery'
@@ -63,6 +64,7 @@ export function LearnerDetailPage() {
   const [searchParams] = useSearchParams()
   const canEnroll = useCan(CAN.manageEnrollments)
   const canReset = useCan(CAN.manageAttempts)
+  const canManageExams = useCan(CAN.manageExams)
   const canManageReviews = useCan(CAN.manageReviews)
   const canReview = useCan(CAN.rateSimulations)
   const { data, loading, error, errorStatus, reload } = useQuery(
@@ -197,6 +199,14 @@ export function LearnerDetailPage() {
                 </>
               )}
             </p>
+          )}
+          {a.schedule && (
+            <ExamControls
+              learnerId={data.id}
+              activity={a}
+              canManage={canManageExams}
+              onDone={() => reload()}
+            />
           )}
           {((a.rated && canManageReviews) || (a.scored && canReset && a.attempts.length > 0)) && (
             <div className={styles.activityActions}>

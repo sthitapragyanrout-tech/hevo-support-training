@@ -6,6 +6,7 @@ import {
   type Answer,
   type AttemptResult,
   type AttemptSession,
+  type QuizRunSummary,
   type AttemptSummary,
   type WatchBody,
   type WatchReply,
@@ -33,6 +34,8 @@ export interface Progress {
   sim: Record<number, SimSummary>
   /** Mentor-rated simulations opened so far, by activity id. */
   rated: Record<number, RatedSummary>
+  /** Scheduled quizzes: an attempt in progress and any unlock, by activity id. */
+  quizRuns: Record<number, QuizRunSummary>
   /** Re-read progress from the server (after something finished elsewhere). */
   refresh: () => Promise<void>
   /** Show "Reset attempts" (testing only; the server decides). */
@@ -70,6 +73,7 @@ interface Snapshot {
   watch: Record<number, WatchSummary>
   sim: Record<number, SimSummary>
   rated: Record<number, RatedSummary>
+  quizRuns: Record<number, QuizRunSummary>
   canReset: boolean
   learningOrder: 'free' | 'sequential'
   locked: Record<number, { blockedBy: number; title: string }>
@@ -86,6 +90,7 @@ const EMPTY: Snapshot = {
   watch: {},
   sim: {},
   rated: {},
+  quizRuns: {},
   canReset: false,
   learningOrder: 'free',
   locked: {},
@@ -105,6 +110,7 @@ export const INERT_PROGRESS: Progress = {
   watch: {},
   sim: {},
   rated: {},
+  quizRuns: {},
   refresh: noop,
   canResetAttempts: false,
   learningOrder: 'free',
@@ -148,6 +154,9 @@ export function useProgress(versionId: number | null, enabled = true): Progress 
       watch: Object.fromEntries(Object.entries(data.watch ?? {}).map(([id, w]) => [Number(id), w])),
       sim: Object.fromEntries(Object.entries(data.sim ?? {}).map(([id, v]) => [Number(id), v])),
       rated: Object.fromEntries(Object.entries(data.rated ?? {}).map(([id, v]) => [Number(id), v])),
+      quizRuns: Object.fromEntries(
+        Object.entries(data.quiz_runs ?? {}).map(([id, v]) => [Number(id), v]),
+      ),
       canReset: data.can_reset_attempts === true,
       learningOrder: data.learning_order ?? 'free',
       locked: Object.fromEntries(
@@ -205,6 +214,7 @@ export function useProgress(versionId: number | null, enabled = true): Progress 
       watch: state.watch,
       sim: state.sim,
       rated: state.rated,
+      quizRuns: state.quizRuns,
       refresh,
       canResetAttempts: state.canReset,
       learningOrder: state.learningOrder,

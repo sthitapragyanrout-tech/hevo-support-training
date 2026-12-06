@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { progressApi, type Answer, type AttemptResult } from '../../../lib/api'
+import {
+  ApiError,
+  progressApi,
+  type Answer,
+  type AttemptResult,
+  type QuizRun as QuizRunPayload,
+} from '../../../lib/api'
 import { useAuth } from '../../../lib/auth'
 import { useCourse } from '../courseContext'
 import { pluralize } from '../treeUtils'
@@ -10,19 +16,37 @@ import styles from './QuizActivity.module.css'
 import { QuizResults } from './QuizResults'
 import { clearDraft, draftKey, loadDraft, saveDraft } from './quizDraft'
 import { QuizRun } from './QuizRun'
-import { blankAnswers, parseQuestions, percent } from './quizTypes'
+import { describeSchedule, formatWhen, openness, parseSchedule } from './quizSchedule'
+import { blankAnswers, parseQuestions, percent, type Question } from './quizTypes'
 import type { RendererProps } from './types'
 
 type View = 'closed' | 'run' | 'results'
 
+/** How often a scheduled quiz's answers are sent to the server while the learner works. */
+const AUTOSAVE_MS = 2000
+const TIME_UP = 'Your time ran out, so your answers were submitted.'
+
 /** Take the quiz one question at a time; the server judges it. Passing
  * completes the activity. Using every attempt without a pass finishes it too —
  * grayed out, the lesson free to continue, every score kept. Sits in the same
- * activity frame as every other type. */
+ * activity frame as every other type.
+ *
+ * A *scheduled* quiz (an opening time, a closing time and/or a time limit) works differently:
+ * its questions arrive only when the learner starts, from the server, which also holds the
+ * deadline; answers are saved to the server as they go, so a reload or another device carries
+ * on with the same attempt and the same time left. */
 export function QuizActivity({ activity }: RendererProps) {
   const { progress, preview } = useCourse()
   const { user } = useAuth()
-  const questions = useMemo(() => parseQuestions(activity.config), [activity.config])
+  const plan = useMemo(() => parseSchedule(activity.config), [activity.config])
+  const scheduled = plan !== null
+  const treeQuestions = useMemo(() => parseQuestions(activity.config), [activity.config])
+  const [runQuestions, setRunQuestions] = useState<Question[] | null>(null)
+  const questions = scheduled ? (runQuestions ?? []) : treeQuestions
+  const questionCount =
+    scheduled && typeof activity.config.question_count === 'number'
+      ? activity.config.question_count
+      : treeQuestions.length
   const passMark =
     typeof activity.config.pass_threshold === 'number' ? activity.config.pass_threshold : 0.7
 
@@ -40,7 +64,7 @@ export function QuizActivity({ activity }: RendererProps) {
   const canTryAgain = !passed && !exhausted && !pending && attemptsLeft !== 0
 
   const [view, setView] = useState<View>('closed')
-  const [picks, setPicks] = useState<Answer[]>(() => blankAnswers(questions))
+  const [picks, setPicks] = useState<Answer[]>(() => blankAnswers(treeQuestions))
   const [result, setResult] = useState<AttemptResult | null>(null)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
@@ -52,31 +76,70 @@ export function QuizActivity({ activity }: RendererProps) {
   const examAttempt = noCopyPaste && canRecord
   const onScreen = useRef(0) // the question being shown, 0-based
 
-  // Unsent answers are kept in this browser (per person and quiz) so a reload doesn't lose them.
-  const key = canRecord && user ? draftKey(user.id, activity.id) : null
+  // A scheduled quiz: where the learner stands (re-checked every 15 s, so "Opens …" turns into
+  // Start on its own), and the open attempt's deadline with the server's clock offset.
+  const runInfo = progress.quizRuns[activity.id]
+  const inProgress = runInfo?.in_progress === true
+  const unlockedUntil = runInfo?.unlocked_until ? Date.parse(runInfo.unlocked_until) : null
+  const [clock, setClock] = useState(() => Date.now())
+  useEffect(() => {
+    if (!scheduled) return
+    const id = window.setInterval(() => setClock(Date.now()), 15000)
+    return () => window.clearInterval(id)
+  }, [scheduled])
+  const open = plan ? openness(plan, clock, unlockedUntil) : 'open'
+  const [timer, setTimer] = useState<{ deadline: number | null; offset: number } | null>(null)
+
+  // Unsent answers to an ordinary quiz are kept in this browser (per person and quiz), so a
+  // reload doesn't lose them. A scheduled quiz keeps them on the server instead.
+  const key = canRecord && user && !scheduled ? draftKey(user.id, activity.id) : null
   // Read on every render (a small local read); bumping this after a save or clear re-renders.
   const [, setDraftEdits] = useState(0)
-  const hasDraft = key ? loadDraft(key, questions.length) !== null : false
-  const latest = useRef({ picks, away: undefined as AwayState | undefined })
+  const hasDraft = key ? loadDraft(key, treeQuestions.length) !== null : false
+  const latest = useRef({ picks, away: undefined as AwayState | undefined, view })
   const persist = useCallback(() => {
     if (!key || view !== 'run') return
     const { picks: answers, away: record } = latest.current
     saveDraft(key, { picks: answers, step: onScreen.current, t: record })
   }, [key, view])
 
+  const saveToServer = useRef<() => void>(() => {})
   const away = useAwayCounter(
     view === 'run' && examAttempt,
     () => onScreen.current + 1,
     (record) => {
       latest.current.away = record
       persist()
+      // A scheduled attempt sends the record as soon as the learner leaves, so a reload or a
+      // closed tab can't wipe it.
+      if (record.status === 'away') saveToServer.current()
     },
   )
 
+  const timeUp = useCallback(() => {
+    setTimer(null)
+    setView('closed')
+    setProblem(TIME_UP)
+    void progress.refresh()
+  }, [progress])
+
+  saveToServer.current = () => {
+    if (!scheduled || latest.current.view !== 'run' || !canRecord) return
+    progressApi
+      .saveRun(activity.id, latest.current.picks, examAttempt ? away.read() : undefined)
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 409) timeUp()
+      })
+  }
+
   useEffect(() => {
     latest.current.picks = picks
+    latest.current.view = view
     persist()
-  }, [picks, persist])
+    if (!scheduled || view !== 'run') return
+    const id = window.setTimeout(() => saveToServer.current(), AUTOSAVE_MS)
+    return () => window.clearTimeout(id)
+  }, [picks, persist, scheduled, view])
 
   function forgetDraft() {
     if (key) clearDraft(key)
@@ -98,7 +161,14 @@ export function QuizActivity({ activity }: RendererProps) {
               attemptsLeft === null ? tries : `${pluralize(attemptsLeft, 'attempt')} left`,
               requirement,
             ].join(' · ')
-          : `Quiz · ${pluralize(questions.length, 'question')} · Pass mark ${percent(passMark)} · ${requirement}`
+          : [
+              'Quiz',
+              pluralize(questionCount, 'question'),
+              plan ? describeSchedule(plan) : `Pass mark ${percent(passMark)}`,
+              requirement,
+            ]
+              .filter(Boolean)
+              .join(' · ')
 
   function choose(question: number, choice: number, multiple: boolean) {
     setPicks((current) =>
@@ -115,11 +185,12 @@ export function QuizActivity({ activity }: RendererProps) {
   }
 
   function start() {
+    if (scheduled) return void openRun(false)
     setResult(null)
     setProblem(null)
-    const draft = key ? loadDraft(key, questions.length) : null
+    const draft = key ? loadDraft(key, treeQuestions.length) : null
     if (key && !draft) forgetDraft() // stale or no longer fits this quiz
-    const answers = draft?.picks ?? blankAnswers(questions)
+    const answers = draft?.picks ?? blankAnswers(treeQuestions)
     setPicks(answers)
     onScreen.current = draft?.step ?? 0
     setStartStep(draft?.step ?? 0)
@@ -139,15 +210,54 @@ export function QuizActivity({ activity }: RendererProps) {
     setView('run')
   }
 
+  /** Start a scheduled attempt, or carry on with the one in progress: the server hands out the
+   * questions, the saved answers and the deadline. */
+  async function openRun(resume: boolean) {
+    setResult(null)
+    setProblem(null)
+    setBusy(true)
+    try {
+      let run: QuizRunPayload | undefined
+      if (resume) run = await progressApi.run(activity.id)
+      else run = (await progressApi.startActivity(activity.id, { attempt: true })).run
+      if (!run) throw new Error('This quiz couldn’t be started. Refresh and try again.')
+      const qs = parseQuestions({ questions: run.questions })
+      const answers = qs.map((q, i) => run.answers[i] ?? (q.written ? '' : []))
+      setRunQuestions(qs)
+      setPicks(answers)
+      latest.current.picks = answers
+      onScreen.current = 0
+      setStartStep(0)
+      setTimer({
+        deadline: run.deadline ? Date.parse(run.deadline) : null,
+        offset: Date.parse(run.server_now) - Date.now(),
+      })
+      if (examAttempt) away.reset()
+      setView('run')
+      void progress.refresh()
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : 'We couldn’t open the quiz.')
+      void progress.refresh()
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function submit() {
     setBusy(true)
     setProblem(null)
     try {
-      setResult(
-        await progress.submitAttempt(activity.id, picks, examAttempt ? away.read() : undefined),
+      const outcome = await progress.submitAttempt(
+        activity.id,
+        picks,
+        examAttempt ? away.read() : undefined,
       )
+      if (outcome.questions) setRunQuestions(parseQuestions({ questions: outcome.questions }))
+      setResult(outcome)
       forgetDraft()
+      setTimer(null)
       setView('results')
+      if (scheduled) void progress.refresh()
     } catch (err) {
       setProblem(err instanceof Error ? err.message : 'Something went wrong. Please try again.')
     } finally {
@@ -164,6 +274,9 @@ export function QuizActivity({ activity }: RendererProps) {
     try {
       const report = await progressApi.attempts(activity.id)
       if (!report.latest) return setProblem('There are no attempts to show yet.')
+      if (report.latest.questions) {
+        setRunQuestions(parseQuestions({ questions: report.latest.questions }))
+      }
       setResult(report.latest)
       setView('results')
     } catch (err) {
@@ -179,7 +292,7 @@ export function QuizActivity({ activity }: RendererProps) {
       await progress.resetAttempts(activity.id)
       forgetDraft()
       setResult(null)
-      setPicks(blankAnswers(questions))
+      setPicks(blankAnswers(treeQuestions))
       setView('closed')
     } catch (err) {
       setProblem(err instanceof Error ? err.message : 'We couldn’t reset the attempts.')
@@ -204,14 +317,20 @@ export function QuizActivity({ activity }: RendererProps) {
         onStep={(step) => {
           onScreen.current = step
           persist()
+          saveToServer.current()
         }}
+        timed={
+          scheduled && timer
+            ? { deadline: timer.deadline, offset: timer.offset, onTimeUp: () => void submit() }
+            : undefined
+        }
       />
     ) : view === 'results' && result ? (
       <QuizResults
         result={result}
         questions={questions}
         passMark={passMark}
-        canTryAgain={canTryAgain}
+        canTryAgain={canTryAgain && (!scheduled || open === 'open')}
         bestScore={summary?.best_score ?? result.score ?? 0}
         onTryAgain={start}
         noCopyPaste={noCopyPaste}
@@ -223,6 +342,25 @@ export function QuizActivity({ activity }: RendererProps) {
     ) : null
 
   const hasAttempts = Boolean(summary)
+
+  // What the main button offers. A scheduled quiz: Continue while an attempt is in progress;
+  // otherwise Start only inside its window (or an unlock), and a plain status outside it.
+  let action: { label: string; onClick: () => void } | null = null
+  let status: string | null = null
+  if (scheduled && plan) {
+    if (preview) status = 'Questions are shown to learners when they start'
+    else if (inProgress) action = { label: 'Continue quiz', onClick: () => void openRun(true) }
+    else if (canTryAgain && open === 'open')
+      action = { label: hasAttempts ? 'Try again' : 'Start quiz', onClick: start }
+    else if (canTryAgain && open === 'locked' && plan.opensAt !== null)
+      status = `Opens ${formatWhen(plan.opensAt)}`
+    else if (canTryAgain && open === 'closed') status = 'Closed'
+  } else if (canTryAgain) {
+    action = {
+      label: hasDraft ? 'Continue quiz' : hasAttempts ? 'Try again' : 'Start quiz',
+      onClick: start,
+    }
+  }
 
   return (
     <ActivityShell
@@ -266,14 +404,15 @@ export function QuizActivity({ activity }: RendererProps) {
               Reset attempts
             </button>
           )}
-          {canTryAgain && (
+          {status && <span className={styles.none}>{status}</span>}
+          {action && (
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              disabled={questions.length === 0}
-              onClick={start}
+              disabled={busy || (!scheduled && treeQuestions.length === 0)}
+              onClick={action.onClick}
             >
-              {hasDraft ? 'Continue quiz' : hasAttempts ? 'Try again' : 'Start quiz'}
+              {action.label}
             </button>
           )}
         </>

@@ -1,0 +1,214 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import App from '../../App'
+import { AuthProvider } from '../../lib/auth'
+import { describeSchedule, formatLeft, openness, parseSchedule } from './activities/quizSchedule'
+import { mockLearnerApi } from './testApi'
+import { SAMPLE_QUESTIONS } from './testData'
+
+afterEach(() => vi.unstubAllGlobals())
+
+const HOUR = 3600 * 1000
+const RUN = '/api/v1/progress/activities/2/run/'
+const START = '/api/v1/progress/activities/2/start/'
+const ATTEMPTS = '/api/v1/progress/activities/2/attempts/'
+
+function renderAt(url: string) {
+  return render(
+    <MemoryRouter initialEntries={[url]}>
+      <AuthProvider>
+        <App />
+      </AuthProvider>
+    </MemoryRouter>,
+  )
+}
+
+interface Server {
+  run: { started_at: string; deadline: string | null; answers: unknown[] } | null
+  saves: unknown[]
+  submits: unknown[]
+}
+
+/** The sample quiz as a scheduled quiz: the course page carries no questions; the server hands
+ * them out on start, keeps the run, takes autosaves, and can say time is up (409). */
+function scheduledApi({
+  opens = Date.now() - HOUR,
+  closes = Date.now() + 2 * HOUR,
+  limit = 60,
+  inProgress = false,
+  deadlineIn = 60 * 60 * 1000,
+  saveFails = false,
+}: {
+  opens?: number | null
+  closes?: number | null
+  limit?: number | null
+  inProgress?: boolean
+  deadlineIn?: number
+  saveFails?: boolean
+} = {}) {
+  const schedule = {
+    opens_at: opens === null ? null : new Date(opens).toISOString(),
+    closes_at: closes === null ? null : new Date(closes).toISOString(),
+    time_limit_minutes: limit,
+  }
+  const { calls } = mockLearnerApi({
+    quizConfig: { questions: [], scheduled: true, schedule, question_count: 2, points: 2 },
+  })
+  const base = globalThis.fetch as unknown as (url: string, init?: RequestInit) => Promise<Response>
+  const server: Server = {
+    run: inProgress
+      ? {
+          started_at: new Date().toISOString(),
+          deadline: new Date(Date.now() + deadlineIn).toISOString(),
+          answers: [[1], []],
+        }
+      : null,
+    saves: [],
+    submits: [],
+  }
+  const reply = (status: number, body: unknown) =>
+    ({ ok: status < 300, status, statusText: 'x', json: async () => body }) as Response
+  const runPayload = () => ({
+    ...server.run,
+    server_now: new Date().toISOString(),
+    questions: SAMPLE_QUESTIONS,
+  })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init: RequestInit = {}) => {
+      const method = (init.method ?? 'GET').toUpperCase()
+      const path = url.split('?')[0]
+      const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined
+      calls.push({ method, path, ...(body ? { body } : {}) })
+      if (path === START && method === 'POST' && body?.attempt) {
+        server.run ??= {
+          started_at: new Date().toISOString(),
+          deadline: limit ? new Date(Date.now() + deadlineIn).toISOString() : null,
+          answers: [[], []],
+        }
+        return reply(200, { state: 'started', run: runPayload() })
+      }
+      if (path === RUN && method === 'GET') {
+        return server.run ? reply(200, runPayload()) : reply(404, { detail: 'None.' })
+      }
+      if (path === RUN && method === 'PUT') {
+        if (saveFails) return reply(409, { detail: 'Your time ran out.', ended: true })
+        server.saves.push(body)
+        return reply(200, { saved_at: new Date().toISOString(), deadline: server.run?.deadline })
+      }
+      if (path === ATTEMPTS && method === 'POST') {
+        server.submits.push(body)
+        server.run = null
+        return reply(201, {
+          state: 'exhausted',
+          passed: false,
+          score: 0.5,
+          correct: 1,
+          total: 2,
+          needed: 1,
+          attempts_left: 0,
+          picks: body.answers,
+          review: [{ correct: true }, { correct: false }],
+          history: [],
+          questions: SAMPLE_QUESTIONS,
+        })
+      }
+      const response = await base(url, init)
+      if (path === '/api/v1/progress/courses/1/' && server.run) {
+        const data = await response.json()
+        return reply(200, {
+          ...data,
+          quiz_runs: {
+            2: { in_progress: true, deadline: server.run.deadline, unlocked_until: null },
+          },
+        })
+      }
+      return response
+    }),
+  )
+  return { calls, server }
+}
+
+const row = () => screen.getByText('Sources quiz').closest('li')!
+
+describe('Schedule helpers', () => {
+  it('say where a learner stands', () => {
+    const plan = { opensAt: 1000, closesAt: 2000, limitMinutes: 60 }
+    expect(openness(plan, 500, null)).toBe('locked')
+    expect(openness(plan, 1500, null)).toBe('open')
+    expect(openness(plan, 2500, null)).toBe('closed')
+    expect(openness(plan, 2500, 3000)).toBe('open') // unlocked for them
+    expect(formatLeft(65_000)).toBe('1:05')
+    expect(formatLeft(3_725_000)).toBe('1:02:05')
+    expect(formatLeft(-5)).toBe('0:00')
+    expect(describeSchedule({ opensAt: null, closesAt: null, limitMinutes: 45 })).toBe('45 min')
+    expect(parseSchedule({ questions: [] })).toBeNull()
+  })
+})
+
+describe('A scheduled quiz', () => {
+  it('before it opens says when, offers no Start and has no questions on the page', async () => {
+    scheduledApi({ opens: Date.now() + HOUR })
+    renderAt('/courses/1/lessons/3')
+    await screen.findByText('Sources quiz')
+    await waitFor(() => expect(within(row()).getByText(/^Opens /)).toBeInTheDocument())
+    expect(within(row()).queryByRole('button', { name: /Start quiz/ })).not.toBeInTheDocument()
+    expect(screen.queryByText(SAMPLE_QUESTIONS[0].text)).not.toBeInTheDocument()
+  })
+
+  it('after it closes says so', async () => {
+    scheduledApi({ opens: Date.now() - 2 * HOUR, closes: Date.now() - HOUR })
+    renderAt('/courses/1/lessons/3')
+    await screen.findByText('Sources quiz')
+    await waitFor(() => expect(within(row()).getByText('Closed')).toBeInTheDocument())
+  })
+
+  it('starts on the server, shows the time left, allows skipping and autosaves', async () => {
+    const { calls, server } = scheduledApi()
+    renderAt('/courses/1/lessons/3')
+    const start = await screen.findByRole('button', { name: 'Start quiz' })
+    await waitFor(() => expect(start).toBeEnabled())
+    fireEvent.click(start)
+    await screen.findByText(SAMPLE_QUESTIONS[0].text)
+    expect(calls).toContainEqual({ method: 'POST', path: START, body: { attempt: true } })
+    expect(screen.getByText(/Time left/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled() // may skip
+    fireEvent.click(screen.getByLabelText('A source'))
+    await waitFor(() => expect(server.saves).toContainEqual({ answers: [[0], []] }), {
+      timeout: 4000,
+    })
+  })
+
+  it('carries on with the attempt in progress after a reload', async () => {
+    scheduledApi({ inProgress: true })
+    renderAt('/courses/1/lessons/3')
+    const resume = await screen.findByRole('button', { name: 'Continue quiz' })
+    fireEvent.click(resume)
+    await screen.findByText(SAMPLE_QUESTIONS[0].text)
+    expect(screen.getByLabelText('A destination')).toBeChecked() // the server's saved answer
+  })
+
+  it('submits by itself when the time runs out', async () => {
+    const { server } = scheduledApi({ inProgress: true, deadlineIn: 1500 })
+    renderAt('/courses/1/lessons/3')
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue quiz' }))
+    await screen.findByText(SAMPLE_QUESTIONS[0].text)
+    await waitFor(() => expect(server.submits).toHaveLength(1), { timeout: 5000 })
+    expect(server.submits[0]).toEqual({ answers: [[1], []] })
+  })
+
+  it('says so when the server reports the time already ran out', async () => {
+    scheduledApi({ inProgress: true, saveFails: true })
+    renderAt('/courses/1/lessons/3')
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue quiz' }))
+    await screen.findByText(SAMPLE_QUESTIONS[0].text)
+    fireEvent.click(screen.getByLabelText('A source'))
+    expect(
+      await screen.findByText('Your time ran out, so your answers were submitted.', undefined, {
+        timeout: 4000,
+      }),
+    ).toBeInTheDocument()
+  })
+})

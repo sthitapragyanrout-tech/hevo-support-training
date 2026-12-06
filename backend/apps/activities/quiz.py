@@ -17,6 +17,7 @@ explanation?}`: the learner types an answer and a mentor or trainer gives it mar
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any
 
 DEFAULT_PASS_THRESHOLD = 0.7
@@ -51,6 +52,112 @@ def pass_threshold(config: Any) -> float:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return DEFAULT_PASS_THRESHOLD
     return float(value)
+
+
+# ---------------------------------------------------------------- schedule
+
+MAX_TIME_LIMIT_MINUTES = 600
+
+
+@dataclass(frozen=True)
+class Schedule:
+    """When a quiz may be started and how long an attempt lasts. Every part is optional; a quiz
+    with any of them is "scheduled": its questions are handed out only when an attempt starts
+    (see `progress.runs`), and each attempt has a server-held deadline."""
+
+    opens_at: datetime | None = None
+    closes_at: datetime | None = None
+    time_limit: timedelta | None = None
+
+    @property
+    def any(self) -> bool:
+        return bool(self.opens_at or self.closes_at or self.time_limit)
+
+    def payload(self) -> dict[str, Any]:
+        return {
+            "opens_at": self.opens_at.isoformat() if self.opens_at else None,
+            "closes_at": self.closes_at.isoformat() if self.closes_at else None,
+            "time_limit_minutes": int(self.time_limit.total_seconds() // 60)
+            if self.time_limit
+            else None,
+        }
+
+
+def _moment(value: Any) -> datetime | None:
+    """An ISO date-time with a time zone, or None (absent, empty, unreadable or zone-less)."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else None
+
+
+def _minutes(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if 1 <= value <= MAX_TIME_LIMIT_MINUTES else None
+
+
+def schedule(config: Any) -> Schedule:
+    if not isinstance(config, dict):
+        return Schedule()
+    minutes = _minutes(config.get("time_limit_minutes"))
+    return Schedule(
+        opens_at=_moment(config.get("opens_at")),
+        closes_at=_moment(config.get("closes_at")),
+        time_limit=timedelta(minutes=minutes) if minutes else None,
+    )
+
+
+def is_scheduled(config: Any) -> bool:
+    return schedule(config).any
+
+
+def _schedule_problems(config: Any) -> list[str]:
+    if not isinstance(config, dict):
+        return []
+    problems: list[str] = []
+    for key, label in (("opens_at", "Opens at"), ("closes_at", "Closes at")):
+        raw = config.get(key)
+        if raw not in (None, "") and _moment(raw) is None:
+            problems.append(f"{label} must be a date and time with a time zone.")
+    raw_limit = config.get("time_limit_minutes")
+    if raw_limit is not None and _minutes(raw_limit) is None:
+        problems.append(
+            f"The time limit must be a whole number of minutes from 1 to {MAX_TIME_LIMIT_MINUTES}."
+        )
+    plan = schedule(config)
+    if plan.opens_at and plan.closes_at and plan.closes_at <= plan.opens_at:
+        problems.append("The closing time must be after the opening time.")
+    return problems
+
+
+def partial_answers(config: Any, raw: Any) -> list[Any]:
+    """A timed attempt's answers as far as they go: what is valid is kept, anything missing or
+    malformed counts as unanswered (an empty choice list, or empty text). Used when time runs out
+    or for a scheduled submit, where "answer every question" can't be required."""
+    given = raw if isinstance(raw, list) else []
+    out: list[Any] = []
+    written_chars = 0
+    for index, question in enumerate(questions(config)):
+        picked = given[index] if index < len(given) else None
+        if is_written(question):
+            text = picked.strip()[:MAX_WRITTEN_CHARS] if isinstance(picked, str) else ""
+            text = text[: max(0, MAX_WRITTEN_TOTAL_CHARS - written_chars)]
+            written_chars += len(text)
+            out.append(text)
+            continue
+        count = len(_choices(question))
+        if not isinstance(picked, list) or not all(
+            isinstance(p, int) and not isinstance(p, bool) and 0 <= p < count for p in picked
+        ):
+            out.append([])
+            continue
+        unique = sorted(set(picked))
+        out.append(unique if is_multiple(question) or len(unique) == 1 else [])
+    return out
 
 
 def exam_mode(config: Any) -> bool:
@@ -133,7 +240,28 @@ def required_correct(config: Any) -> int:
 
 def learner_view(config: Any) -> dict[str, Any]:
     """Everything a learner needs to answer — never the answer key or the
-    explanations."""
+    explanations. A scheduled quiz's questions are not part of it: they are handed out only when
+    an attempt starts (`progress.runs`), so they can't be read before the quiz opens."""
+    plan = schedule(config)
+    if plan.any:
+        view: dict[str, Any] = {
+            "questions": [],
+            "scheduled": True,
+            "schedule": plan.payload(),
+            "question_count": len(questions(config)),
+            "points": total_points(config),
+            "pass_threshold": pass_threshold(config),
+        }
+    else:
+        view = {"questions": learner_questions(config), "pass_threshold": pass_threshold(config)}
+    # Only what the learner is told about: nothing here mentions the leave count.
+    if exam_mode(config):
+        view["no_copy_paste"] = True
+    return view
+
+
+def learner_questions(config: Any) -> list[dict[str, Any]]:
+    """The questions as a learner sees them: text and choices, never the key."""
     out: list[dict[str, Any]] = []
     for q in questions(config):
         if is_written(q):
@@ -151,11 +279,7 @@ def learner_view(config: Any) -> dict[str, Any]:
             out.append(
                 {"text": q.get("text", ""), "choices": _choices(q), "multiple": is_multiple(q)}
             )
-    view: dict[str, Any] = {"questions": out, "pass_threshold": pass_threshold(config)}
-    # Only what the learner is told about: nothing here mentions the leave count.
-    if exam_mode(config):
-        view["no_copy_paste"] = True
-    return view
+    return out
 
 
 # ------------------------------------------------------------------ authoring
@@ -189,6 +313,7 @@ def check_complete(config: Any) -> list[str]:
             problems.append(f"{prefix} needs a correct answer.")
         elif any(c >= len(choices) for c in correct):
             problems.append(f"{prefix} has a correct answer that isn’t one of its choices.")
+    problems.extend(_schedule_problems(config))
     if has_written(config):
         from apps.manual_sim import eligibility
 

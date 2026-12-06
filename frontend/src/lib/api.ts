@@ -186,6 +186,26 @@ export interface CourseProgressPayload {
   sim?: Record<string, SimSummary>
   /** Mentor-rated simulations the learner has opened: where their work stands. */
   rated?: Record<string, RatedSummary>
+  /** Scheduled quizzes with an attempt in progress or an unlock (absent when there are none). */
+  quiz_runs?: Record<string, QuizRunSummary>
+}
+
+/** A scheduled quiz, as far as the course page needs to know. */
+export interface QuizRunSummary {
+  in_progress: boolean
+  deadline: string | null
+  unlocked_until: string | null
+}
+
+/** An attempt in progress at a scheduled quiz: the questions are handed out only here. */
+export interface QuizRun {
+  started_at: string
+  /** null: an untimed attempt. */
+  deadline: string | null
+  /** The server's clock when it answered, so the countdown is right whatever the device says. */
+  server_now: string
+  questions: Record<string, unknown>[]
+  answers: Answer[]
 }
 
 export type RatedStatus =
@@ -284,6 +304,8 @@ export interface AttemptResult {
   picks: Answer[]
   review: QuestionReview[]
   history: AttemptHistoryRow[]
+  /** A scheduled quiz's questions (the course page doesn't carry them). */
+  questions?: Record<string, unknown>[]
 }
 
 /** One try, as listed under "Your attempts". */
@@ -475,9 +497,10 @@ export const progressApi = {
   summary: () => request<{ courses: ProgressCourse[] }>(progress('summary/')),
   course: (versionId: number | string) =>
     request<CourseProgressPayload>(progress(`courses/${versionId}/`)),
-  /** `attempt`: a quiz attempt is beginning (the server notes its settings until submit). */
+  /** `attempt`: a quiz attempt is beginning (the server notes its settings until submit). A
+   * scheduled quiz answers with its run (the questions and deadline). */
   startActivity: (id: number, opts: { attempt?: boolean } = {}) =>
-    request<{ state: ActivityState }>(progress(`activities/${id}/start/`), {
+    request<{ state: ActivityState; run?: QuizRun }>(progress(`activities/${id}/start/`), {
       method: 'POST',
       ...(opts.attempt ? { body: JSON.stringify({ attempt: true }) } : {}),
     }),
@@ -493,6 +516,13 @@ export const progressApi = {
       body: JSON.stringify(session ? { answers, session } : { answers }),
     }),
   attempts: (id: number) => request<AttemptReport>(progress(`activities/${id}/attempts/`)),
+  /** A scheduled quiz's attempt in progress (any device). */
+  run: (id: number) => request<QuizRun>(progress(`activities/${id}/run/`)),
+  saveRun: (id: number, answers: Answer[], session?: AttemptSession) =>
+    request<{ saved_at: string; deadline: string | null }>(progress(`activities/${id}/run/`), {
+      method: 'PUT',
+      body: JSON.stringify(session ? { answers, session } : { answers }),
+    }),
   resetAttempts: (id: number) =>
     request<void>(progress(`activities/${id}/attempts/`), { method: 'DELETE' }),
   watchState: (id: number) => request<WatchReply>(progress(`activities/${id}/watch/`)),

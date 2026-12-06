@@ -8,6 +8,7 @@ urlpatterns = [
     path("summary/", views.SummaryView.as_view(), name="summary"),
     path("courses/<int:version_id>/", views.CourseProgressView.as_view(), name="course"),
     path("activities/<int:pk>/start/", views.ActivityStartView.as_view(), name="activity-start"),
+    path("activities/<int:pk>/run/", views.ActivityRunView.as_view(), name="activity-run"),
     path(
         "activities/<int:pk>/complete/",
         views.ActivityCompleteView.as_view(),

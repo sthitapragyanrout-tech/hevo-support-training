@@ -17,7 +17,7 @@ from apps.catalog.models import Activity
 from apps.certification import services as cert_services
 from apps.certification.models import Certificate
 from apps.enrollment.models import Program
-from apps.progress import dashboard, reporting, services, summary
+from apps.progress import dashboard, reporting, runs, services, summary
 
 from .base import ConsoleError, ConsoleView, optional_int, paginate
 
@@ -28,6 +28,8 @@ MANAGE_ATTEMPTS = "progress.manage_attempts"
 # How often a learner left an exam-mode quiz. Admin-only by default, and enforced here: without it
 # the fields are simply absent from the response.
 VIEW_INTEGRITY = "progress.view_integrity"
+# Unlock a scheduled quiz for one learner, or give an attempt in progress more time.
+MANAGE_EXAMS = "progress.manage_exams"
 
 
 class ResultCoursesView(ConsoleView):
@@ -102,6 +104,52 @@ class ResetAttemptsView(ConsoleView):
             changes={"learner": learner.email, **removed},
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class _QuizOverrideView(ConsoleView):
+    """An admin override on one learner's scheduled quiz, always written to the audit log."""
+
+    required_action = MANAGE_EXAMS
+    action = ""
+
+    def apply(self, learner, activity, body) -> dict:  # pragma: no cover - subclasses
+        raise NotImplementedError
+
+    def post(self, request: Request, user_id: int, activity_id: int) -> Response:
+        learner = get_object_or_404(User, pk=user_id)
+        activity = get_object_or_404(Activity, pk=activity_id, activity_type="mcq")
+        body = request.data if isinstance(request.data, dict) else {}
+        try:
+            changes = self.apply(learner, activity, body)
+        except services.ProgressError as exc:
+            raise ConsoleError(exc.message, exc.status_code) from exc
+        audit.record(
+            request,
+            self.action,
+            target_type="activity",
+            target_id=activity_id,
+            target_label=f"{learner.email} · {activity.title}",
+            changes={"learner": learner.email, **changes},
+        )
+        return Response(changes)
+
+
+class UnlockQuizView(_QuizOverrideView):
+    """Let one learner start a scheduled quiz outside its window, until a chosen time."""
+
+    action = "quiz.unlock"
+
+    def apply(self, learner, activity, body) -> dict:
+        return runs.unlock(learner, activity, body.get("until"))
+
+
+class ExtendQuizView(_QuizOverrideView):
+    """Give one learner's attempt in progress more minutes."""
+
+    action = "quiz.extend"
+
+    def apply(self, learner, activity, body) -> dict:
+        return runs.extend(learner, activity, body.get("minutes"))
 
 
 class DashboardView(ConsoleView):

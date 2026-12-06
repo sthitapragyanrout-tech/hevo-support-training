@@ -41,8 +41,33 @@ class CourseProgressView(ProgressView):
 class ActivityStartView(ProgressView):
     def post(self, request: Request, pk: int) -> Response:
         body = request.data if isinstance(request.data, dict) else {}
-        attempt = body.get("attempt") is True
-        return Response({"state": services.start_activity(request.user, pk, attempt=attempt)})
+        if body.get("attempt") is True:
+            return Response(services.start_attempt(request.user, pk))
+        return Response({"state": services.start_activity(request.user, pk)})
+
+
+class ActivityRunView(ProgressView):
+    """A scheduled quiz's attempt in progress: GET resumes it (any device), PUT autosaves the
+    answers so far. If its time ran out, it has just been submitted: 409 with `ended`."""
+
+    def handle_exception(self, exc):
+        from . import runs
+
+        if isinstance(exc, runs.Ended):
+            return Response(
+                {"detail": "Your time ran out, so your answers were submitted.", "ended": True},
+                status=status.HTTP_409_CONFLICT,
+            )
+        return super().handle_exception(exc)
+
+    def get(self, request: Request, pk: int) -> Response:
+        return Response(services.resume_run(request.user, pk))
+
+    def put(self, request: Request, pk: int) -> Response:
+        body = request.data if isinstance(request.data, dict) else {}
+        return Response(
+            services.autosave_run(request.user, pk, body.get("answers"), body.get("session"))
+        )
 
 
 class ActivityCompleteView(ProgressView):

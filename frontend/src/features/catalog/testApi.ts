@@ -15,6 +15,7 @@ function courseFor(options: Options): TreeNode {
         a.is_required = options.quizRequired ?? false
         a.max_attempts = options.quizMaxAttempts ?? 3
         if (options.quizNoCopyPaste) a.config = { ...a.config, no_copy_paste: true }
+        if (options.quizConfig) a.config = { ...a.config, ...options.quizConfig }
       }
     }
     n.children.forEach(walk)
@@ -46,6 +47,8 @@ interface Options {
   quizMaxAttempts?: number
   /** The sample quiz has copy and paste turned off (exam mode, as the learner payload says it). */
   quizNoCopyPaste?: boolean
+  /** Replace parts of the sample quiz's learner config (e.g. to make it a scheduled quiz). */
+  quizConfig?: Record<string, unknown>
   /** Let the learner reset their own quiz attempts (the dev-only switch). */
   canReset?: boolean
   /** `sequential`: lesson 7 (Failures) is locked until lesson 3 (Pipelines) is complete. */

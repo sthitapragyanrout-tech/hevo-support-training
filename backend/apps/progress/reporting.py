@@ -23,7 +23,7 @@ from apps.enrollment import access
 from apps.enrollment.models import Enrollment, ModuleExclusion
 from apps.manual_sim.models import QuizReview
 
-from . import watching
+from . import runs, watching
 from .models import ActivityAttempt, ActivityProgress, LessonCompletion, VideoWatch
 
 User = get_user_model()
@@ -332,6 +332,8 @@ def watch_row(watch: VideoWatch | None, activity: Activity) -> dict[str, Any] | 
 def learner_detail(user, *, include_integrity: bool = False) -> dict[str, Any]:
     """One learner: for each course they've touched, lessons done and every
     completable activity with its state and (for quizzes) every attempt."""
+    # A scheduled-quiz attempt whose time ran out is submitted before it is reported.
+    runs.finalize_expired(user=user)
     progress_by_activity = {
         p.activity_id: p
         for p in ActivityProgress.objects.filter(user=user).select_related("activity")
@@ -410,6 +412,9 @@ def learner_detail(user, *, include_integrity: bool = False) -> dict[str, Any]:
                 "sim": _sim_for(sims, activity),
                 "rated": rated.get(activity.id) if activity.activity_type == "manual_sim" else None,
             }
+            if activity.activity_type == "mcq" and quiz.is_scheduled(activity.config):
+                entry["schedule"] = quiz.schedule(activity.config).payload()
+                entry["run"] = runs.status(row)
             waiting = waiting_reviews.get(activity.id)
             if include_integrity and waiting is not None:
                 record = integrity_of(waiting)

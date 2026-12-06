@@ -8,6 +8,7 @@ export const CAN = {
   manageRoles: 'accounts.manage_roles',
   viewResults: 'progress.view_results',
   manageAttempts: 'progress.manage_attempts',
+  manageExams: 'progress.manage_exams',
   viewAudit: 'audit.view_audit',
   rateSimulations: 'manual_sim.rate_submissions',
   manageReviews: 'manual_sim.manage_reviews',

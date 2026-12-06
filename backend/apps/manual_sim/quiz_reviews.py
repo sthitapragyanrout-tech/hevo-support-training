@@ -251,6 +251,8 @@ def rate(rater, review_id: int, marks, comments=None, overall=None, *, now=None)
             "left_count": review.left_count,
             "away_seconds": review.away_seconds,
             "away_trips": review.away_trips,
+            "started_at": review.started_at,
+            "ended_by": review.ended_by,
         },
     )
     review.attempt = ActivityAttempt.objects.get(user=learner, activity=activity, number=taken + 1)

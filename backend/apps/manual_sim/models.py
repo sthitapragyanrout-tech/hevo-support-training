@@ -265,6 +265,9 @@ class QuizReview(models.Model):
     away_seconds = models.PositiveIntegerField(null=True, blank=True)
     # Each counted trip away: {kind: "tab" | "window", seconds, question (1-based or null)}.
     away_trips = models.JSONField(default=list, blank=True)
+    # A scheduled quiz's attempt: when it started and how it ended (see `progress.ActivityAttempt`).
+    started_at = models.DateTimeField(null=True, blank=True)
+    ended_by = models.CharField(max_length=10, blank=True)
     submitted_at = models.DateTimeField()
     review_due_at = models.DateTimeField()
 

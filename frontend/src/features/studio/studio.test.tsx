@@ -717,6 +717,35 @@ describe('Quiz editor', () => {
     expect(patches(calls)[0]).toEqual({ config: expect.objectContaining({ exam_mode: true }) })
   })
 
+  it('saves a schedule: opening time as a full date-time, and a time limit', async () => {
+    const calls = await open()
+    fireEvent.change(await screen.findByLabelText('Opens at'), {
+      target: { value: '2026-12-12T10:00' },
+    })
+    await waitFor(() => expect(patches(calls)).toHaveLength(1))
+    expect(patches(calls)[0]).toEqual({
+      config: expect.objectContaining({ opens_at: new Date('2026-12-12T10:00').toISOString() }),
+    })
+    const limit = screen.getByLabelText('Time limit (minutes)')
+    fireEvent.change(limit, { target: { value: '60' } })
+    fireEvent.blur(limit)
+    await waitFor(() => expect(patches(calls)).toHaveLength(2))
+    expect(patches(calls)[1]).toEqual({
+      config: expect.objectContaining({ time_limit_minutes: 60 }),
+    })
+  })
+
+  it('refuses a closing time before the opening time, without calling the server', async () => {
+    const calls = await open(quizCourse({ opens_at: new Date('2026-12-12T10:00').toISOString() }))
+    fireEvent.change(await screen.findByLabelText('Closes at'), {
+      target: { value: '2026-12-12T09:00' },
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The closing time must be after the opening time.',
+    )
+    expect(patches(calls)).toHaveLength(0)
+  })
+
   it('refuses a pass mark that is not a percentage, without calling the server', async () => {
     const calls = await open()
     const pass = await screen.findByLabelText('Pass mark (%)')

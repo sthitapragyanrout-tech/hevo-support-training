@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { Icon } from '../../components/Icon'
+import { ScheduleSettings } from './ScheduleSettings'
 import { AutosaveField } from './AutosaveField'
 import { useConfigWriter } from './useConfigWriter'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -123,6 +124,12 @@ export function QuizEditor({ activity, disabled, save }: EditorProps) {
         Exam mode: turn off copy and paste, and record how often the learner leaves the quiz
         (visible to admins only)
       </label>
+      <ScheduleSettings
+        activityId={activity.id}
+        config={config}
+        disabled={disabled}
+        write={write}
+      />
 
       {questions.length === 0 && (
         <p className={styles.empty}>No questions yet. Add the first one below.</p>

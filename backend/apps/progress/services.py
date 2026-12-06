@@ -195,7 +195,8 @@ def lesson_of(activity: Activity) -> ContentNode | None:
 
 def start_activity(user, activity_id: int, *, attempt: bool = False) -> str:
     """Mark the activity started. With `attempt`, the learner is beginning a quiz attempt: note
-    when, and whether the quiz is in exam mode, so that setting holds until they submit."""
+    when, and whether the quiz is in exam mode, so that setting holds until they submit. (A
+    scheduled quiz's attempt goes through `start_run` instead.)"""
     activity = _activity(activity_id, user)
     _assert_lesson_open(user, _lesson_of(activity))
     now = timezone.now()
@@ -207,6 +208,40 @@ def start_activity(user, activity_id: int, *, attempt: bool = False) -> str:
         row.run_exam_mode = quiz.exam_mode(activity.config)
         row.save(update_fields=["run_started_at", "run_exam_mode"])
     return row.state
+
+
+def start_attempt(user, activity_id: int) -> dict:
+    """The learner pressed Start on a quiz. A scheduled quiz starts (or carries on with) its run
+    and hands out the questions (`runs.start`); any other quiz just notes the start, as before."""
+    from . import runs
+
+    activity = _activity(activity_id, user)
+    if activity.activity_type == "mcq" and quiz.is_scheduled(activity.config):
+        _assert_lesson_open(user, _lesson_of(activity))
+        return {"state": ActivityProgress.State.STARTED, "run": runs.start(user, activity)}
+    return {"state": start_activity(user, activity_id, attempt=True)}
+
+
+def resume_run(user, activity_id: int) -> dict:
+    from . import runs
+
+    activity = _scheduled(activity_id, user)
+    return runs.resume(user, activity)
+
+
+def autosave_run(user, activity_id: int, answers, session) -> dict:
+    from . import runs
+
+    activity = _scheduled(activity_id, user)
+    return runs.autosave(user, activity, answers, session)
+
+
+def _scheduled(activity_id: int, user) -> Activity:
+    activity = _activity(activity_id, user)
+    _assert_lesson_open(user, _lesson_of(activity))
+    if activity.activity_type != "mcq" or not quiz.is_scheduled(activity.config):
+        raise NotCompletable("This quiz has no schedule.")
+    return activity
 
 
 @transaction.atomic
@@ -397,17 +432,43 @@ def submit_attempt(user, activity_id: int, raw_answers, session=None) -> dict:
 
     now = timezone.now()
     row, taken, limit = lock_attempts(user, activity)
+    if activity.activity_type == "mcq" and quiz.is_scheduled(activity.config):
+        # A scheduled quiz: only an attempt that was started may be submitted, partial answers
+        # are allowed, and a late submit is finalised from the last autosave (see `runs`).
+        from . import runs
+
+        outcome = runs.submit(row, activity, raw_answers, session, now)
+        return {**outcome, "questions": quiz.learner_questions(activity.config)}
     integrity = exam_integrity(row, activity, session) if activity.activity_type == "mcq" else None
 
     if activity.activity_type == "mcq" and quiz.has_written(activity.config):
-        return _submit_with_written(
-            user, activity, row, taken, limit, raw_answers, now, integrity or {}
-        )
+        try:
+            answers = quiz.validate_answers(activity.config, raw_answers)
+        except quiz.InvalidAnswers as exc:
+            raise BadAnswers(str(exc)) from exc
+        return submit_written(user, activity, row, taken, limit, answers, now, integrity or {})
 
     try:
         result, answers = descriptor.score(activity.config, raw_answers)
     except ValueError as exc:
         raise BadAnswers(str(exc)) from exc
+    return _record_scored(user, activity, row, taken, limit, answers, result, now, integrity)
+
+
+def submit_choices(
+    user, activity: Activity, row: ActivityProgress, taken: int, limit: int, answers, now, integrity
+) -> dict:
+    """Score already-normalised answers to a quiz of choice questions and record the try (a
+    scheduled quiz's submit or time-up; unanswered questions count as wrong)."""
+    result = quiz.score(activity.config, answers)
+    return _record_scored(user, activity, row, taken, limit, answers, result, now, integrity)
+
+
+def _record_scored(
+    user, activity: Activity, row: ActivityProgress, taken, limit, answers, result, now, integrity
+) -> dict:
+    descriptor = get_type(activity.activity_type)
+    assert descriptor is not None and descriptor.review is not None
     _end_run(row)
 
     attempts_left = record_attempt(
@@ -441,26 +502,22 @@ def submit_attempt(user, activity_id: int, raw_answers, session=None) -> dict:
     }
 
 
-def _submit_with_written(
+def submit_written(
     user,
     activity: Activity,
     row: ActivityProgress,
     taken: int,
     limit: int,
-    raw_answers,
+    answers: list,
     now,
     integrity: dict,
 ) -> dict:
-    """A quiz with written questions: score the choice part now and park the written answers for
-    marking. No attempt is recorded until they are marked (see `manual_sim.quiz_reviews`); the
-    learner is told so, and the next lesson isn't held up."""
+    """A quiz with written questions (answers already normalised): score the choice part now and
+    park the written answers for marking. No attempt is recorded until they are marked (see
+    `manual_sim.quiz_reviews`); the learner is told so, and the next lesson isn't held up."""
     from apps.manual_sim import quiz_reviews
 
     config = activity.config
-    try:
-        answers = quiz.validate_answers(config, raw_answers)
-    except quiz.InvalidAnswers as exc:
-        raise BadAnswers(str(exc)) from exc
     earned, possible, results = quiz.choice_part(config, answers)
     _end_run(row)
     quiz_reviews.submit(
@@ -510,8 +567,17 @@ def _history(user, activity: Activity) -> list[dict]:
 
 def attempts_report(user, activity_id: int) -> dict:
     """The learner's own attempt history and their latest try, reviewed. The
-    answer key appears only under the same rule as when they submitted."""
+    answer key appears only under the same rule as when they submitted. A scheduled quiz's
+    latest try carries its questions, since the course page doesn't."""
     activity = _activity(activity_id, user)
+    report = _attempts_report(user, activity)
+    if report.get("latest") and activity.activity_type == "mcq":
+        if quiz.is_scheduled(activity.config):
+            report["latest"]["questions"] = quiz.learner_questions(activity.config)
+    return report
+
+
+def _attempts_report(user, activity: Activity) -> dict:
     descriptor = get_type(activity.activity_type)
     if descriptor is None or descriptor.review is None:
         raise NotCompletable("This activity isn’t scored.")
@@ -780,6 +846,8 @@ def uncomplete_lesson(user, node_id: int) -> None:
 
 def course_progress(user, version_id: int) -> dict:
     """{"completed_lessons": [node ids], "activities": {activity id: state}}."""
+    from . import runs
+
     try:
         version = CourseVersion.objects.select_related("course").get(pk=version_id)
     except CourseVersion.DoesNotExist as exc:
@@ -797,12 +865,28 @@ def course_progress(user, version_id: int) -> dict:
     ]
     lessons = [node_id for node_id, provisional in completions if not provisional]
     awaiting = [node_id for node_id, provisional in completions if provisional]
+    rows = _progress_rows(user, version)
+    # A scheduled quiz whose time ran out while nobody was looking is submitted first, so what
+    # follows is up to date even if the background job hasn't run yet (no extra query otherwise).
+    now = timezone.now()
+    if any(r[3] is not None and r[2] is not None and now > r[3] + runs.GRACE for r in rows):
+        runs.finalize_expired(user=user, now=now)
+        rows = _progress_rows(user, version)
     activities = {
         activity_id: state
-        for activity_id, state in ActivityProgress.objects.filter(
-            user=user, activity__content_node__course_version=version
-        ).values_list("activity_id", "state")
+        for activity_id, state, *_ in rows
         if activity_id not in hidden_activities
+    }
+    # Scheduled quizzes: an attempt in progress (its deadline) and any unlock, so the page can
+    # offer Continue and say until when they may start. Never the answers or questions.
+    quiz_runs = {
+        activity_id: {
+            "in_progress": started is not None,
+            "deadline": deadline.isoformat() if started is not None and deadline else None,
+            "unlocked_until": unlocked.isoformat() if unlocked else None,
+        }
+        for activity_id, _state, started, deadline, unlocked in rows
+        if (started is not None or unlocked is not None) and activity_id not in hidden_activities
     }
     ordered = _lessons_in_order(version, disabled)
     # A lesson awaiting a rating has opened what follows it, but isn't complete.
@@ -826,7 +910,18 @@ def course_progress(user, version_id: int) -> dict:
             if a.locked and a.blocked_by is not None
         },
         "next_lesson_id": sequencing.next_lesson_id(ordered, done, version.learning_order),
+        # Only when there is something to say, so an ordinary course's payload is unchanged.
+        **({"quiz_runs": quiz_runs} if quiz_runs else {}),
     }
+
+
+def _progress_rows(user, version: CourseVersion) -> list[tuple]:
+    """(activity id, state, run started, run deadline, unlocked until) — one query."""
+    return list(
+        ActivityProgress.objects.filter(
+            user=user, activity__content_node__course_version=version
+        ).values_list("activity_id", "state", "run_started_at", "run_deadline", "unlocked_until")
+    )
 
 
 def _hidden_in(version: CourseVersion, disabled: frozenset[int]) -> tuple[set[int], set[int]]:

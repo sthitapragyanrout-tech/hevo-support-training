@@ -21,6 +21,16 @@ urlpatterns = [
         results.ResetAttemptsView.as_view(),
         name="reset-attempts",
     ),
+    path(
+        "results/learners/<int:user_id>/activities/<int:activity_id>/unlock/",
+        results.UnlockQuizView.as_view(),
+        name="quiz-unlock",
+    ),
+    path(
+        "results/learners/<int:user_id>/activities/<int:activity_id>/extend/",
+        results.ExtendQuizView.as_view(),
+        name="quiz-extend",
+    ),
     path("results/quizzes/", results.QuizListView.as_view(), name="quizzes"),
     path("results/quizzes/<int:activity_id>/", results.QuizDetailView.as_view(), name="quiz"),
     path("results/export/", results.ResultsExportView.as_view(), name="results-export"),

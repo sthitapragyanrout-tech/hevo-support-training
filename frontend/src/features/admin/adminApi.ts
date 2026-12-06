@@ -62,6 +62,14 @@ export interface QuizIntegrity {
   trips: { kind: 'tab' | 'window'; seconds: number; question: number | null }[]
 }
 
+export interface QuizRunStatus {
+  in_progress: boolean
+  started_at: string | null
+  deadline: string | null
+  saved_at: string | null
+  unlocked_until: string | null
+}
+
 export type ActivityStatus = 'not_started' | 'started' | 'completed' | 'exhausted'
 
 export interface LearnerActivity {
@@ -77,6 +85,14 @@ export interface LearnerActivity {
   awaiting_review?: boolean
   best_score: number | null
   attempts: AttemptRow[]
+  /** A scheduled quiz: its window and limit. */
+  schedule?: {
+    opens_at: string | null
+    closes_at: string | null
+    time_limit_minutes: number | null
+  }
+  /** A scheduled quiz: the attempt in progress and any unlock (null: neither). */
+  run?: QuizRunStatus | null
   /** The attempt still waiting for marks, when it was in exam mode (same visibility as `integrity`). */
   awaiting_integrity?: QuizIntegrity & { number: number }
   max_attempts: number
@@ -950,6 +966,18 @@ export const adminApi = {
     request<void>(admin(`results/learners/${learnerId}/activities/${activityId}/attempts/`), {
       method: 'DELETE',
     }),
+  /** Let one learner start a scheduled quiz until `until` (ISO), whatever its window. */
+  unlockQuiz: (learnerId: number, activityId: number, until: string) =>
+    request<{ unlocked_until: [string | null, string]; attempt_ends_at_unlock: boolean }>(
+      admin(`results/learners/${learnerId}/activities/${activityId}/unlock/`),
+      send('POST', { until }),
+    ),
+  /** Give one learner's attempt in progress more minutes. */
+  extendQuiz: (learnerId: number, activityId: number, minutes: number) =>
+    request<{ deadline: [string, string]; minutes: number }>(
+      admin(`results/learners/${learnerId}/activities/${activityId}/extend/`),
+      send('POST', { minutes }),
+    ),
   quizzes: (q: Query) => request<Paged<QuizRow>>(admin('results/quizzes/', q)),
   quiz: (id: number | string) => request<QuizDetail>(admin(`results/quizzes/${id}/`)),
   /** A plain link: the browser downloads the CSV with the session cookie. */

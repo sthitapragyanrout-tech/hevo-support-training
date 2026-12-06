@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Answer } from '../../../lib/api'
 import { pluralize } from '../treeUtils'
 import styles from './QuizActivity.module.css'
+import { formatLeft } from './quizSchedule'
 import { isAnswered, MAX_WRITTEN_CHARS, type Question, copyGuard } from './quizTypes'
 
 interface Props {
@@ -24,6 +25,10 @@ interface Props {
   onStep?: (step: number) => void
   /** Where to open (0-based): a saved draft carries on from its question. */
   initialStep?: number
+  /** A scheduled quiz's attempt: questions may be skipped or left blank, and when there is a
+   * deadline a countdown shows and `onTimeUp` fires once it reaches zero. `offset` is the server's
+   * clock minus this device's, so the countdown is right whatever the device says. */
+  timed?: { deadline: number | null; offset: number; onTimeUp: () => void }
 }
 
 /** One question at a time: answer, Next, … then Submit on the last one.
@@ -42,6 +47,7 @@ export function QuizRun({
   noCopyPaste = false,
   onStep,
   initialStep = 0,
+  timed,
 }: Props) {
   const [step, setStep] = useState(() => Math.min(Math.max(initialStep, 0), questions.length - 1))
   const promptRef = useRef<HTMLLegendElement>(null)
@@ -64,12 +70,16 @@ export function QuizRun({
   const mine = Array.isArray(picks[step]) ? (picks[step] as number[]) : []
   const text = typeof picks[step] === 'string' ? (picks[step] as string) : ''
   const hasWritten = questions.some((q) => q.written)
+  const partialOk = timed !== undefined
 
   return (
     <div
       className={`${styles.run} ${noCopyPaste ? styles.noCopy : ''}`}
       {...copyGuard(noCopyPaste)}
     >
+      {timed && timed.deadline !== null && (
+        <Countdown deadline={timed.deadline} offset={timed.offset} onTimeUp={timed.onTimeUp} />
+      )}
       <p className={styles.step}>
         Question {step + 1} of {questions.length}
         <span className={styles.track} aria-hidden="true">
@@ -146,7 +156,7 @@ export function QuizRun({
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            disabled={!everyAnswered || busy || !canRecord}
+            disabled={(!everyAnswered && !partialOk) || busy || !canRecord}
             onClick={onSubmit}
           >
             Submit answers
@@ -155,7 +165,7 @@ export function QuizRun({
           <button
             type="button"
             className="btn btn-primary btn-sm"
-            disabled={!answered}
+            disabled={!answered && !partialOk}
             onClick={() => setStep(step + 1)}
           >
             Next
@@ -175,6 +185,58 @@ export function QuizRun({
           </span>
         )}
       </div>
+    </div>
+  )
+}
+
+/** Time left on a scheduled attempt. Says so out loud at 5 minutes and at 1 minute, and calls
+ * `onTimeUp` once when it reaches zero (the server finalises it anyway if this tab is gone). */
+function Countdown({
+  deadline,
+  offset,
+  onTimeUp,
+}: {
+  deadline: number
+  offset: number
+  onTimeUp: () => void
+}) {
+  const left = () => deadline - (Date.now() + offset)
+  const [ms, setMs] = useState(left)
+  const fired = useRef(false)
+  const timeUp = useRef(onTimeUp)
+  useEffect(() => {
+    timeUp.current = onTimeUp
+  })
+  useEffect(() => {
+    const tick = () => {
+      const remaining = deadline - (Date.now() + offset)
+      setMs(remaining)
+      if (remaining <= 0 && !fired.current) {
+        fired.current = true
+        timeUp.current()
+      }
+    }
+    tick()
+    const id = window.setInterval(tick, 1000)
+    return () => window.clearInterval(id)
+  }, [deadline, offset])
+  const minutes = ms / 60000
+  const warning =
+    ms <= 0
+      ? 'Time is up. Submitting your answers…'
+      : minutes <= 1
+        ? 'Less than a minute left.'
+        : minutes <= 5
+          ? 'Less than 5 minutes left.'
+          : null
+  return (
+    <div className={`${styles.timer} ${minutes <= 5 ? styles.timerLow : ''}`}>
+      <span>
+        Time left <strong>{formatLeft(ms)}</strong>
+      </span>
+      <span role="status" aria-live="polite" className={styles.timerNote}>
+        {warning}
+      </span>
     </div>
   )
 }

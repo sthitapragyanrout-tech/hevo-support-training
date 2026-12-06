@@ -258,6 +258,8 @@ CELERY_BEAT_SCHEDULE = {
     # Reminders and housekeeping for notifications. Cheap database jobs, safe to repeat; they run
     # on the default queue (see CELERY_TASK_DEFAULT_QUEUE).
     "notifications-sweep": {"task": "notifications.sweep", "schedule": 900.0},
+    # Scheduled quizzes whose time ran out with nobody's browser left to submit them.
+    "quiz-finalize-expired": {"task": "progress.finalize_expired", "schedule": 60.0},
     "notifications-prune": {
         "task": "notifications.prune",
         "schedule": crontab(hour=3, minute=30),

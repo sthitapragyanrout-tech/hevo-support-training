@@ -33,7 +33,11 @@ def test_every_task_goes_to_its_own_queue(tasks):
     notifications = [t for t in tasks if t.startswith("notifications.")]
     assert set(notifications) == {"notifications.sweep", "notifications.prune"}
     assert {queue_of(t) for t in notifications} == {"media"}
-    assert set(tasks) == set(sim) | set(media) | set(notifications)  # nothing else falls through
+    # The same for submitting scheduled-quiz attempts whose time ran out: one small database job.
+    progress = [t for t in tasks if t.startswith("progress.")]
+    assert set(progress) == {"progress.finalize_expired"}
+    assert {queue_of(t) for t in progress} == {"media"}
+    assert set(tasks) == set(sim) | set(media) | set(notifications) | set(progress)
 
 
 def test_the_scheduled_sweepers_use_the_right_queues():

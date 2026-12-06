@@ -35,6 +35,15 @@ class ActivityProgress(models.Model):
     # the setting is fixed for the whole attempt.
     run_started_at = models.DateTimeField(null=True, blank=True)
     run_exam_mode = models.BooleanField(default=False)
+    # A scheduled quiz's attempt in progress (`progress.runs`): its server-held deadline (null for
+    # an untimed one), the answers and exam-mode report autosaved so far, and when they were
+    # saved. All cleared when the attempt is submitted or finalised.
+    run_deadline = models.DateTimeField(null=True, blank=True)
+    run_answers = models.JSONField(default=list, blank=True)
+    run_session = models.JSONField(default=dict, blank=True)
+    run_saved_at = models.DateTimeField(null=True, blank=True)
+    # An admin let this learner start a scheduled quiz outside its window, until this time.
+    unlocked_until = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         constraints = [
@@ -71,6 +80,10 @@ class ActivityAttempt(models.Model):
     away_seconds = models.PositiveIntegerField(null=True, blank=True)
     # Each counted trip away: {kind: "tab" | "window", seconds, question (1-based or null)}.
     away_trips = models.JSONField(default=list, blank=True)
+    # A scheduled quiz's attempt: when it started, and how it ended ("learner" submitted it, or
+    # "time_up" when the deadline passed). Blank for other attempts.
+    started_at = models.DateTimeField(null=True, blank=True)
+    ended_by = models.CharField(max_length=10, blank=True)
 
     class Meta:
         ordering = ["activity_id", "number"]
@@ -78,6 +91,7 @@ class ActivityAttempt(models.Model):
             ("view_results", "Can view learners' results"),
             ("manage_attempts", "Can reset a learner's quiz attempts"),
             ("view_integrity", "Can see how often a learner left an exam-mode quiz"),
+            ("manage_exams", "Can unlock a scheduled quiz for a learner or extend their time"),
         ]
         constraints = [
             models.UniqueConstraint(
