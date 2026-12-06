@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import type { Answer } from '../../../lib/api'
 import { pluralize } from '../treeUtils'
 import styles from './QuizActivity.module.css'
-import { isAnswered, MAX_WRITTEN_CHARS, type Question } from './quizTypes'
+import { isAnswered, MAX_WRITTEN_CHARS, type Question, copyGuard } from './quizTypes'
 
 interface Props {
   activityId: number
@@ -22,9 +22,9 @@ interface Props {
   noCopyPaste?: boolean
   /** Told which question (0-based) is on screen whenever it changes. */
   onStep?: (step: number) => void
+  /** Where to open (0-based): a saved draft carries on from its question. */
+  initialStep?: number
 }
-
-const block = (e: SyntheticEvent) => e.preventDefault()
 
 /** One question at a time: answer, Next, … then Submit on the last one.
  * Going Back keeps every answer. */
@@ -41,8 +41,9 @@ export function QuizRun({
   problem,
   noCopyPaste = false,
   onStep,
+  initialStep = 0,
 }: Props) {
-  const [step, setStep] = useState(0)
+  const [step, setStep] = useState(() => Math.min(Math.max(initialStep, 0), questions.length - 1))
   const promptRef = useRef<HTMLLegendElement>(null)
   const moved = useRef(false)
 
@@ -64,12 +65,11 @@ export function QuizRun({
   const text = typeof picks[step] === 'string' ? (picks[step] as string) : ''
   const hasWritten = questions.some((q) => q.written)
 
-  const guard = noCopyPaste
-    ? { onCopy: block, onCut: block, onPaste: block, onDrop: block, onDragStart: block }
-    : {}
-
   return (
-    <div className={`${styles.run} ${noCopyPaste ? styles.noCopy : ''}`} {...guard}>
+    <div
+      className={`${styles.run} ${noCopyPaste ? styles.noCopy : ''}`}
+      {...copyGuard(noCopyPaste)}
+    >
       <p className={styles.step}>
         Question {step + 1} of {questions.length}
         <span className={styles.track} aria-hidden="true">

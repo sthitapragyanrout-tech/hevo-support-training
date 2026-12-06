@@ -4,7 +4,7 @@ import { Icon } from '../../../components/Icon'
 import type { Answer, AttemptResult, QuestionReview } from '../../../lib/api'
 import { pluralize } from '../treeUtils'
 import styles from './QuizActivity.module.css'
-import { percent, shortDate, type Question } from './quizTypes'
+import { percent, shortDate, type Question, copyGuard } from './quizTypes'
 
 interface Props {
   result: AttemptResult
@@ -15,6 +15,8 @@ interface Props {
   /** Best score across every attempt (for the "out of attempts" line). */
   bestScore: number
   onTryAgain: () => void
+  /** Copy and paste are turned off for this quiz: the questions can't be copied here either. */
+  noCopyPaste?: boolean
 }
 
 /** How it went — percentage, what's needed, attempts left — with every
@@ -27,6 +29,7 @@ export function QuizResults({
   canTryAgain,
   bestScore,
   onTryAgain,
+  noCopyPaste = false,
 }: Props) {
   const [reviewing, setReviewing] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -38,7 +41,10 @@ export function QuizResults({
   const unit = hasWritten ? 'points' : 'correct'
 
   return (
-    <div className={styles.results}>
+    <div
+      className={`${styles.results} ${noCopyPaste ? styles.noCopy : ''}`}
+      {...copyGuard(noCopyPaste)}
+    >
       <div ref={ref} tabIndex={-1} role="status" className={styles.result}>
         {waiting || result.score == null ? (
           <>

@@ -1,3 +1,5 @@
+import type { SyntheticEvent } from 'react'
+
 import type { Answer } from '../../../lib/api'
 
 export interface Question {
@@ -41,3 +43,13 @@ export const shortDate = (iso: string) =>
     day: 'numeric',
     month: 'short',
   })
+
+const block = (e: SyntheticEvent) => e.preventDefault()
+
+/** Event handlers that stop copying, cutting, pasting and dragging text, for a quiz with copy and
+ * paste turned off. Spread onto the container; nothing when `on` is false. */
+export function copyGuard(on: boolean) {
+  return on
+    ? { onCopy: block, onCut: block, onPaste: block, onDrop: block, onDragStart: block }
+    : {}
+}

@@ -61,17 +61,26 @@ export function sessionOf(state: AwayState, now: number): AttemptSession {
 const isBack = () => document.visibilityState === 'visible' && document.hasFocus()
 
 /** Listens only while `active` (the questions are on screen for a real attempt). `question` gives
- * the 1-based number of the question on screen. Renders nothing and keeps its record in a ref: the
- * learner never sees it. */
-export function useAwayCounter(active: boolean, question: () => number) {
+ * the 1-based number of the question on screen; `onChange` hears every change (to keep it with the
+ * saved draft). Renders nothing and keeps its record in a ref: the learner never sees it. */
+export function useAwayCounter(
+  active: boolean,
+  question: () => number,
+  onChange?: (state: AwayState) => void,
+) {
   const state = useRef<AwayState>(initialAway)
   const current = useRef(question)
+  const changed = useRef(onChange)
   useEffect(() => {
     current.current = question
+    changed.current = onChange
   })
-  const dispatch = (event: AwayEvent) => {
-    state.current = awayReducer(state.current, event)
-  }
+  const dispatch = useCallback((event: AwayEvent) => {
+    const next = awayReducer(state.current, event)
+    if (next === state.current) return
+    state.current = next
+    changed.current?.(next)
+  }, [])
 
   useEffect(() => {
     if (!active) return
@@ -94,9 +103,19 @@ export function useAwayCounter(active: boolean, question: () => number) {
       window.removeEventListener('focus', back)
       document.removeEventListener('visibilitychange', visibility)
     }
-  }, [active])
+  }, [active, dispatch])
 
-  const reset = useCallback(() => dispatch({ type: 'reset' }), [])
+  const reset = useCallback(() => dispatch({ type: 'reset' }), [dispatch])
+  /** Carry on from a saved record (after a reload). A trip left open by the reload ends now if the
+   * page is back in view and focused; it counts as a tab switch, since the page was hidden. */
+  const restore = useCallback(
+    (saved: AwayState) => {
+      state.current = saved
+      if (saved.status === 'away' && isBack()) dispatch({ type: 'return', at: Date.now() })
+    },
+    [dispatch],
+  )
+  const snapshot = useCallback(() => state.current, [])
   const read = useCallback(() => sessionOf(state.current, Date.now()), [])
-  return { reset, read }
+  return { reset, restore, snapshot, read }
 }

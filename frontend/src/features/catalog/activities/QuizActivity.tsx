@@ -1,12 +1,14 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { progressApi, type Answer, type AttemptResult } from '../../../lib/api'
+import { useAuth } from '../../../lib/auth'
 import { useCourse } from '../courseContext'
 import { pluralize } from '../treeUtils'
 import { ActivityShell } from './ActivityShell'
-import { useAwayCounter } from './awayTracker'
+import { useAwayCounter, type AwayState } from './awayTracker'
 import styles from './QuizActivity.module.css'
 import { QuizResults } from './QuizResults'
+import { clearDraft, draftKey, loadDraft, saveDraft } from './quizDraft'
 import { QuizRun } from './QuizRun'
 import { blankAnswers, parseQuestions, percent } from './quizTypes'
 import type { RendererProps } from './types'
@@ -19,6 +21,7 @@ type View = 'closed' | 'run' | 'results'
  * activity frame as every other type. */
 export function QuizActivity({ activity }: RendererProps) {
   const { progress, preview } = useCourse()
+  const { user } = useAuth()
   const questions = useMemo(() => parseQuestions(activity.config), [activity.config])
   const passMark =
     typeof activity.config.pass_threshold === 'number' ? activity.config.pass_threshold : 0.7
@@ -41,13 +44,44 @@ export function QuizActivity({ activity }: RendererProps) {
   const [result, setResult] = useState<AttemptResult | null>(null)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  const [startStep, setStartStep] = useState(0)
   const canRecord = progress.available && !preview
   // Copy and paste are turned off for this quiz (the learner is told). For a real attempt the
   // server also notes the setting at Start, and how often they leave goes with the submit.
   const noCopyPaste = activity.config.no_copy_paste === true
   const examAttempt = noCopyPaste && canRecord
   const onScreen = useRef(0) // the question being shown, 0-based
-  const away = useAwayCounter(view === 'run' && examAttempt, () => onScreen.current + 1)
+
+  // Unsent answers are kept in this browser (per person and quiz) so a reload doesn't lose them.
+  const key = canRecord && user ? draftKey(user.id, activity.id) : null
+  // Read on every render (a small local read); bumping this after a save or clear re-renders.
+  const [, setDraftEdits] = useState(0)
+  const hasDraft = key ? loadDraft(key, questions.length) !== null : false
+  const latest = useRef({ picks, away: undefined as AwayState | undefined })
+  const persist = useCallback(() => {
+    if (!key || view !== 'run') return
+    const { picks: answers, away: record } = latest.current
+    saveDraft(key, { picks: answers, step: onScreen.current, t: record })
+  }, [key, view])
+
+  const away = useAwayCounter(
+    view === 'run' && examAttempt,
+    () => onScreen.current + 1,
+    (record) => {
+      latest.current.away = record
+      persist()
+    },
+  )
+
+  useEffect(() => {
+    latest.current.picks = picks
+    persist()
+  }, [picks, persist])
+
+  function forgetDraft() {
+    if (key) clearDraft(key)
+    setDraftEdits((n) => n + 1)
+  }
 
   const requirement = activity.is_required ? 'Required' : 'Optional'
   const tries = summary ? pluralize(summary.count, 'attempt') : null
@@ -83,12 +117,24 @@ export function QuizActivity({ activity }: RendererProps) {
   function start() {
     setResult(null)
     setProblem(null)
-    setPicks(blankAnswers(questions))
-    onScreen.current = 0
+    const draft = key ? loadDraft(key, questions.length) : null
+    if (key && !draft) forgetDraft() // stale or no longer fits this quiz
+    const answers = draft?.picks ?? blankAnswers(questions)
+    setPicks(answers)
+    onScreen.current = draft?.step ?? 0
+    setStartStep(draft?.step ?? 0)
+    latest.current.picks = answers
     if (examAttempt) {
-      away.reset()
+      latest.current.away = draft?.t
+      if (draft?.t) away.restore(draft.t)
+      else away.reset()
       // If this doesn't reach the server, the quiz's own setting applies at submit.
       void progressApi.startActivity(activity.id, { attempt: true }).catch(() => undefined)
+    }
+    // Keep the attempt from the start, so leaving and coming back offers "Continue quiz".
+    if (key) {
+      saveDraft(key, { picks: answers, step: onScreen.current, t: latest.current.away })
+      setDraftEdits((n) => n + 1)
     }
     setView('run')
   }
@@ -100,6 +146,7 @@ export function QuizActivity({ activity }: RendererProps) {
       setResult(
         await progress.submitAttempt(activity.id, picks, examAttempt ? away.read() : undefined),
       )
+      forgetDraft()
       setView('results')
     } catch (err) {
       setProblem(err instanceof Error ? err.message : 'Something went wrong. Please try again.')
@@ -130,6 +177,7 @@ export function QuizActivity({ activity }: RendererProps) {
     setProblem(null)
     try {
       await progress.resetAttempts(activity.id)
+      forgetDraft()
       setResult(null)
       setPicks(blankAnswers(questions))
       setView('closed')
@@ -152,8 +200,10 @@ export function QuizActivity({ activity }: RendererProps) {
         preview={preview}
         problem={problem}
         noCopyPaste={noCopyPaste}
+        initialStep={startStep}
         onStep={(step) => {
           onScreen.current = step
+          persist()
         }}
       />
     ) : view === 'results' && result ? (
@@ -164,6 +214,7 @@ export function QuizActivity({ activity }: RendererProps) {
         canTryAgain={canTryAgain}
         bestScore={summary?.best_score ?? result.score ?? 0}
         onTryAgain={start}
+        noCopyPaste={noCopyPaste}
       />
     ) : problem ? (
       <p role="alert" className={styles.problem}>
@@ -222,7 +273,7 @@ export function QuizActivity({ activity }: RendererProps) {
               disabled={questions.length === 0}
               onClick={start}
             >
-              {hasAttempts ? 'Try again' : 'Start quiz'}
+              {hasDraft ? 'Continue quiz' : hasAttempts ? 'Try again' : 'Start quiz'}
             </button>
           )}
         </>

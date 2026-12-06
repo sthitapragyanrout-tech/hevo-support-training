@@ -54,6 +54,9 @@
   line-height: 1.35;
   letter-spacing: -0.015em;
   color: var(--text);
+  /* Keep the author's line breaks (a table definition on its own lines, say). */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .number {

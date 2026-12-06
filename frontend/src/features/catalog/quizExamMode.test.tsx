@@ -151,3 +151,84 @@ describe('An ordinary quiz', () => {
     expect(calls.some((c) => c.path.endsWith('/activities/2/start/'))).toBe(false)
   })
 })
+
+describe('Unsent answers', () => {
+  it('survive a reload: the quiz offers to continue where the learner left off', async () => {
+    mockLearnerApi()
+    const first = renderAt('/courses/1/lessons/3')
+    await startQuiz()
+    fireEvent.click(screen.getByLabelText('A source'))
+    click('Next')
+    await screen.findByText(/Question 2 of 2/)
+    fireEvent.click(screen.getByLabelText('Full load'))
+    first.unmount() // the page reloads
+
+    renderAt('/courses/1/lessons/3')
+    const resume = await screen.findByRole('button', { name: 'Continue quiz' })
+    await waitFor(() => expect(resume).toBeEnabled())
+    fireEvent.click(resume)
+    await screen.findByText(/Question 2 of 2/)
+    expect(screen.getByLabelText('Full load')).toBeChecked()
+    click('Back')
+    await screen.findByText(/Question 1 of 2/)
+    expect(screen.getByLabelText('A source')).toBeChecked()
+  })
+
+  it('are forgotten once submitted', async () => {
+    mockLearnerApi()
+    renderAt('/courses/1/lessons/3')
+    await startQuiz()
+    await takeAndSubmit()
+    expect(window.localStorage.length).toBe(0)
+    expect(screen.queryByRole('button', { name: 'Continue quiz' })).not.toBeInTheDocument()
+  })
+
+  it('keep the exam-mode record too, so a reload counts as leaving rather than wiping it', async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const { calls } = mockLearnerApi({ quizNoCopyPaste: true })
+    const first = renderAt('/courses/1/lessons/3')
+    await startQuiz()
+    leaveForTab() // a tab switch before the reload
+    comeBack()
+    visibility = 'hidden'
+    act(() => document.dispatchEvent(new Event('visibilitychange'))) // the reload hides the page
+    first.unmount()
+    visibility = 'visible'
+
+    renderAt('/courses/1/lessons/3')
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue quiz' }))
+    await screen.findByText(/Question 1 of 2/)
+    await takeAndSubmit()
+    const trips = attemptBody(calls)?.session?.trips ?? []
+    expect(trips.map((t) => t.kind)).toEqual(['tab', 'tab'])
+  })
+
+  it('are not kept in a staff preview', async () => {
+    mockLearnerApi()
+    renderAt('/courses/1/lessons/3?preview=1')
+    await screen.findByText('Sources quiz')
+    expect(window.localStorage.length).toBe(0)
+  })
+})
+
+describe('After submitting', () => {
+  it('the results and the reviewed questions still cannot be copied', async () => {
+    mockLearnerApi({ quizNoCopyPaste: true })
+    renderAt('/courses/1/lessons/3')
+    await startQuiz()
+    await takeAndSubmit()
+    expect(fireEvent.copy(screen.getByRole('status'))).toBe(false)
+    const review = screen.queryByRole('button', { name: /review/i })
+    if (review) fireEvent.click(review)
+    const question = await screen.findByText(/Where does a pipeline read its data from\?/)
+    expect(fireEvent.copy(question)).toBe(false)
+  })
+
+  it('an ordinary quiz’s results can be copied', async () => {
+    mockLearnerApi()
+    renderAt('/courses/1/lessons/3')
+    await startQuiz()
+    await takeAndSubmit()
+    expect(fireEvent.copy(screen.getByRole('status'))).toBe(true)
+  })
+})
