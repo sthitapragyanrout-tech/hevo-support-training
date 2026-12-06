@@ -553,8 +553,9 @@ def submit_written(
         "pending": True,
         "passed": False,
         "score": None,
-        "correct": earned,
-        "total": possible,
+        # No partial score: the choice part is scored now but shown only with the final result.
+        "correct": None,
+        "total": None,
         "needed": None,
         "attempts_left": max(limit - taken - 1, 0) if limit else None,
         "picks": answers,
@@ -643,8 +644,8 @@ def _attempts_report(user, activity: Activity) -> dict:
                 "pending": True,
                 "passed": False,
                 "score": None,
-                "correct": waiting.auto_earned,
-                "total": waiting.auto_possible,
+                "correct": None,  # no partial score while it is being marked
+                "total": None,
                 "needed": None,
                 "attempts_left": max(limit - taken - 1, 0) if limit else None,
                 "picks": waiting.answers,

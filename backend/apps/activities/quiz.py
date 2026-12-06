@@ -455,7 +455,9 @@ def review_attempt(
                 item["reference_answer"] = str(question.get("reference_answer") or "")
                 item["key_points"] = str(question.get("key_points") or "")
         else:
-            item = {"kind": "choice", "correct": bool(detail)}
+            # While written answers are being marked, nothing says how the choice questions went:
+            # the learner gets one score, once it is all marked.
+            item = {"kind": "choice", "correct": None if pending else bool(detail)}
             if reveal:
                 item["correct_answers"] = correct_choices(question)
         if reveal:

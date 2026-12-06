@@ -50,9 +50,8 @@ export function QuizResults({
           <>
             <p className={styles.verdict}>Awaiting review</p>
             <p className={styles.note}>
-              Your choice answers scored {result.correct} of {result.total}. Your written answers
-              are being marked by a mentor or trainer, so your final score and result aren’t ready
-              yet. You can carry on with the course; you’ll see your marks here once they’re in.
+              Your answers are being marked by a mentor or trainer. You’ll see your score here once
+              everything is marked. You can carry on with the course meanwhile.
             </p>
           </>
         ) : (
@@ -163,7 +162,7 @@ export function QuizResults({
                     })}
                   </ul>
                 </fieldset>
-                {verdict && verdict.correct !== undefined && (
+                {verdict && verdict.correct != null && (
                   <p
                     className={`${styles.verdictLine} ${verdict.correct ? styles.right : styles.wrong}`}
                   >

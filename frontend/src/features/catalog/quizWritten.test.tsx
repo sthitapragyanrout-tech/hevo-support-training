@@ -65,9 +65,10 @@ interface Server {
 
 function mockServer(initial: Partial<Server> = {}): Server {
   const server: Server = { pending: false, marked: false, calls: [], ...initial }
+  // As the server sends it while marking: nothing about how the choice questions went.
   const reviewPending = [
-    { kind: 'choice', correct: true },
-    { kind: 'choice', correct: true },
+    { kind: 'choice', correct: null },
+    { kind: 'choice', correct: null },
     {
       kind: 'written',
       answer: 'Re-authorise and resync.',
@@ -165,8 +166,8 @@ function mockServer(initial: Partial<Server> = {}): Server {
               pending: true,
               passed: false,
               score: null,
-              correct: 2,
-              total: 2,
+              correct: null,
+              total: null,
               needed: null,
               attempts_left: 2,
               picks: [[0], [0, 2], 'Re-authorise and resync.'],
@@ -211,8 +212,8 @@ function mockServer(initial: Partial<Server> = {}): Server {
           pending: true,
           passed: false,
           score: null,
-          correct: 2,
-          total: 2,
+          correct: null,
+          total: null,
           needed: null,
           attempts_left: 2,
           picks: [[0], [0, 2], 'Re-authorise and resync.'],
@@ -310,7 +311,7 @@ describe('taking a quiz with a written question', () => {
 
     const result = await screen.findByRole('status')
     expect(result).toHaveTextContent('Awaiting review')
-    expect(result).toHaveTextContent('scored 2 of 2')
+    expect(result).not.toHaveTextContent(/scored|2 of 2/) // no partial score while marking
     expect(result).not.toHaveTextContent('%')
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Review answers' })).toBeInTheDocument()
@@ -319,6 +320,8 @@ describe('taking a quiz with a written question', () => {
     expect(screen.getByText('Re-authorise and resync.')).toBeInTheDocument()
     expect(screen.getByText('Waiting to be marked.')).toBeInTheDocument()
     expect(screen.queryByText('A good answer')).not.toBeInTheDocument()
+    expect(screen.queryByText('Correct')).not.toBeInTheDocument()
+    expect(screen.queryByText('Not quite')).not.toBeInTheDocument()
   })
 
   it('does not hold up the lesson while the written answers wait', async () => {

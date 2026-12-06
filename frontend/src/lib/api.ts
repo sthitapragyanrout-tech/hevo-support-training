@@ -279,7 +279,8 @@ export interface WatchReply {
 export interface QuestionReview {
   /** Absent on a choice question from a quiz without written answers. */
   kind?: 'choice' | 'written'
-  correct?: boolean
+  /** Null while written answers in the same attempt wait to be marked. */
+  correct?: boolean | null
   correct_answers?: number[]
   explanation?: string
   /** Written questions: the learner's own text, what it is worth, and (once marked) the marks
@@ -301,10 +302,11 @@ export interface AttemptResult {
   passed: boolean
   /** Null while written answers wait to be marked. */
   score: number | null
-  /** True while written answers wait to be marked: only the choice part is scored so far. */
+  /** True while written answers wait to be marked: no score of any kind is shown yet. */
   pending?: boolean
-  correct: number
-  total: number
+  /** Null while written answers wait to be marked (no partial score). */
+  correct: number | null
+  total: number | null
   /** Questions that had to be right to pass (unknown when reloading an old try). */
   needed: number | null
   attempts_left: number | null

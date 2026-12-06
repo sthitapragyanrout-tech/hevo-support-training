@@ -46,12 +46,16 @@ def mark(world, marks=None, *, who="mentor", comments=None, overall=None, review
 
 
 class TestSubmitting:
-    def test_the_choice_part_is_scored_now_and_the_written_part_waits(self, world):
+    def test_while_it_is_marked_the_learner_sees_no_partial_score(self, world):
         result = submit(world)
         assert result["pending"] is True
-        assert (result["correct"], result["total"]) == (2, 2)  # the choice questions
+        # One score, once it is all marked: nothing about the choice part in the meantime.
+        assert (result["correct"], result["total"]) == (None, None)
         assert result["passed"] is False and result["score"] is None
-        assert result["review"][0] == {"kind": "choice", "correct": True}
+        assert result["review"][0] == {"kind": "choice", "correct": None}
+        # ...though it was scored, for the mentor and the final result.
+        review = QuizReview.objects.get(user=world["learner"])
+        assert (review.auto_earned, review.auto_possible) == (2, 2)
         assert result["review"][2]["pending"] is True
         assert result["review"][2]["answer"] == "Re-authorise the source and resync it."
 

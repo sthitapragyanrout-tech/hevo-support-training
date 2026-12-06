@@ -191,7 +191,7 @@ class TestReview:
         items = quiz.review_attempt(
             config(), self.ANSWERS, [True, True, None], reveal=False, pending=True
         )
-        assert items[0] == {"kind": "choice", "correct": True}
+        assert items[0] == {"kind": "choice", "correct": None}  # no partial result
         assert items[2] == {
             "kind": "written",
             "answer": "My written answer",
