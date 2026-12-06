@@ -282,3 +282,24 @@ class TestUnscheduledQuizzesAreNotHeld:
         assert response.json()["score"] == 1.0 and "held" not in response.json()
         with pytest.raises(AssertionError):
             assert revealing(learner_views(w)["course"]) == []
+
+
+@pytest.mark.real_enrollment
+def test_the_quiz_page_lists_everyone_who_can_take_it(make_role_user):
+    """The one page an admin runs the exam from: enrolled learners appear before they start;
+    someone with the quiz's module switched off does not."""
+    from apps.enrollment import services as enrollment
+
+    w = written_course(make_role_user, config=scheduled(), title="List", max_attempts=1)
+    w.update(cast(make_role_user))
+    module = w["one"].parent
+    from apps.enrollment.models import ModuleExclusion
+
+    enrollment.enroll(w["learner"], w["course"], by=w["root"])
+    other, _ = enrollment.enroll(w["other"], w["course"], by=w["root"])
+    ModuleExclusion.objects.create(enrollment=other, node=module)  # the quiz's module off for them
+    rows = {r["user_id"]: r for r in quiz_page(w)["learners"]}
+    assert set(rows) == {w["learner"].pk}
+    assert rows[w["learner"].pk]["release_status"] == "not_started"
+    assert rows[w["learner"].pk]["run"] is None
+    assert module is not None

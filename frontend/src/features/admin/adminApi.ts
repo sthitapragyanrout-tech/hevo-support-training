@@ -261,6 +261,8 @@ export interface QuizLearnerRow {
   last_attempt_at: string | null
   /** A scheduled quiz: where this learner stands on the way to published results. */
   release_status?: 'not_started' | 'in_progress' | 'awaiting_marks' | 'ready' | 'published'
+  /** A scheduled quiz: their attempt in progress and any unlock (null: neither). */
+  run?: QuizRunStatus | null
 }
 
 /** A scheduled quiz's results: what is ready to publish, and what is holding it back. */

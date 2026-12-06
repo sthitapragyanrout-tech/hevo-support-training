@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 
 import { DataTable, type Column } from '../../components/DataTable'
@@ -5,28 +6,31 @@ import { PageState } from '../../components/PageState'
 import { useCan } from '../../lib/capabilities'
 import { CAN } from '../../lib/capabilityKeys'
 import { AdminPage } from './AdminPage'
+import { ExamActionDialog } from './ExamActionDialog'
+import { examActions, examStatusText } from './examText'
 import { ReleasePanel } from './ReleasePanel'
 import { adminApi, type QuizLearnerRow } from './adminApi'
 import { formatWhen, percent, statusLabel } from './format'
 import { useQuery } from './useQuery'
 import styles from './results.module.css'
 
-/** A scheduled quiz: where each learner stands on the way to published results. */
-const RELEASE_STATUS: Record<NonNullable<QuizLearnerRow['release_status']>, string> = {
-  not_started: 'Not started',
-  in_progress: 'Taking it now',
-  awaiting_marks: 'Awaiting mentor marks',
-  ready: 'Marked, not published',
-  published: 'Published',
-}
-
+/** One quiz's results. For a scheduled quiz this is the one page an admin runs the exam from:
+ * everyone who can take it, where each stands in plain words, the two actions an admin may need
+ * (let someone start, or give them more time), and publishing the results. */
 export function QuizDetailPage() {
   const { activityId = '' } = useParams()
-  const canPublish = useCan(CAN.manageExams)
+  const canManageExams = useCan(CAN.manageExams)
+  const canMark = useCan(CAN.rateSimulations)
   const { data, loading, error, errorStatus, reload } = useQuery(
     () => adminApi.quiz(activityId),
     `quiz-${activityId}`,
   )
+  const [acting, setActing] = useState<{ kind: 'unlock' | 'addTime'; row: QuizLearnerRow } | null>(
+    null,
+  )
+  const [message, setMessage] = useState<string | null>(null)
+  // When the page was loaded; it reloads after every change, so this stays current enough.
+  const [loadedAt, setLoadedAt] = useState(() => Date.now())
 
   if (loading) return <PageState kind="loading" />
   if (errorStatus === 404) return <PageState kind="empty" title="Quiz not found" />
@@ -38,6 +42,7 @@ export function QuizDetailPage() {
     )
   }
 
+  const scheduled = Boolean(data.release)
   const columns: Column<QuizLearnerRow>[] = [
     {
       key: 'learner',
@@ -52,15 +57,14 @@ export function QuizDetailPage() {
     {
       key: 'state',
       header: 'Status',
-      render: (l) => (
-        <span className={`${styles.status} ${styles[`s_${l.state}`]}`}>
-          {l.release_status
-            ? RELEASE_STATUS[l.release_status]
-            : l.awaiting_review
-              ? 'Awaiting review'
-              : statusLabel(l.state, 'mcq')}
-        </span>
-      ),
+      render: (l) =>
+        scheduled ? (
+          <span>{examStatusText(l.release_status, l.run, loadedAt)}</span>
+        ) : (
+          <span className={`${styles.status} ${styles[`s_${l.state}`]}`}>
+            {l.awaiting_review ? 'Awaiting review' : statusLabel(l.state, 'mcq')}
+          </span>
+        ),
     },
     {
       key: 'attempts',
@@ -68,7 +72,12 @@ export function QuizDetailPage() {
       align: 'end',
       render: (l) => l.attempts,
     },
-    { key: 'best', header: 'Best', align: 'end', render: (l) => percent(l.best_score) },
+    {
+      key: 'best',
+      header: scheduled ? 'Score' : 'Best',
+      align: 'end',
+      render: (l) => percent(l.best_score),
+    },
     {
       key: 'last',
       header: 'Last attempt',
@@ -76,6 +85,37 @@ export function QuizDetailPage() {
       render: (l) => formatWhen(l.last_attempt_at),
     },
   ]
+  if (scheduled && canManageExams) {
+    columns.push({
+      key: 'actions',
+      header: 'Actions',
+      render: (l) => {
+        const can = examActions(l)
+        return (
+          <span className={styles.rowActions}>
+            {can.unlock && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setActing({ kind: 'unlock', row: l })}
+              >
+                Let them start…
+              </button>
+            )}
+            {can.addTime && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setActing({ kind: 'addTime', row: l })}
+              >
+                Add time…
+              </button>
+            )}
+          </span>
+        )
+      },
+    })
+  }
 
   return (
     <AdminPage
@@ -92,18 +132,41 @@ export function QuizDetailPage() {
         <ReleasePanel
           quizId={data.id}
           release={data.release}
-          canPublish={canPublish}
+          canPublish={canManageExams}
+          canMark={canMark}
           onDone={() => reload()}
         />
       )}
+      {message && (
+        <p role="status" className={styles.sub}>
+          {message}
+        </p>
+      )}
       <DataTable
-        label={`Learners who tried ${data.title}`}
+        label={scheduled ? `Learners for ${data.title}` : `Learners who tried ${data.title}`}
         columns={columns}
         rows={data.learners}
         rowKey={(l) => l.user_id}
         rowHref={(l) => `/admin/results/learners/${l.user_id}`}
-        empty="Nobody has tried this quiz yet."
+        empty={
+          scheduled ? 'Nobody is enrolled on this quiz yet.' : 'Nobody has tried this quiz yet.'
+        }
       />
+      {acting && (
+        <ExamActionDialog
+          kind={acting.kind}
+          learnerId={acting.row.user_id}
+          learnerName={acting.row.name}
+          quizId={data.id}
+          onClose={() => setActing(null)}
+          onDone={(text) => {
+            setActing(null)
+            setMessage(text)
+            setLoadedAt(Date.now())
+            reload()
+          }}
+        />
+      )}
     </AdminPage>
   )
 }

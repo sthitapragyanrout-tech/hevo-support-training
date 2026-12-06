@@ -524,6 +524,19 @@ def quiz_detail(activity: Activity) -> dict[str, Any]:
         ).select_related("user")
     }
     users.update({uid: r.user for uid, r in waiting_users.items()})
+    if is_held:
+        # A scheduled quiz's page is where an admin runs the exam, so it lists everyone who can
+        # take it (enrolled on this version with its module on), not only those who started.
+        module_id = access.module_id_of(activity.content_node)
+        enrolled = Enrollment.objects.filter(
+            version=activity.content_node.course_version, state=Enrollment.State.ACTIVE
+        ).select_related("user")
+        if module_id is not None:
+            enrolled = enrolled.exclude(
+                pk__in=ModuleExclusion.objects.filter(node_id=module_id).values("enrollment_id")
+            )
+        for e in enrolled:
+            users.setdefault(e.user_id, e.user)
     for uid, user in users.items():
         tries = attempts_by_user.get(uid, [])
         extra: dict[str, Any] = {}
@@ -531,6 +544,7 @@ def quiz_detail(activity: Activity) -> dict[str, Any]:
             # Where each learner stands on the way to published results.
             running = uid in progress and progress[uid].run_started_at is not None
             published = bool(tries and tries[-1].results_published_at)
+            extra["run"] = runs.status(progress.get(uid))
             extra["release_status"] = (
                 "in_progress"
                 if running

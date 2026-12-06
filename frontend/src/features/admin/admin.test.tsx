@@ -506,61 +506,17 @@ describe('Learner detail', () => {
     }
   }
 
-  it('shows a scheduled attempt in progress, and lets an admin extend it', async () => {
-    const calls = mockApi([VIEW, 'progress.manage_exams'], {
+  it('shows a scheduled attempt in plain words and links to the quiz page to manage it', async () => {
+    mockApi([VIEW, 'progress.manage_exams'], {
       'GET /api/v1/admin/results/learners/11/': { body: scheduledDetail() },
-      'POST /api/v1/admin/results/learners/11/activities/6/extend/': {
-        body: { deadline: ['a', 'b'], minutes: 15 },
-      },
     })
     renderAt('/admin/results/learners/11')
-    expect(await screen.findByText(/^In progress since/)).toHaveTextContent(/ends .*last saved/)
-    fireEvent.click(screen.getByRole('button', { name: 'Extend time' }))
-    fireEvent.change(screen.getByLabelText('Extra minutes'), { target: { value: '15' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Extend' }))
-    await waitFor(() =>
-      expect(calls).toContainEqual(
-        expect.objectContaining({
-          method: 'POST',
-          path: '/api/v1/admin/results/learners/11/activities/6/extend/',
-          body: { minutes: 15 },
-        }),
-      ),
+    expect(await screen.findByText(/^Taking it now · time ends/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Manage this quiz' })).toHaveAttribute(
+      'href',
+      '/admin/results/quizzes/6',
     )
-  })
-
-  it('unlocks a scheduled quiz for one learner until a chosen time', async () => {
-    const calls = mockApi([VIEW, 'progress.manage_exams'], {
-      'GET /api/v1/admin/results/learners/11/': { body: scheduledDetail() },
-      'POST /api/v1/admin/results/learners/11/activities/6/unlock/': {
-        body: { unlocked_until: [null, 'x'], attempt_ends_at_unlock: false },
-      },
-    })
-    renderAt('/admin/results/learners/11')
-    fireEvent.click(await screen.findByRole('button', { name: 'Unlock for this learner' }))
-    fireEvent.change(screen.getByLabelText('They may start until'), {
-      target: { value: '2026-12-13T10:00' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'Unlock' }))
-    await waitFor(() =>
-      expect(calls).toContainEqual(
-        expect.objectContaining({
-          method: 'POST',
-          path: '/api/v1/admin/results/learners/11/activities/6/unlock/',
-          body: { until: new Date('2026-12-13T10:00').toISOString() },
-        }),
-      ),
-    )
-  })
-
-  it('shows the attempt but no unlock or extend without Manage exams', async () => {
-    mockApi([VIEW], { 'GET /api/v1/admin/results/learners/11/': { body: scheduledDetail() } })
-    renderAt('/admin/results/learners/11')
-    await screen.findByText(/^In progress since/)
-    expect(screen.queryByRole('button', { name: 'Extend time' })).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: 'Unlock for this learner' }),
-    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Add time|Let them start/ })).not.toBeInTheDocument()
   })
 
   it('says nothing about leaving a quiz when the API leaves it out', async () => {
@@ -933,8 +889,9 @@ describe('Quizzes', () => {
       lesson: 'Assessment',
       max_attempts: 1,
       learners: [
-        { user_id: 11, name: 'Ann Ames', email: 'ann@example.com', state: 'completed', attempts: 1, best_score: 0.8, last_score: 0.8, last_attempt_at: '2026-12-12T05:00:00Z', release_status: 'ready' },
-        { user_id: 12, name: 'Bob B', email: 'bob@example.com', state: 'started', attempts: 0, best_score: null, last_score: null, last_attempt_at: null, release_status: 'in_progress' },
+        { user_id: 11, name: 'Ann Ames', email: 'ann@example.com', state: 'completed', attempts: 1, best_score: 0.8, last_score: 0.8, last_attempt_at: '2026-12-12T05:00:00Z', release_status: 'ready', run: null },
+        { user_id: 12, name: 'Bob B', email: 'bob@example.com', state: 'started', attempts: 0, best_score: null, last_score: null, last_attempt_at: null, release_status: 'in_progress', run: { in_progress: true, started_at: '2026-12-12T04:35:00Z', deadline: '2026-12-12T05:35:00Z', saved_at: null, unlocked_until: null } },
+        { user_id: 13, name: 'Cy C', email: 'cy@example.com', state: 'not_started', attempts: 0, best_score: null, last_score: null, last_attempt_at: null, release_status: 'not_started', run: null },
       ],
       release: {
         held: true,
@@ -951,28 +908,80 @@ describe('Quizzes', () => {
     }
   }
 
-  it('says who is holding back a scheduled quiz’s results, and why publishing waits', async () => {
-    mockApi([VIEW, 'progress.manage_exams'], {
+  it('runs a scheduled quiz from one page: plain status for everyone who can take it', async () => {
+    mockApi([VIEW, 'progress.manage_exams', 'manual_sim.rate_submissions'], {
       'GET /api/v1/admin/results/quizzes/6/': {
         body: heldQuiz({
-          in_progress: [{ learner_id: 12, learner: 'Bob B', deadline: '2026-12-12T06:00:00Z' }],
+          in_progress: [{ learner_id: 12, learner: 'Bob B', deadline: '2026-12-12T05:35:00Z' }],
           review_open: false,
           can_publish: false,
-          blocking: '1 attempt is still in progress.',
+          blocking: 'x',
         }),
       },
     })
     renderAt('/admin/results/quizzes/6')
-    const panel = await screen.findByRole('region', { name: 'Results' })
-    expect(within(panel).getByText('Ready to publish').nextSibling).toHaveTextContent('1')
-    expect(within(panel).getByRole('link', { name: 'Bob B' })).toBeInTheDocument()
-    expect(within(panel).getByRole('button', { name: 'Publish results' })).toBeDisabled()
-    expect(panel).toHaveTextContent('1 attempt is still in progress.')
-    const ann = screen.getByRole('link', { name: /Ann Ames/ }).closest('tr')!
-    expect(ann).toHaveTextContent('Marked, not published')
+    const row = (name: string) => screen.getByRole('link', { name: new RegExp(name) }).closest('tr')!
+    await screen.findByRole('region', { name: 'Results' })
+    expect(row('Ann Ames')).toHaveTextContent('Marked · results not published yet')
+    expect(row('Bob B')).toHaveTextContent(/Taking it now · time ends/)
+    expect(row('Cy C')).toHaveTextContent('Not started')
+    expect(within(row('Bob B')).getByRole('button', { name: 'Add time…' })).toBeInTheDocument()
+    expect(within(row('Cy C')).getByRole('button', { name: 'Let them start…' })).toBeInTheDocument()
+    expect(within(row('Ann Ames')).queryByRole('button')).not.toBeInTheDocument()
+    const panel = screen.getByRole('region', { name: 'Results' })
+    expect(panel).toHaveTextContent(/Waiting for Bob B to finish \(their time ends/)
+    expect(within(panel).getByRole('button', { name: 'Publish 1 result' })).toBeDisabled()
+    // No backend words anywhere on the page.
+    expect(document.body.textContent).not.toMatch(/run_deadline|unlocked_until|release_stage|in_progress/)
   })
 
-  it('publishes a scheduled quiz’s results after confirming', async () => {
+  it('gives a learner more time from their row', async () => {
+    const calls = mockApi([VIEW, 'progress.manage_exams'], {
+      'GET /api/v1/admin/results/quizzes/6/': { body: heldQuiz({}) },
+      'POST /api/v1/admin/results/learners/12/activities/6/extend/': {
+        body: { deadline: ['a', 'b'], minutes: 15 },
+      },
+    })
+    renderAt('/admin/results/quizzes/6')
+    fireEvent.click(await screen.findByRole('button', { name: 'Add time…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Give Bob B more time' })
+    fireEvent.change(within(dialog).getByLabelText('Extra minutes'), { target: { value: '15' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add time' }))
+    expect(await screen.findByText('Gave Bob B 15 more minutes.')).toBeInTheDocument()
+    expect(calls).toContainEqual(
+      expect.objectContaining({
+        method: 'POST',
+        path: '/api/v1/admin/results/learners/12/activities/6/extend/',
+        body: { minutes: 15 },
+      }),
+    )
+  })
+
+  it('lets one learner start until a chosen time', async () => {
+    const calls = mockApi([VIEW, 'progress.manage_exams'], {
+      'GET /api/v1/admin/results/quizzes/6/': { body: heldQuiz({}) },
+      'POST /api/v1/admin/results/learners/13/activities/6/unlock/': {
+        body: { unlocked_until: [null, 'x'], attempt_ends_at_unlock: false },
+      },
+    })
+    renderAt('/admin/results/quizzes/6')
+    fireEvent.click(await screen.findByRole('button', { name: 'Let them start…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Let Cy C start the quiz' })
+    fireEvent.change(within(dialog).getByLabelText('They can start until'), {
+      target: { value: '2026-12-13T10:00' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Allow' }))
+    expect(await screen.findByText('Cy C can start until then.')).toBeInTheDocument()
+    expect(calls).toContainEqual(
+      expect.objectContaining({
+        method: 'POST',
+        path: '/api/v1/admin/results/learners/13/activities/6/unlock/',
+        body: { until: new Date('2026-12-13T10:00').toISOString() },
+      }),
+    )
+  })
+
+  it('confirms publishing with the number of results', async () => {
     const calls = mockApi([VIEW, 'progress.manage_exams'], {
       'GET /api/v1/admin/results/quizzes/6/': { body: heldQuiz({}) },
       'POST /api/v1/admin/results/quizzes/6/publish/': {
@@ -980,8 +989,10 @@ describe('Quizzes', () => {
       },
     })
     renderAt('/admin/results/quizzes/6')
-    fireEvent.click(await screen.findByRole('button', { name: 'Publish results' }))
-    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Publish' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish 1 result' }))
+    const dialog = screen.getByRole('alertdialog', { name: 'Publish 1 result?' })
+    expect(dialog).toHaveTextContent('1 learner will see their final score')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
     await waitFor(() =>
       expect(calls).toContainEqual(
         expect.objectContaining({ method: 'POST', path: '/api/v1/admin/results/quizzes/6/publish/' }),
@@ -989,11 +1000,15 @@ describe('Quizzes', () => {
     )
   })
 
-  it('has no Publish button without Manage exams', async () => {
-    mockApi([VIEW], { 'GET /api/v1/admin/results/quizzes/6/': { body: heldQuiz({}) } })
+  it('hides what an admin can’t do: no actions, no Publish, no marking link', async () => {
+    mockApi([VIEW], {
+      'GET /api/v1/admin/results/quizzes/6/': { body: heldQuiz({ awaiting_marks: 1 }) },
+    })
     renderAt('/admin/results/quizzes/6')
     await screen.findByRole('region', { name: 'Results' })
-    expect(screen.queryByRole('button', { name: 'Publish results' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('columnheader', { name: 'Actions' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Publish|Add time|Let them start/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Open the marking queue' })).not.toBeInTheDocument()
   })
 })
 

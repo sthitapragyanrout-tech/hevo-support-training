@@ -67,8 +67,9 @@ export function ScheduleSettings({ activityId, config, disabled, write }: Props)
     <fieldset className={styles.schedule} disabled={disabled}>
       <legend className={styles.legend}>Schedule (optional)</legend>
       <p className={styles.hint}>
-        With any of these set, learners get the questions only when they start, the server keeps the
-        time, and answers are saved as they go. Times are in {zone}.
+        Set any of these to run the quiz as a timed exam: learners get the questions only once they
+        start, refreshing doesn’t reset their time, and their answers are saved as they go. Times
+        are in {zone}.
       </p>
       <div className={styles.row}>
         {(['opens_at', 'closes_at'] as const).map((key) => (

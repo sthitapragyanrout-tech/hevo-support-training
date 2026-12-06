@@ -37,8 +37,17 @@ export function typeLabel(type: string): string {
   return type === 'mcq' ? 'Quiz' : type === 'video' ? 'Video' : 'Reading'
 }
 
+/** Audit actions whose last word alone wouldn't say what happened. */
+const ACTION_WORDS: Record<string, string> = {
+  'quiz.unlock': 'Let a learner start a quiz',
+  'quiz.extend': 'Gave a learner more quiz time',
+  'quiz.time_up': 'Quiz submitted when time ran out',
+  'quiz.publish_results': 'Published quiz results',
+}
+
 /** "results.reset_attempts" → "Reset attempts". */
 export function actionLabel(action: string): string {
+  if (ACTION_WORDS[action]) return ACTION_WORDS[action]
   const last = action.split('.').pop() ?? action
   const words = last.replace(/_/g, ' ')
   return words.charAt(0).toUpperCase() + words.slice(1)

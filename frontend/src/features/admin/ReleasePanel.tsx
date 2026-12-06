@@ -9,20 +9,40 @@ import styles from './ReleasePanel.module.css'
 interface Props {
   quizId: number
   release: QuizRelease
-  /** `progress.manage_exams`: may publish (the server checks too). */
+  /** May publish (the server checks too); without it the button isn't shown. */
   canPublish: boolean
+  /** May mark written answers; without it the marking-queue link isn't shown. */
+  canMark: boolean
   onDone: () => void
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-/** A scheduled quiz's results are held from learners until an admin publishes them. This says
- * what is ready, what still needs a mentor, and who is still taking it, and publishes. */
-export function ReleasePanel({ quizId, release, canPublish, onDone }: Props) {
+/** Why publishing has to wait, in plain words (null: it doesn't). */
+function waitingFor(release: QuizRelease): string | null {
+  const running = release.in_progress
+  if (running.length === 1) {
+    const r = running[0]
+    return `Waiting for ${r.learner} to finish${r.deadline ? ` (their time ends ${formatWhen(Date.parse(r.deadline))})` : ''}.`
+  }
+  if (running.length > 1) return `Waiting for ${running.length} learners to finish.`
+  if (release.awaiting_marks > 0) {
+    return `Waiting for a mentor to mark ${plural(release.awaiting_marks, 'attempt', 'attempts')}.`
+  }
+  if (release.ready === 0) {
+    return release.published > 0 ? 'All results are published.' : 'Nothing to publish yet.'
+  }
+  return null
+}
+
+/** A scheduled quiz's results stay hidden from learners until an admin publishes them. This says
+ * how many are ready and, if publishing has to wait, why; and publishes. */
+export function ReleasePanel({ quizId, release, canPublish, canMark, onDone }: Props) {
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const [done, setDone] = useState<string | null>(null)
+  const wait = waitingFor(release)
 
   async function publish() {
     setBusy(true)
@@ -46,12 +66,8 @@ export function ReleasePanel({ quizId, release, canPublish, onDone }: Props) {
         Results
       </h2>
       <p className={styles.lead}>
-        Learners see only that they submitted until you publish.{' '}
-        {release.review_open
-          ? 'The quiz has closed, so they can now see their own answers (no marks).'
-          : release.closes_at
-            ? `After it closes (${formatWhen(Date.parse(release.closes_at))}) and every attempt is finished, they can see their own answers.`
-            : ''}
+        Learners see only that they submitted until you publish. Once the quiz has closed and
+        everyone has finished, they can also look back at their own answers.
       </p>
       <dl className={styles.counts}>
         <div>
@@ -59,11 +75,11 @@ export function ReleasePanel({ quizId, release, canPublish, onDone }: Props) {
           <dd>{release.ready}</dd>
         </div>
         <div>
-          <dt>Awaiting mentor marks</dt>
+          <dt>Waiting for marks</dt>
           <dd>{release.awaiting_marks}</dd>
         </div>
         <div>
-          <dt>In progress</dt>
+          <dt>Taking it now</dt>
           <dd>{release.in_progress.length}</dd>
         </div>
         <div>
@@ -71,25 +87,13 @@ export function ReleasePanel({ quizId, release, canPublish, onDone }: Props) {
           <dd>{release.published}</dd>
         </div>
       </dl>
-      {release.in_progress.length > 0 && (
-        <div>
-          <p className={styles.sub}>Still taking it (holding back review and publishing):</p>
-          <ul className={styles.list}>
-            {release.in_progress.map((r) => (
-              <li key={r.learner_id}>
-                <Link to={`/admin/results/learners/${r.learner_id}`}>{r.learner}</Link>
-                {r.deadline ? ` · ends ${formatWhen(Date.parse(r.deadline))}` : ' · no time limit'}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {release.awaiting_marks > 0 && (
+      {wait && <p className={styles.sub}>{wait}</p>}
+      {release.awaiting_marks > 0 && canMark && (
         <p className={styles.sub}>
-          <Link to="/admin/ratings">Open the marking queue</Link> to finish the written answers.
+          <Link to="/admin/ratings">Open the marking queue</Link>
         </p>
       )}
-      {canPublish && (
+      {canPublish && release.ready > 0 && (
         <div className={styles.actions}>
           <button
             type="button"
@@ -97,11 +101,8 @@ export function ReleasePanel({ quizId, release, canPublish, onDone }: Props) {
             disabled={!release.can_publish || busy}
             onClick={() => setConfirming(true)}
           >
-            Publish results
+            Publish {plural(release.ready, 'result', 'results')}
           </button>
-          {!release.can_publish && release.blocking && (
-            <span className={styles.sub}>{release.blocking}</span>
-          )}
         </div>
       )}
       {problem && (
@@ -112,14 +113,14 @@ export function ReleasePanel({ quizId, release, canPublish, onDone }: Props) {
       {done && <p role="status">{done}</p>}
       {confirming && (
         <ConfirmDialog
-          title="Publish these results?"
+          title={`Publish ${plural(release.ready, 'result', 'results')}?`}
           confirmLabel="Publish"
           busy={busy}
           onConfirm={() => void publish()}
           onCancel={() => setConfirming(false)}
         >
-          {plural(release.ready, 'learner', 'learners')} will see their final score, marks, correct
-          answers, reference answers and mentor feedback. This can’t be undone here.
+          {plural(release.ready, 'learner', 'learners')} will see their final score, their marks,
+          the correct answers, the reference answers and the mentor’s feedback.
         </ConfirmDialog>
       )}
     </section>

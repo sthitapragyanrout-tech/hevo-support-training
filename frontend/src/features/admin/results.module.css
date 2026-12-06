@@ -320,3 +320,10 @@
 .activity {
   scroll-margin-top: calc(var(--header-h) + var(--sp-6));
 }
+
+/* A scheduled quiz's per-learner actions (results page). */
+.rowActions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
