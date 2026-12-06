@@ -5,6 +5,11 @@ Add the DBMS intern assessment to a course's **draft**: two modules, "DBMS Asses
 
     manage.py build_dbms_assessment --course "Intern Training 2026" --dry-run
     manage.py build_dbms_assessment --course "Intern Training 2026" --pass-mark 60
+    manage.py build_dbms_assessment --course "Intern Training 2026" \
+        --opens-at 2026-12-12T10:00+05:30 --closes-at 2026-12-12T11:30+05:30 --time-limit 60
+
+The schedule arguments are optional and simply set the quizzes' own schedule settings (the same
+ones Studio edits); they can be set or changed in Studio afterwards instead.
 
 `--course` takes the course's slug or its exact title. The modules go at the end of the course.
 If the course has no draft, one is started from the latest published version (as Studio's "Edit"
@@ -30,8 +35,13 @@ def module_title(key: str) -> str:
     return f"DBMS Assessment: Set {key}"
 
 
-def quiz_config(questions: list[dict], pass_mark: int) -> dict:
-    return {"questions": questions, "pass_threshold": pass_mark / 100, "exam_mode": True}
+def quiz_config(questions: list[dict], pass_mark: int, schedule: dict | None = None) -> dict:
+    return {
+        "questions": questions,
+        "pass_threshold": pass_mark / 100,
+        "exam_mode": True,
+        **(schedule or {}),
+    }
 
 
 class _DryRun(Exception):
@@ -50,6 +60,13 @@ class Command(BaseCommand):
             help="Pass mark as a percentage of the 30 marks (default 60).",
         )
         parser.add_argument(
+            "--opens-at", help="When the quizzes open: an ISO date-time with a time zone."
+        )
+        parser.add_argument(
+            "--closes-at", help="When they close: an ISO date-time with a time zone."
+        )
+        parser.add_argument("--time-limit", type=int, help="Minutes per attempt (1 to 600).")
+        parser.add_argument(
             "--dry-run", action="store_true", help="Check everything and say what would be added."
         )
 
@@ -58,17 +75,28 @@ class Command(BaseCommand):
         if not 0 <= pass_mark <= 100:
             raise CommandError("--pass-mark is a percentage from 0 to 100.")
         course = self._course(options["course"])
+        schedule = {
+            key: value
+            for key, value in (
+                ("opens_at", options.get("opens_at")),
+                ("closes_at", options.get("closes_at")),
+                ("time_limit_minutes", options.get("time_limit")),
+            )
+            if value is not None
+        }
 
         # Check the content before touching anything: a mistake in the data stops here. (Not the
         # strict check: that also wants a Mentor to exist, which publishing checks, not drafting.)
         for key, questions in SETS.items():
-            problems = validate_config("mcq", quiz_config(questions, pass_mark), strict=False)
+            config = quiz_config(questions, pass_mark, schedule)
+            problems = validate_config("mcq", config, strict=False)
+            problems += quiz._schedule_problems(config)
             if problems:
                 raise CommandError(f"Set {key} isn't a valid quiz: {problems[0]}")
 
         try:
             with transaction.atomic():
-                self._build(course, pass_mark, dry=options["dry_run"])
+                self._build(course, pass_mark, schedule, dry=options["dry_run"])
         except _DryRun:
             self.stdout.write("Dry run: nothing was changed.")
         except (services.NotEditable, services.InvalidOperation) as exc:
@@ -88,7 +116,7 @@ class Command(BaseCommand):
             raise CommandError(f"More than one course is called “{ref}”. Use its slug.")
         raise CommandError(f"No course with the slug or title “{ref}”.")
 
-    def _build(self, course: Course, pass_mark: int, *, dry: bool) -> None:
+    def _build(self, course: Course, pass_mark: int, schedule: dict, *, dry: bool) -> None:
         had_draft = services.open_version(course) is not None
         version = services.get_or_create_draft(course)
         services.assert_editable(version)
@@ -114,7 +142,7 @@ class Command(BaseCommand):
         for key, questions in SETS.items():
             module = services.add_node(root, title=module_title(key))
             lesson = services.add_node(module, title=f"DBMS Assessment (Set {key})")
-            config = quiz_config(questions, pass_mark)
+            config = quiz_config(questions, pass_mark, schedule)
             services.add_activity(
                 lesson,
                 activity_type="mcq",
@@ -128,7 +156,9 @@ class Command(BaseCommand):
                 f"  Added “{module.title}”: {len(questions)} questions "
                 f"({len(questions) - len(written)} choice, {len(written)} written), "
                 f"{quiz.total_points(config)} marks, pass mark {pass_mark}%, exam mode on, "
-                "1 attempt."
+                "1 attempt"
+                + (f", schedule {quiz.schedule(config).payload()}" if schedule else "")
+                + "."
             )
         if dry:
             raise _DryRun

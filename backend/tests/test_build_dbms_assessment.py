@@ -126,11 +126,48 @@ class TestBuilding:
         assert "Dry run" in output and "Set A" in output
         assert catalog.open_version(course) is None
 
+    def test_the_schedule_arguments_set_the_quizzes_schedule(self, course):
+        run(
+            "--course",
+            course.slug,
+            "--opens-at",
+            "2026-12-12T10:00+05:30",
+            "--closes-at",
+            "2026-12-12T11:30+05:30",
+            "--time-limit",
+            "60",
+        )
+        draft = catalog.open_version(course)
+        for q in Activity.objects.filter(content_node__course_version=draft, activity_type="mcq"):
+            assert q.config["opens_at"] == "2026-12-12T10:00+05:30"
+            assert q.config["closes_at"] == "2026-12-12T11:30+05:30"
+            assert q.config["time_limit_minutes"] == 60
+            assert quiz.is_scheduled(q.config)
+
+    def test_without_schedule_arguments_the_quizzes_are_unscheduled(self, course):
+        run("--course", course.slug)
+        draft = catalog.open_version(course)
+        q = Activity.objects.filter(content_node__course_version=draft, activity_type="mcq").first()
+        assert not quiz.is_scheduled(q.config)
+
     @pytest.mark.parametrize(
         "args, message",
         [
             (["--course", "Nope"], "No course"),
             (["--course", "Intern Training 2026", "--pass-mark", "120"], "percentage"),
+            (["--course", "Intern Training 2026", "--opens-at", "tomorrow"], "time zone"),
+            (
+                [
+                    "--course",
+                    "Intern Training 2026",
+                    "--opens-at",
+                    "2026-12-12T10:00+05:30",
+                    "--closes-at",
+                    "2026-12-12T09:00+05:30",
+                ],
+                "after the opening",
+            ),
+            (["--course", "Intern Training 2026", "--time-limit", "0"], "(?i)time limit"),
         ],
     )
     def test_bad_input_is_refused(self, course, args, message):
