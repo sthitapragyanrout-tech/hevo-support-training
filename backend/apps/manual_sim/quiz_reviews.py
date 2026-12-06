@@ -275,5 +275,9 @@ def rate(rater, review_id: int, marks, comments=None, overall=None, *, now=None)
     # left: it is something to do again, so a lesson that was complete "pending marks" reopens.
     progress.settle_lesson(learner, progress._lesson_of(activity), reopen=True)
     events.work_done("quiz", review.pk)
-    events.quiz_marked(review, passed=passed, score=earned / possible if possible else 0.0)
+    from apps.progress import release
+
+    # A held quiz's marks stay with the mentors until an admin publishes the results.
+    if not release.held(activity):
+        events.quiz_marked(review, passed=passed, score=earned / possible if possible else 0.0)
     return review

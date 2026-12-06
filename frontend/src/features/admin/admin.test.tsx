@@ -923,6 +923,78 @@ describe('Quizzes', () => {
     expect(screen.getByRole('columnheader', { name: 'Attempts (of 2)' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /bob@example.com/ }).closest('tr')).toHaveTextContent('Not passed')
   })
+
+  function heldQuiz(release: Record<string, unknown>) {
+    return {
+      id: 6,
+      title: 'DBMS Set A',
+      course: 'Intern Training',
+      version: 1,
+      lesson: 'Assessment',
+      max_attempts: 1,
+      learners: [
+        { user_id: 11, name: 'Ann Ames', email: 'ann@example.com', state: 'completed', attempts: 1, best_score: 0.8, last_score: 0.8, last_attempt_at: '2026-12-12T05:00:00Z', release_status: 'ready' },
+        { user_id: 12, name: 'Bob B', email: 'bob@example.com', state: 'started', attempts: 0, best_score: null, last_score: null, last_attempt_at: null, release_status: 'in_progress' },
+      ],
+      release: {
+        held: true,
+        ready: 1,
+        published: 0,
+        awaiting_marks: 0,
+        in_progress: [],
+        closes_at: '2026-12-12T06:00:00Z',
+        review_open: true,
+        can_publish: true,
+        blocking: null,
+        ...release,
+      },
+    }
+  }
+
+  it('says who is holding back a scheduled quiz’s results, and why publishing waits', async () => {
+    mockApi([VIEW, 'progress.manage_exams'], {
+      'GET /api/v1/admin/results/quizzes/6/': {
+        body: heldQuiz({
+          in_progress: [{ learner_id: 12, learner: 'Bob B', deadline: '2026-12-12T06:00:00Z' }],
+          review_open: false,
+          can_publish: false,
+          blocking: '1 attempt is still in progress.',
+        }),
+      },
+    })
+    renderAt('/admin/results/quizzes/6')
+    const panel = await screen.findByRole('region', { name: 'Results' })
+    expect(within(panel).getByText('Ready to publish').nextSibling).toHaveTextContent('1')
+    expect(within(panel).getByRole('link', { name: 'Bob B' })).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'Publish results' })).toBeDisabled()
+    expect(panel).toHaveTextContent('1 attempt is still in progress.')
+    const ann = screen.getByRole('link', { name: /Ann Ames/ }).closest('tr')!
+    expect(ann).toHaveTextContent('Marked, not published')
+  })
+
+  it('publishes a scheduled quiz’s results after confirming', async () => {
+    const calls = mockApi([VIEW, 'progress.manage_exams'], {
+      'GET /api/v1/admin/results/quizzes/6/': { body: heldQuiz({}) },
+      'POST /api/v1/admin/results/quizzes/6/publish/': {
+        body: { published: 1, learners: 1, release: heldQuiz({}).release },
+      },
+    })
+    renderAt('/admin/results/quizzes/6')
+    fireEvent.click(await screen.findByRole('button', { name: 'Publish results' }))
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Publish' }))
+    await waitFor(() =>
+      expect(calls).toContainEqual(
+        expect.objectContaining({ method: 'POST', path: '/api/v1/admin/results/quizzes/6/publish/' }),
+      ),
+    )
+  })
+
+  it('has no Publish button without Manage exams', async () => {
+    mockApi([VIEW], { 'GET /api/v1/admin/results/quizzes/6/': { body: heldQuiz({}) } })
+    renderAt('/admin/results/quizzes/6')
+    await screen.findByRole('region', { name: 'Results' })
+    expect(screen.queryByRole('button', { name: 'Publish results' })).not.toBeInTheDocument()
+  })
 })
 
 describe('Audit log', () => {

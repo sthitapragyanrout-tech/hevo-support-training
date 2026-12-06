@@ -40,6 +40,7 @@ function scheduledApi({
   inProgress = false,
   deadlineIn = 60 * 60 * 1000,
   saveFails = false,
+  reviewStage = false,
 }: {
   opens?: number | null
   closes?: number | null
@@ -47,6 +48,7 @@ function scheduledApi({
   inProgress?: boolean
   deadlineIn?: number
   saveFails?: boolean
+  reviewStage?: boolean
 } = {}) {
   const schedule = {
     opens_at: opens === null ? null : new Date(opens).toISOString(),
@@ -101,18 +103,20 @@ function scheduledApi({
       if (path === ATTEMPTS && method === 'POST') {
         server.submits.push(body)
         server.run = null
-        return reply(201, {
-          state: 'exhausted',
-          passed: false,
-          score: 0.5,
-          correct: 1,
-          total: 2,
-          needed: 1,
-          attempts_left: 0,
-          picks: body.answers,
-          review: [{ correct: true }, { correct: false }],
+        // Held: the learner is told only that it was submitted.
+        return reply(201, { state: 'submitted', held: true, stage: 'submitted', attempts_left: 0 })
+      }
+      if (path === ATTEMPTS && method === 'GET' && reviewStage) {
+        return reply(200, {
           history: [],
-          questions: SAMPLE_QUESTIONS,
+          latest: {
+            state: 'submitted',
+            held: true,
+            stage: 'review',
+            attempts_left: null,
+            picks: [[1], []],
+            questions: SAMPLE_QUESTIONS,
+          },
         })
       }
       const response = await base(url, init)
@@ -122,6 +126,23 @@ function scheduledApi({
           ...data,
           quiz_runs: {
             2: { in_progress: true, deadline: server.run.deadline, unlocked_until: null },
+          },
+        })
+      }
+      if (path === '/api/v1/progress/courses/1/' && (server.submits.length || reviewStage)) {
+        const data = await response.json()
+        return reply(200, {
+          ...data,
+          activities: { ...data.activities, 2: 'submitted' },
+          attempts: {
+            2: {
+              count: 1,
+              best_score: null,
+              last_score: null,
+              attempts_left: 0,
+              held: true,
+              stage: reviewStage ? 'review' : 'submitted',
+            },
           },
         })
       }
@@ -210,5 +231,39 @@ describe('A scheduled quiz', () => {
         timeout: 4000,
       }),
     ).toBeInTheDocument()
+  })
+})
+
+describe('Held results', () => {
+  it('after submitting, the learner is told only that it was submitted', async () => {
+    scheduledApi()
+    renderAt('/courses/1/lessons/3')
+    const start = await screen.findByRole('button', { name: 'Start quiz' })
+    await waitFor(() => expect(start).toBeEnabled())
+    fireEvent.click(start)
+    await screen.findByText(SAMPLE_QUESTIONS[0].text)
+    fireEvent.click(screen.getByLabelText('A source'))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Submit answers' }))
+    const note = await screen.findByText('Your results will be available after evaluation.')
+    expect(note.closest('[role="status"]')).toHaveTextContent('Submitted')
+    expect(screen.queryByText(/%/)).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(row()).toHaveTextContent('Quiz · Submitted · results after evaluation'),
+    )
+  })
+
+  it('after the quiz closes, shows their own answers and nothing about marks', async () => {
+    scheduledApi({ opens: Date.now() - 2 * HOUR, closes: Date.now() - HOUR, reviewStage: true })
+    renderAt('/courses/1/lessons/3')
+    fireEvent.click(await screen.findByRole('button', { name: 'View results' }))
+    const answers = await screen.findByRole('list', { name: 'Your answers' })
+    expect(answers).toHaveTextContent(SAMPLE_QUESTIONS[0].text)
+    expect(within(answers).getByText('(your answer)', { exact: false })).toBeInTheDocument()
+    expect(screen.getByText(/once the results are published/)).toBeInTheDocument()
+    for (const word of ['Correct', 'Not correct', 'Passed', 'Not passed']) {
+      expect(screen.queryByText(word)).not.toBeInTheDocument()
+    }
+    expect(screen.queryByText(/%/)).not.toBeInTheDocument()
   })
 })

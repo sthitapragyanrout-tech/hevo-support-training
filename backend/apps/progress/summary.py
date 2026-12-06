@@ -70,6 +70,8 @@ def _quiz_status(state: str | None, pending: bool, count: int) -> str:
         return "passed"
     if state == "exhausted":
         return "not_passed"
+    if state == "submitted":  # a held quiz (see `progress.release`): neither passed nor not
+        return "submitted"
     return "in_progress" if count or state == "started" else "not_started"
 
 

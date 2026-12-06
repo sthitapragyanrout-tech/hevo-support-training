@@ -33,6 +33,11 @@ urlpatterns = [
     ),
     path("results/quizzes/", results.QuizListView.as_view(), name="quizzes"),
     path("results/quizzes/<int:activity_id>/", results.QuizDetailView.as_view(), name="quiz"),
+    path(
+        "results/quizzes/<int:activity_id>/publish/",
+        results.PublishResultsView.as_view(),
+        name="quiz-publish",
+    ),
     path("results/export/", results.ResultsExportView.as_view(), name="results-export"),
     # Practice tickets: the scenario bank and transcripts
     path("practice/options/", practice.OptionsView.as_view(), name="practice-options"),

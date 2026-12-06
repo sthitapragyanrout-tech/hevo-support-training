@@ -259,6 +259,21 @@ export interface QuizLearnerRow {
   best_score: number | null
   last_score: number | null
   last_attempt_at: string | null
+  /** A scheduled quiz: where this learner stands on the way to published results. */
+  release_status?: 'not_started' | 'in_progress' | 'awaiting_marks' | 'ready' | 'published'
+}
+
+/** A scheduled quiz's results: what is ready to publish, and what is holding it back. */
+export interface QuizRelease {
+  held: true
+  ready: number
+  published: number
+  awaiting_marks: number
+  in_progress: { learner_id: number; learner: string; deadline: string | null }[]
+  closes_at: string | null
+  review_open: boolean
+  can_publish: boolean
+  blocking: string | null
 }
 
 export interface QuizDetail {
@@ -269,6 +284,8 @@ export interface QuizDetail {
   lesson: string
   max_attempts: number
   learners: QuizLearnerRow[]
+  /** Scheduled quizzes only. */
+  release?: QuizRelease
 }
 
 export interface AuditEntry {
@@ -980,6 +997,12 @@ export const adminApi = {
     ),
   quizzes: (q: Query) => request<Paged<QuizRow>>(admin('results/quizzes/', q)),
   quiz: (id: number | string) => request<QuizDetail>(admin(`results/quizzes/${id}/`)),
+  /** Publish a scheduled quiz's fully marked results to its learners. */
+  publishResults: (id: number | string) =>
+    request<{ published: number; learners: number; release: QuizRelease }>(
+      admin(`results/quizzes/${id}/publish/`),
+      send('POST'),
+    ),
   /** A plain link: the browser downloads the CSV with the session cookie. */
   exportUrl: (course?: number | string) => admin('results/export/', { course }),
   courseList: (q: Query) => request<Paged<CourseRow>>(admin('courses/', q)),

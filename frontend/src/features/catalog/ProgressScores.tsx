@@ -12,6 +12,7 @@ const QUIZ_STATUS: Record<ProgressQuiz['status'], string> = {
   passed: 'Passed',
   not_passed: 'Not passed',
   awaiting_review: 'Awaiting review',
+  submitted: 'Submitted · results after evaluation',
 }
 
 const outOfFive = (n: number) => `${Number(n.toFixed(2))} / 5`

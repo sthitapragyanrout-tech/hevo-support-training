@@ -123,6 +123,7 @@ export function pendingRequired(
       a.completable &&
       activities[a.id] !== 'completed' &&
       activities[a.id] !== 'exhausted' && // out of attempts: scored, not passed, free to move on
+      activities[a.id] !== 'submitted' && // a scheduled quiz handed in, its results held
       !handedIn(rated[a.id]) && // work handed in for a rating that opens the next lesson
       !attempts[a.id]?.pending, // a quiz whose written answers are waiting to be marked
   )

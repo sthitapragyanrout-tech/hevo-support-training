@@ -2,14 +2,27 @@ import { Link, useParams } from 'react-router-dom'
 
 import { DataTable, type Column } from '../../components/DataTable'
 import { PageState } from '../../components/PageState'
+import { useCan } from '../../lib/capabilities'
+import { CAN } from '../../lib/capabilityKeys'
 import { AdminPage } from './AdminPage'
+import { ReleasePanel } from './ReleasePanel'
 import { adminApi, type QuizLearnerRow } from './adminApi'
 import { formatWhen, percent, statusLabel } from './format'
 import { useQuery } from './useQuery'
 import styles from './results.module.css'
 
+/** A scheduled quiz: where each learner stands on the way to published results. */
+const RELEASE_STATUS: Record<NonNullable<QuizLearnerRow['release_status']>, string> = {
+  not_started: 'Not started',
+  in_progress: 'Taking it now',
+  awaiting_marks: 'Awaiting mentor marks',
+  ready: 'Marked, not published',
+  published: 'Published',
+}
+
 export function QuizDetailPage() {
   const { activityId = '' } = useParams()
+  const canPublish = useCan(CAN.manageExams)
   const { data, loading, error, errorStatus, reload } = useQuery(
     () => adminApi.quiz(activityId),
     `quiz-${activityId}`,
@@ -41,7 +54,11 @@ export function QuizDetailPage() {
       header: 'Status',
       render: (l) => (
         <span className={`${styles.status} ${styles[`s_${l.state}`]}`}>
-          {l.awaiting_review ? 'Awaiting review' : statusLabel(l.state, 'mcq')}
+          {l.release_status
+            ? RELEASE_STATUS[l.release_status]
+            : l.awaiting_review
+              ? 'Awaiting review'
+              : statusLabel(l.state, 'mcq')}
         </span>
       ),
     },
@@ -52,7 +69,12 @@ export function QuizDetailPage() {
       render: (l) => l.attempts,
     },
     { key: 'best', header: 'Best', align: 'end', render: (l) => percent(l.best_score) },
-    { key: 'last', header: 'Last attempt', hideOnMobile: true, render: (l) => formatWhen(l.last_attempt_at) },
+    {
+      key: 'last',
+      header: 'Last attempt',
+      hideOnMobile: true,
+      render: (l) => formatWhen(l.last_attempt_at),
+    },
   ]
 
   return (
@@ -66,6 +88,14 @@ export function QuizDetailPage() {
         </Link>
       }
     >
+      {data.release && (
+        <ReleasePanel
+          quizId={data.id}
+          release={data.release}
+          canPublish={canPublish}
+          onDone={() => reload()}
+        />
+      )}
       <DataTable
         label={`Learners who tried ${data.title}`}
         columns={columns}

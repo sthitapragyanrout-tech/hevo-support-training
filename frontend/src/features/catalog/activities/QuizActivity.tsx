@@ -13,6 +13,7 @@ import { pluralize } from '../treeUtils'
 import { ActivityShell } from './ActivityShell'
 import { useAwayCounter, type AwayState } from './awayTracker'
 import styles from './QuizActivity.module.css'
+import { HeldResults } from './HeldResults'
 import { QuizResults } from './QuizResults'
 import { clearDraft, draftKey, loadDraft, saveDraft } from './quizDraft'
 import { QuizRun } from './QuizRun'
@@ -61,6 +62,8 @@ export function QuizActivity({ activity }: RendererProps) {
       : null
   // Written answers still waiting to be marked: no second try until they are.
   const pending = summary?.pending === true
+  // A scheduled quiz whose results aren't published: the learner knows only that it was submitted.
+  const held = summary?.held === true
   const canTryAgain = !passed && !exhausted && !pending && attemptsLeft !== 0
 
   const [view, setView] = useState<View>('closed')
@@ -148,27 +151,29 @@ export function QuizActivity({ activity }: RendererProps) {
 
   const requirement = activity.is_required ? 'Required' : 'Optional'
   const tries = summary ? pluralize(summary.count, 'attempt') : null
-  const meta = pending
-    ? `Quiz · Written answers awaiting review · ${requirement}`
-    : passed
-      ? `Quiz · Passed · best ${percent(summary?.best_score ?? 1)} · ${requirement}`
-      : exhausted
-        ? `Quiz · Not passed · best ${percent(summary?.best_score ?? 0)} · all attempts used · ${requirement}`
-        : summary
-          ? [
-              'Quiz',
-              `Best ${percent(summary.best_score)}`,
-              attemptsLeft === null ? tries : `${pluralize(attemptsLeft, 'attempt')} left`,
-              requirement,
-            ].join(' · ')
-          : [
-              'Quiz',
-              pluralize(questionCount, 'question'),
-              plan ? describeSchedule(plan) : `Pass mark ${percent(passMark)}`,
-              requirement,
-            ]
-              .filter(Boolean)
-              .join(' · ')
+  const meta = held
+    ? `Quiz · Submitted · results after evaluation · ${requirement}`
+    : pending
+      ? `Quiz · Written answers awaiting review · ${requirement}`
+      : passed
+        ? `Quiz · Passed · best ${percent(summary?.best_score ?? 1)} · ${requirement}`
+        : exhausted
+          ? `Quiz · Not passed · best ${percent(summary?.best_score ?? 0)} · all attempts used · ${requirement}`
+          : summary
+            ? [
+                'Quiz',
+                `Best ${percent(summary.best_score ?? 0)}`,
+                attemptsLeft === null ? tries : `${pluralize(attemptsLeft, 'attempt')} left`,
+                requirement,
+              ].join(' · ')
+            : [
+                'Quiz',
+                pluralize(questionCount, 'question'),
+                plan ? describeSchedule(plan) : `Pass mark ${percent(passMark)}`,
+                requirement,
+              ]
+                .filter(Boolean)
+                .join(' · ')
 
   function choose(question: number, choice: number, multiple: boolean) {
     setPicks((current) =>
@@ -325,6 +330,8 @@ export function QuizActivity({ activity }: RendererProps) {
             : undefined
         }
       />
+    ) : view === 'results' && result && result.held ? (
+      <HeldResults result={result} questions={questions} noCopyPaste={noCopyPaste} />
     ) : view === 'results' && result ? (
       <QuizResults
         result={result}

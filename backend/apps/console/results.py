@@ -268,6 +268,39 @@ class QuizDetailView(ConsoleView):
         return Response(reporting.quiz_detail(activity))
 
 
+class PublishResultsView(ConsoleView):
+    """Publish a scheduled quiz's fully marked results to its learners. Refused while attempts are
+    in progress or waiting for marks; always audited."""
+
+    required_action = MANAGE_EXAMS
+
+    def post(self, request: Request, activity_id: int) -> Response:
+        from apps.progress import release
+
+        activity = get_object_or_404(
+            Activity.objects.select_related("content_node__course_version"),
+            pk=activity_id,
+            activity_type="mcq",
+        )
+        if not release.held(activity):
+            raise ConsoleError("This quiz isn’t scheduled, so its results are already shown.")
+        try:
+            outcome = release.publish(activity)
+        except release.CannotPublish as exc:
+            return Response(
+                {"detail": exc.message, "release": exc.detail}, status=status.HTTP_409_CONFLICT
+            )
+        audit.record(
+            request,
+            "quiz.publish_results",
+            target_type="activity",
+            target_id=activity_id,
+            target_label=activity.title,
+            changes={"published": outcome["published"], "learners": outcome["learners"]},
+        )
+        return Response({**outcome, "release": release.readiness(activity)})
+
+
 class _Echo:
     def write(self, value):
         return value

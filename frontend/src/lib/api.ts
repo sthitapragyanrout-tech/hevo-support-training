@@ -151,14 +151,22 @@ export const authApi = {
     }),
 }
 
-/** `exhausted`: a scored activity whose attempts are all used without a pass. */
-export type ActivityState = 'started' | 'completed' | 'exhausted'
+/** `exhausted`: a scored activity whose attempts are all used without a pass. `submitted`: a
+ * scheduled quiz is finished but its results are held (neither passed nor not passed, yet). */
+export type ActivityState = 'started' | 'completed' | 'exhausted' | 'submitted'
 
 /** What the learner has done on a scored activity so far. */
+/** Where a scheduled quiz's held results stand for the learner. */
+export type ReleaseStage = 'submitted' | 'review' | 'published'
+
 export interface AttemptSummary {
   count: number
-  best_score: number
-  last_score: number
+  /** Null while a scheduled quiz's results are held. */
+  best_score: number | null
+  last_score: number | null
+  /** A scheduled quiz whose results aren't published yet: nothing about the score is sent. */
+  held?: boolean
+  stage?: ReleaseStage
   /** Null when attempts are unlimited. */
   attempts_left: number | null
   /** A try whose written answers are waiting to be marked: taken, but with no score yet. */
@@ -304,8 +312,11 @@ export interface AttemptResult {
   picks: Answer[]
   review: QuestionReview[]
   history: AttemptHistoryRow[]
-  /** A scheduled quiz's questions (the course page doesn't carry them). */
+  /** A scheduled quiz's questions (the course page doesn't carry them), from the review stage. */
   questions?: Record<string, unknown>[]
+  /** A scheduled quiz whose results are held: only the stage is known (and, in review, `picks`). */
+  held?: boolean
+  stage?: ReleaseStage
 }
 
 /** One try, as listed under "Your attempts". */
@@ -405,7 +416,7 @@ interface ProgressItem {
 }
 
 export interface ProgressQuiz extends ProgressItem {
-  status: 'not_started' | 'in_progress' | 'passed' | 'not_passed' | 'awaiting_review'
+  status: 'not_started' | 'in_progress' | 'passed' | 'not_passed' | 'awaiting_review' | 'submitted'
   /** Tries taken, including one still waiting for its written answers to be marked. */
   attempts_used: number
   /** 0 = unlimited. */

@@ -84,6 +84,9 @@ class ActivityAttempt(models.Model):
     # "time_up" when the deadline passed). Blank for other attempts.
     started_at = models.DateTimeField(null=True, blank=True)
     ended_by = models.CharField(max_length=10, blank=True)
+    # A scheduled quiz's result is held from the learner until an admin publishes it
+    # (`progress.release`). Null: not published (or not a held quiz).
+    results_published_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["activity_id", "number"]

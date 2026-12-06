@@ -245,20 +245,30 @@ export function useProgress(versionId: number | null, enabled = true): Progress 
           // Written answers still to be marked: a try is taken, but there is no score yet.
           const attempts = {
             ...s.attempts,
-            [id]: result.pending
+            [id]: result.held
               ? {
-                  count: before?.count ?? 0,
-                  best_score: before?.best_score ?? 0,
-                  last_score: before?.last_score ?? 0,
-                  attempts_left: result.attempts_left,
-                  pending: true,
-                }
-              : {
+                  // Held (a scheduled quiz): a try was taken, and nothing more is known yet.
                   count: (before?.count ?? 0) + 1,
-                  best_score: Math.max(before?.best_score ?? 0, result.score ?? 0),
-                  last_score: result.score ?? 0,
+                  best_score: null,
+                  last_score: null,
                   attempts_left: result.attempts_left,
-                },
+                  held: true,
+                  stage: result.stage,
+                }
+              : result.pending
+                ? {
+                    count: before?.count ?? 0,
+                    best_score: before?.best_score ?? 0,
+                    last_score: before?.last_score ?? 0,
+                    attempts_left: result.attempts_left,
+                    pending: true,
+                  }
+                : {
+                    count: (before?.count ?? 0) + 1,
+                    best_score: Math.max(before?.best_score ?? 0, result.score ?? 0),
+                    last_score: result.score ?? 0,
+                    attempts_left: result.attempts_left,
+                  },
           }
           return {
             ...s,

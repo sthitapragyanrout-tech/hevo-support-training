@@ -21,6 +21,7 @@ translate to HTTP.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Any
 
 from django.conf import settings
 from django.db import transaction
@@ -32,7 +33,7 @@ from apps.activities.registry import get_type, is_completable
 from apps.catalog.models import Activity, ContentNode, CourseVersion
 from apps.enrollment import access
 
-from . import sequencing
+from . import release, sequencing
 from .models import ActivityAttempt, ActivityProgress, LessonCompletion
 
 
@@ -437,8 +438,8 @@ def submit_attempt(user, activity_id: int, raw_answers, session=None) -> dict:
         # are allowed, and a late submit is finalised from the last autosave (see `runs`).
         from . import runs
 
-        outcome = runs.submit(row, activity, raw_answers, session, now)
-        return {**outcome, "questions": quiz.learner_questions(activity.config)}
+        runs.submit(row, activity, raw_answers, session, now)
+        return _held_submitted(user, activity)
     integrity = exam_integrity(row, activity, session) if activity.activity_type == "mcq" else None
 
     if activity.activity_type == "mcq" and quiz.has_written(activity.config):
@@ -453,6 +454,22 @@ def submit_attempt(user, activity_id: int, raw_answers, session=None) -> dict:
     except ValueError as exc:
         raise BadAnswers(str(exc)) from exc
     return _record_scored(user, activity, row, taken, limit, answers, result, now, integrity)
+
+
+def _held_submitted(user, activity: Activity) -> dict:
+    """What a learner is told on submitting a scheduled quiz: that it was submitted. No score,
+    no marks, no correctness, no answer key (see `release`)."""
+    row = ActivityProgress.objects.get(user=user, activity=activity)
+    taken = ActivityAttempt.objects.filter(user=user, activity=activity).count()
+    if _open_review(user, activity) is not None:
+        taken += 1
+    limit = activity.max_attempts
+    return {
+        "state": release.mask_state(row.state),
+        "held": True,
+        "stage": release.SUBMITTED,
+        "attempts_left": max(limit - taken, 0) if limit else None,
+    }
 
 
 def submit_choices(
@@ -570,11 +587,39 @@ def attempts_report(user, activity_id: int) -> dict:
     answer key appears only under the same rule as when they submitted. A scheduled quiz's
     latest try carries its questions, since the course page doesn't."""
     activity = _activity(activity_id, user)
-    report = _attempts_report(user, activity)
-    if report.get("latest") and activity.activity_type == "mcq":
-        if quiz.is_scheduled(activity.config):
-            report["latest"]["questions"] = quiz.learner_questions(activity.config)
-    return report
+    if release.held(activity):
+        return _held_report(user, activity)
+    return _attempts_report(user, activity)
+
+
+def _held_report(user, activity: Activity) -> dict:
+    """A scheduled quiz's results, as far as its stage allows (see `release`): nothing but
+    "submitted"; then the questions and the learner's own answers; then, once an admin has
+    published them, the full result as for any other quiz."""
+    attempts = ActivityAttempt.objects.filter(user=user, activity=activity)
+    waiting = _open_review(user, activity)
+    if not attempts.exists() and waiting is None:
+        return {"history": [], "latest": None}
+    current = release.learner_stage(user, activity)
+    if current == release.PUBLISHED:
+        report = _attempts_report(user, activity)
+        report["latest"]["questions"] = quiz.learner_questions(activity.config)
+        report["latest"]["stage"] = release.PUBLISHED
+        return report
+    row = ActivityProgress.objects.filter(user=user, activity=activity).first()
+    latest: dict[str, Any] = {
+        "state": release.mask_state(row.state if row else None),
+        "held": True,
+        "stage": current,
+        "attempts_left": None,
+    }
+    if current == release.REVIEW:
+        last = attempts.order_by("-number").first()
+        answers = waiting.answers if waiting is not None else (last.answers if last else [])
+        latest["picks"] = answers
+        latest["questions"] = quiz.learner_questions(activity.config)
+    # No history either: its rows carry scores.
+    return {"history": [], "latest": latest}
 
 
 def _attempts_report(user, activity: Activity) -> dict:
@@ -872,8 +917,12 @@ def course_progress(user, version_id: int) -> dict:
     if any(r[3] is not None and r[2] is not None and now > r[3] + runs.GRACE for r in rows):
         runs.finalize_expired(user=user, now=now)
         rows = _progress_rows(user, version)
+    attempts = _without(_attempt_summaries(user, version), hidden_activities)
     activities = {
-        activity_id: state
+        # A held quiz's finished state would say passed or not: show only that it was submitted.
+        activity_id: release.mask_state(state)
+        if attempts.get(activity_id, {}).get("held")
+        else state
         for activity_id, state, *_ in rows
         if activity_id not in hidden_activities
     }
@@ -897,7 +946,7 @@ def course_progress(user, version_id: int) -> dict:
         "completed_lessons": lessons,
         "awaiting_review_lessons": awaiting,
         "activities": activities,
-        "attempts": _without(_attempt_summaries(user, version), hidden_activities),
+        "attempts": attempts,
         "watch": _without(_watch_summaries(user, version), hidden_activities),
         "sim": _without(_sim_summaries(user, version), hidden_activities),
         "rated": _without(_rated_summaries(user, version), hidden_activities),
@@ -1007,9 +1056,18 @@ def _attempt_summaries(user, version: CourseVersion) -> dict[int, dict]:
     """{activity id: {count, best_score, last_score, attempts_left}} — one query."""
     rows = ActivityAttempt.objects.filter(
         user=user, activity__content_node__course_version=version
-    ).values_list("activity_id", "score", "activity__max_attempts")
+    ).values_list(
+        "activity_id",
+        "score",
+        "activity__max_attempts",
+        "activity__activity_type",
+        "activity__config",
+        "results_published_at",
+    )
     summaries: dict[int, dict] = {}
-    for activity_id, score, limit in rows.order_by("activity_id", "number"):
+    held: dict[int, Any] = {}  # scheduled quizzes: activity id -> config
+    published: dict[int, bool] = {}  # their latest attempt's publication
+    for activity_id, score, limit, kind, config, at in rows.order_by("activity_id", "number"):
         entry = summaries.setdefault(
             activity_id,
             {"count": 0, "best_score": 0.0, "last_score": 0.0, "limit": limit},
@@ -1017,21 +1075,27 @@ def _attempt_summaries(user, version: CourseVersion) -> dict[int, dict]:
         entry["count"] += 1
         entry["best_score"] = max(entry["best_score"], score)
         entry["last_score"] = score
+        if release.is_held(kind, config):
+            held[activity_id] = config
+            published[activity_id] = at is not None
     # A quiz attempt whose written answers are waiting to be marked: it is a try taken, but it
     # has no score yet, so it never counts toward best/last.
     from apps.manual_sim.models import QuizReview
 
-    waiting = dict(
-        QuizReview.objects.filter(
-            user=user,
-            activity__content_node__course_version=version,
-            state=QuizReview.State.SUBMITTED,
-        ).values_list("activity_id", "activity__max_attempts")
-    )
-    for activity_id, limit in waiting.items():
+    waiting_rows = QuizReview.objects.filter(
+        user=user,
+        activity__content_node__course_version=version,
+        state=QuizReview.State.SUBMITTED,
+    ).values_list("activity_id", "activity__max_attempts", "activity__config")
+    waiting = {}
+    for activity_id, limit, config in waiting_rows:
+        waiting[activity_id] = limit
         summaries.setdefault(
             activity_id, {"count": 0, "best_score": 0.0, "last_score": 0.0, "limit": limit}
         )
+        if release.is_held("mcq", config):
+            held[activity_id] = config
+            published[activity_id] = False  # still being marked
     out = {}
     for activity_id, e in summaries.items():
         taken = e["count"] + (1 if activity_id in waiting else 0)
@@ -1043,4 +1107,12 @@ def _attempt_summaries(user, version: CourseVersion) -> dict[int, dict]:
         }
         if activity_id in waiting:
             out[activity_id]["pending"] = True
+        if activity_id in held and not published.get(activity_id):
+            # Held: a try was taken, and that is all a learner may know (see `release`).
+            out[activity_id].update(
+                best_score=None,
+                last_score=None,
+                held=True,
+                stage=release.stage(False, release.settled(activity_id, held[activity_id])),
+            )
     return out

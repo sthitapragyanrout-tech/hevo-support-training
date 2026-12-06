@@ -500,6 +500,11 @@ def quiz_rows(course_id: int | None = None) -> list[dict[str, Any]]:
 
 
 def quiz_detail(activity: Activity) -> dict[str, Any]:
+    from . import release
+
+    is_held = release.held(activity)
+    if is_held:
+        runs.finalize_expired()  # so the counts below are up to date
     rows = []
     progress = {
         p.user_id: p
@@ -521,8 +526,25 @@ def quiz_detail(activity: Activity) -> dict[str, Any]:
     users.update({uid: r.user for uid, r in waiting_users.items()})
     for uid, user in users.items():
         tries = attempts_by_user.get(uid, [])
+        extra: dict[str, Any] = {}
+        if is_held:
+            # Where each learner stands on the way to published results.
+            running = uid in progress and progress[uid].run_started_at is not None
+            published = bool(tries and tries[-1].results_published_at)
+            extra["release_status"] = (
+                "in_progress"
+                if running
+                else "awaiting_marks"
+                if uid in waiting_users
+                else "published"
+                if published
+                else "ready"
+                if tries
+                else "not_started"
+            )
         rows.append(
             {
+                **extra,
                 "user_id": uid,
                 "name": display_name(user),
                 "email": user.email,
@@ -544,6 +566,7 @@ def quiz_detail(activity: Activity) -> dict[str, Any]:
         "lesson": _lesson_title(activity),
         "max_attempts": activity.max_attempts,
         "learners": rows,
+        **({"release": release.readiness(activity)} if is_held else {}),
     }
 
 
