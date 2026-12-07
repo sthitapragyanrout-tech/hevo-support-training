@@ -207,13 +207,16 @@ class TestMarking:
             ({2: 5}, "0 to 4"),
             ({2: -1}, "0 to 4"),
             ({2: True}, "0 to 4"),
-            ({2: 1.5}, "0 to 4"),
+            ({2: 4.5}, "0 to 4"),
+            ({2: 1.234}, "at most two decimal places"),
+            ({2: float("nan")}, "0 to 4"),
+            ({2: float("inf")}, "0 to 4"),
             ({2: "3"}, "0 to 4"),
             ({"x": 1}, "don’t match"),
             ({2: 3, 1: 1}, "Give marks for every written question"),
         ],
     )
-    def test_marks_must_be_whole_numbers_within_each_questions_range(self, world, marks, needle):
+    def test_marks_must_be_numbers_within_each_questions_range(self, world, marks, needle):
         submit(world)
         review = review_of(world)
         with pytest.raises(BadInput, match=needle):
@@ -231,6 +234,30 @@ class TestMarking:
             quiz_reviews.rate(world["mentor"], review.pk, {2: 3}, {2: "x" * 2001})
         with pytest.raises(BadInput):
             quiz_reviews.rate(world["mentor"], review.pk, {2: 3}, None, "x" * 4001)
+
+    def test_decimal_marks_count_in_full_towards_the_score_and_the_pass_mark(self, world):
+        submit(world)
+        done = mark(world, {2: 2.5})  # 2 + 2.5 = 4.5 of 6, under the 5 needed
+        attempt = ActivityAttempt.objects.get()
+        assert attempt.passed is False and attempt.score == pytest.approx(4.5 / 6)
+        assert attempt.details[2]["marks"] == 2.5
+        assert QuizReviewMark.objects.get(review=done).marks == 2.5
+        (course,) = reporting.learner_detail(world["learner"])["courses"]
+        quiz_row = next(a for a in course["activities"] if a["id"] == world["quiz"].pk)
+        assert (quiz_row["attempts"][0]["correct"], quiz_row["attempts"][0]["total"]) == (4.5, 6)
+
+    def test_two_decimal_places_are_kept_and_a_pass_is_judged_on_them(self, world):
+        submit(world)
+        mark(world, {2: 3.25})  # 5.25 of 6 passes
+        attempt = ActivityAttempt.objects.get()
+        assert attempt.passed is True and attempt.score == pytest.approx(5.25 / 6)
+        assert attempt.details[2]["marks"] == 3.25
+
+    def test_a_whole_mark_sent_as_a_decimal_is_stored_as_the_whole_number(self, world):
+        submit(world)
+        mark(world, {2: 3.0})
+        assert ActivityAttempt.objects.get().details[2]["marks"] == 3
+        assert isinstance(ActivityAttempt.objects.get().details[2]["marks"], int)
 
     def test_zero_marks_are_allowed(self, world):
         submit(world, ALL_WRONG)
@@ -495,6 +522,19 @@ class TestTheConsole:
         assert response.json()["questions"][2]["marks"] == 3
         entry = AuditLog.objects.get(action="quizzes.rate")
         assert entry.changes["passed"] is True and entry.target_type == "quiz_review"
+
+    def test_a_decimal_mark_over_http_shows_to_the_marker_and_the_learner(self, client, world):
+        submit(world)
+        review = review_of(world)
+        response = self.call(
+            client, world["mentor"], "post", "quiz-rate", review.pk, data={"marks": {"2": 3.5}}
+        )
+        assert response.status_code == 200, response.content
+        assert response.json()["questions"][2]["marks"] == 3.5
+        latest = progress.attempts_report(world["learner"], world["quiz"].pk)["latest"]
+        assert latest["review"][2]["marks"] == 3.5
+        history = progress.attempts_report(world["learner"], world["quiz"].pk)["history"]
+        assert (history[0]["correct"], history[0]["total"]) == (5.5, 6)
 
     def test_a_bad_mark_is_a_plain_400_and_changes_nothing(self, client, world):
         submit(world)

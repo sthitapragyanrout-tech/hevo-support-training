@@ -327,7 +327,8 @@ class QuizReviewMark(models.Model):
     review = models.ForeignKey(QuizReview, on_delete=models.CASCADE, related_name="marks")
     question_index = models.PositiveIntegerField()
     max_marks = models.PositiveIntegerField()
-    marks = models.PositiveIntegerField()
+    # Up to two decimal places (2.5); `quiz_reviews` checks the range and rounding.
+    marks = models.FloatField()
     comment = models.TextField(blank=True)
 
     class Meta:

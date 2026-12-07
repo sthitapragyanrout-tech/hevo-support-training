@@ -10,8 +10,9 @@ position: a published version never changes, so positions are stable.
 
 A **written** question is `{type: "written", text, max_marks (1–10), reference_answer, key_points?,
 explanation?}`: the learner types an answer and a mentor or trainer gives it marks from 0 to
-`max_marks`. A choice question is worth one point (all-or-nothing); a written one is worth its
-`max_marks`. A quiz with no written question behaves exactly as it always has.
+`max_marks`, with up to two decimal places (2.5 is fine). A choice question is worth one point
+(all-or-nothing); a written one is worth its `max_marks`. A quiz with no written question behaves
+exactly as it always has.
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ from typing import Any
 DEFAULT_PASS_THRESHOLD = 0.7
 WRITTEN = "written"
 MAX_MARKS = 10
+# Marks a person gives may have up to this many decimal places (2.5, 1.25).
+MARK_PLACES = 2
 # One written answer, and the whole set of written answers in an attempt.
 MAX_WRITTEN_CHARS = 4000
 MAX_WRITTEN_TOTAL_CHARS = 20000
@@ -197,19 +200,27 @@ def total_points(config: Any) -> int:
     return sum(max_marks(q) if is_written(q) else 1 for q in questions(config))
 
 
-def tally(details: Any) -> tuple[int, int]:
+def points(value: float) -> int | float:
+    """A points figure as shown and stored: rounded to `MARK_PLACES`, and a plain int when it is
+    whole (so 7.0 reads "7" and sums like 0.1 + 0.2 don't leak float noise)."""
+    rounded = round(float(value), MARK_PLACES)
+    return int(rounded) if rounded.is_integer() else rounded
+
+
+def tally(details: Any) -> tuple[int | float, int]:
     """(earned, possible) points from an attempt's stored per-question results. A choice question
-    is a bool; a written one is `{marks, max, comment}`. Old attempts are all bools, so they
-    read exactly as before."""
-    earned = possible = 0
+    is a bool; a written one is `{marks, max, comment}`, where marks may be a decimal (2.5).
+    Old attempts are all bools, so they read exactly as before."""
+    earned: float = 0
+    possible = 0
     for item in details if isinstance(details, list) else []:
         if isinstance(item, bool):
             possible += 1
             earned += int(item)
         elif isinstance(item, dict):
             possible += int(item.get("max") or 0)
-            earned += int(item.get("marks") or 0)
-    return earned, possible
+            earned += float(item.get("marks") or 0)
+    return points(earned), possible
 
 
 def _choices(question: dict[str, Any]) -> list[str]:

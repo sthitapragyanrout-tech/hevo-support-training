@@ -10,8 +10,17 @@ import { ReassignDialog } from './RatingPage'
 import { useQuery } from './useQuery'
 import styles from './ratings.module.css'
 
-/** Mark the written answers of one quiz attempt: each written question gets whole marks from 0 up
- * to what it is worth, and an optional comment. The learner's choice answers were already scored. */
+/** Mark the written answers of one quiz attempt: each written question gets marks from 0 up to
+ * what it is worth (up to two decimal places, so 2.5 is fine), and an optional comment. The learner's choice answers were already scored. */
+/** Marks as the server accepts them: 0 to `max`, at most two decimal places. */
+function validMark(n: number | null, max: number): n is number {
+  if (n === null || !Number.isFinite(n) || n < 0 || n > max) return false
+  return Math.abs(n * 100 - Math.round(n * 100)) < 1e-6
+}
+
+/** A points sum without float noise (0.1 + 0.2 shows as 0.3). */
+const tidy = (n: number) => Math.round(n * 100) / 100
+
 export function QuizReviewPage() {
   const { reviewId } = useParams()
   return <Workspace key={reviewId} id={reviewId ?? ''} />
@@ -239,12 +248,12 @@ function MarkForm({
   const parsed = written.map((q) => {
     const raw = marks[q.index]
     const n = raw === undefined || raw.trim() === '' ? null : Number(raw)
-    const ok = n !== null && Number.isInteger(n) && n >= 0 && n <= (q.max_marks ?? 1)
+    const ok = validMark(n, q.max_marks ?? 1)
     return { q, n, ok }
   })
   const complete = parsed.every((p) => p.ok)
-  const given = parsed.reduce((sum, p) => sum + (p.ok && p.n !== null ? p.n : 0), 0)
-  const total = t.auto.earned + given
+  const given = tidy(parsed.reduce((sum, p) => sum + (p.ok && p.n !== null ? p.n : 0), 0))
+  const total = tidy(t.auto.earned + given)
   const wouldPass = complete && total >= t.points_needed
 
   function submit() {
@@ -278,7 +287,8 @@ function MarkForm({
               type="number"
               min={0}
               max={q.max_marks}
-              step={1}
+              step="any"
+              inputMode="decimal"
               className="input"
               value={marks[q.index] ?? ''}
               aria-invalid={marks[q.index] !== undefined && p && !p.ok ? true : undefined}
@@ -310,7 +320,7 @@ function MarkForm({
       <p className={styles.hint} role="status">
         {complete
           ? `Choice questions ${t.auto.earned} + your marks ${given} = ${total} of ${t.points_possible}. It needs ${t.points_needed} to pass, so this would ${wouldPass ? 'pass' : 'not pass'}.`
-          : `Give every written question whole marks from 0 to its maximum. It needs ${t.points_needed} of ${t.points_possible} to pass.`}
+          : `Give every written question marks from 0 to its maximum (decimals such as 2.5 are fine). It needs ${t.points_needed} of ${t.points_possible} to pass.`}
       </p>
       <button
         type="button"

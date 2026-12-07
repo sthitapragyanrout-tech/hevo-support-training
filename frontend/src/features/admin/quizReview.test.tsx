@@ -171,7 +171,34 @@ describe('marking the written answers', () => {
     expect(screen.getByText(/= 4 of 6.*would not pass/)).toBeInTheDocument()
   })
 
-  it.each(['5', '-1', '2.5', 'abc', ''])(
+  it('takes decimal marks such as 2.5 and adds them up without float noise', async () => {
+    setup()
+    renderAt('/admin/ratings/quiz/9')
+    const marks = await screen.findByLabelText('Question 3: marks out of 4')
+    fireEvent.change(marks, { target: { value: '2.5' } })
+    expect(screen.getByText(/2 \+ your marks 2.5 = 4.5 of 6.*would not pass/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Submit marks' })).toBeEnabled()
+    fireEvent.change(marks, { target: { value: '3.25' } })
+    expect(screen.getByText(/your marks 3.25 = 5.25 of 6.*would pass/)).toBeInTheDocument()
+  })
+
+  it('sends a decimal mark as a number', async () => {
+    const calls = setup({}, RATE, { [POST('rate')]: thread({ state: 'rated' }) })
+    renderAt('/admin/ratings/quiz/9')
+    fireEvent.change(await screen.findByLabelText('Question 3: marks out of 4'), {
+      target: { value: '2.5' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Submit marks' }))
+    await waitFor(() =>
+      expect(calls.find((c) => c.method === 'POST' && c.path.endsWith('/rate/'))?.body).toEqual({
+        marks: { '2': 2.5 },
+        comments: {},
+        comment: '',
+      }),
+    )
+  })
+
+  it.each(['5', '-1', '4.5', '1.234', 'abc', ''])(
     'refuses %j as a mark without calling the server',
     async (bad) => {
       const calls = setup()

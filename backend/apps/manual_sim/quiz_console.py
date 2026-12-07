@@ -101,7 +101,7 @@ def _question_items(review: QuizReview) -> list[dict[str, Any]]:
                     # For the person marking: what to look for.
                     "reference_answer": str(question.get("reference_answer") or ""),
                     "key_points": str(question.get("key_points") or ""),
-                    "marks": mark.marks if mark else None,
+                    "marks": quiz.points(mark.marks) if mark else None,
                     "comment": mark.comment if mark else "",
                 }
             )

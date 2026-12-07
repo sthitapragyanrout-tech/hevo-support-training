@@ -17,6 +17,7 @@ first, then the learner's progress row (the order the version move uses).
 
 from __future__ import annotations
 
+import math
 from datetime import timedelta
 from typing import Any
 
@@ -160,7 +161,20 @@ def written_questions(config: Any) -> list[tuple[int, dict[str, Any]]]:
     return [(i, q) for i, q in enumerate(quiz.questions(config)) if quiz.is_written(q)]
 
 
-def _read_marks(config: Any, raw: Any) -> dict[int, int]:
+def _read_mark(value: Any, top: int) -> int | float | None:
+    """One question's marks: a number from 0 to `top` with at most `quiz.MARK_PLACES` decimal
+    places, or None if it isn't one."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or not 0 <= value <= top:
+        return None
+    scaled = value * 10**quiz.MARK_PLACES
+    if abs(scaled - round(scaled)) > 1e-6:
+        return None
+    return quiz.points(value)
+
+
+def _read_marks(config: Any, raw: Any) -> dict[int, int | float]:
     wanted = {i: q for i, q in written_questions(config)}
     if not isinstance(raw, dict):
         raise BadInput("Give marks for every written question.")
@@ -170,12 +184,16 @@ def _read_marks(config: Any, raw: Any) -> dict[int, int]:
         raise BadInput("Those marks don’t match this quiz’s questions.") from exc
     if set(given) != set(wanted):
         raise BadInput("Give marks for every written question.")
-    out: dict[int, int] = {}
+    out: dict[int, int | float] = {}
     for index, value in given.items():
         top = quiz.max_marks(wanted[index])
-        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= top:
-            raise BadInput(f"Question {index + 1}: marks must be a whole number from 0 to {top}.")
-        out[index] = value
+        mark = _read_mark(value, top)
+        if mark is None:
+            raise BadInput(
+                f"Question {index + 1}: marks must be a number from 0 to {top}, "
+                "with at most two decimal places (for example 2.5)."
+            )
+        out[index] = mark
     return out
 
 
@@ -224,7 +242,7 @@ def rate(rater, review_id: int, marks, comments=None, overall=None, *, now=None)
             details.append({"marks": given[index], "max": top, "comment": notes.get(index, "")})
         else:
             details.append(bool(review.choice_results[index]))
-    earned = review.auto_earned + sum(given.values())
+    earned = quiz.points(review.auto_earned + sum(given.values()))
     possible = review.auto_possible + written_total
     needed = quiz.required_points(possible, quiz.pass_threshold(config))
     passed = possible > 0 and earned >= needed
