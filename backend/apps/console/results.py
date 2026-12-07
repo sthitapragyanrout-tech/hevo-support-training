@@ -332,6 +332,7 @@ class ResultsExportView(ConsoleView):
         "Clicked into another window (times)",
         "Time away (min)",
         "Questions open when leaving",
+        "Reopened during the attempt (times)",
     ]
 
     def get(self, request: Request) -> StreamingHttpResponse:

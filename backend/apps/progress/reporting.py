@@ -211,6 +211,7 @@ def integrity_of(row) -> dict[str, Any] | None:
     payload."""
     if not row.exam_mode:
         return None
+    reopens = getattr(row, "reopen_count", None)
     if row.left_count is None:  # in exam mode, but the browser didn't report
         return {
             "left_count": None,
@@ -218,6 +219,7 @@ def integrity_of(row) -> dict[str, Any] | None:
             "tab_switches": None,
             "window_switches": None,
             "trips": [],
+            "reopens": reopens,
         }
     trips = [t for t in (row.away_trips or []) if isinstance(t, dict)]
     return {
@@ -226,6 +228,8 @@ def integrity_of(row) -> dict[str, Any] | None:
         "tab_switches": sum(1 for t in trips if t.get("kind") == "tab"),
         "window_switches": sum(1 for t in trips if t.get("kind") == "window"),
         "trips": trips,
+        # A scheduled quiz: times the learner reopened it while it ran (reloads included).
+        "reopens": reopens,
     }
 
 
@@ -584,24 +588,27 @@ def quiz_detail(activity: Activity) -> dict[str, Any]:
     }
 
 
-INTEGRITY_COLUMNS = 4
+INTEGRITY_COLUMNS = 5
 
 
 def _integrity_cells(row) -> list[Any]:
-    """The exam-mode columns: tab switches, clicks into another window, minutes away, and the
-    questions open when the learner left. Blank when the attempt wasn't in exam mode; "Not
-    reported" when it was but the browser sent nothing."""
+    """The exam-mode columns: tab switches, clicks into another window, minutes away, the
+    questions open when the learner left, and (a scheduled quiz) times it was reopened. Blank
+    when the attempt wasn't in exam mode; "Not reported" when it was but the browser sent
+    nothing."""
     record = integrity_of(row)
     if record is None:
         return [""] * INTEGRITY_COLUMNS
+    reopened = "" if record["reopens"] is None else record["reopens"]
     if record["left_count"] is None:
-        return ["Not reported", "", "", ""]
+        return ["Not reported", "", "", "", reopened]
     questions = sorted({t["question"] for t in record["trips"] if t.get("question")})
     return [
         record["tab_switches"],
         record["window_switches"],
         round((record["away_seconds"] or 0) / 60, 1),
         ", ".join(f"Q{q}" for q in questions),
+        reopened,
     ]
 
 

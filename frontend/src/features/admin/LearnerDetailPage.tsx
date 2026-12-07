@@ -36,11 +36,17 @@ function integrityLines(a: LearnerActivity): string[] {
   return rows.map(([label, record]) => `${label}: ${leftText(record)}`)
 }
 
+const times = (n: number) => (n === 1 ? 'once' : `${n} times`)
+
 function leftText(record: QuizIntegrity): string {
+  const reopened = record.reopens ? ` · reopened the quiz ${times(record.reopens)}` : ''
+  return awayText(record) + reopened
+}
+
+function awayText(record: QuizIntegrity): string {
   const { left_count, away_seconds, tab_switches, window_switches, trips } = record
   if (left_count === null) return 'leaving the quiz not reported'
   if (left_count === 0) return 'didn’t leave the quiz'
-  const times = (n: number) => (n === 1 ? 'once' : `${n} times`)
   const parts: string[] = []
   if (tab_switches) parts.push(`switched tab ${times(tab_switches)}`)
   if (window_switches) parts.push(`clicked into another window ${times(window_switches)}`)

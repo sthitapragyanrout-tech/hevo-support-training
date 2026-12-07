@@ -504,6 +504,9 @@ export interface AwayTrip {
 /** Sent with an attempt at a quiz with copy and paste turned off. */
 export interface AttemptSession {
   trips: AwayTrip[]
+  /** A scheduled quiz: a random id for this opening of the attempt, so the server keeps the trips
+   * of every earlier opening (a reload starts a new one). */
+  page?: string
 }
 
 export const progressApi = {

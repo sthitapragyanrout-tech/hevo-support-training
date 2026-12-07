@@ -25,6 +25,13 @@ type View = 'closed' | 'run' | 'results'
 
 /** How often a scheduled quiz's answers are sent to the server while the learner works. */
 const AUTOSAVE_MS = 2000
+/** At most one save every this often, however many changes, question moves or trips away. */
+const SAVE_GAP_MS = 2000
+
+/** A random id for one opening of a scheduled attempt (see `AttemptSession.page`). */
+function newPageId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
 const TIME_UP = 'Your time ran out, so your answers were submitted.'
 
 /** Take the quiz one question at a time; the server judges it. Passing
@@ -107,6 +114,16 @@ export function QuizActivity({ activity }: RendererProps) {
   }, [key, view])
 
   const saveToServer = useRef<() => void>(() => {})
+  // This opening of a scheduled attempt, and when its answers were last sent (see `saveToServer`).
+  const page = useRef('')
+  const lastSave = useRef(0)
+  const queuedSave = useRef<number | null>(null)
+  useEffect(
+    () => () => {
+      if (queuedSave.current !== null) window.clearTimeout(queuedSave.current)
+    },
+    [],
+  )
   const away = useAwayCounter(
     view === 'run' && examAttempt,
     () => onScreen.current + 1,
@@ -126,13 +143,30 @@ export function QuizActivity({ activity }: RendererProps) {
     void progress.refresh()
   }, [progress])
 
-  saveToServer.current = () => {
+  /** What goes with a save or submit about leaving the quiz (exam mode only). */
+  function sessionNow() {
+    if (!examAttempt) return undefined
+    return scheduled && page.current ? { ...away.read(), page: page.current } : away.read()
+  }
+
+  /** Send the answers so far. Throttled: a call within `SAVE_GAP_MS` of the last save is held
+   * and sent once at the end of the gap, with whatever is latest by then. */
+  const sendNow = useRef<() => void>(() => {})
+  sendNow.current = () => {
     if (!scheduled || latest.current.view !== 'run' || !canRecord) return
-    progressApi
-      .saveRun(activity.id, latest.current.picks, examAttempt ? away.read() : undefined)
-      .catch((err) => {
-        if (err instanceof ApiError && err.status === 409) timeUp()
-      })
+    lastSave.current = Date.now()
+    progressApi.saveRun(activity.id, latest.current.picks, sessionNow()).catch((err) => {
+      if (err instanceof ApiError && err.status === 409) timeUp()
+    })
+  }
+  saveToServer.current = () => {
+    if (queuedSave.current !== null) return
+    const wait = lastSave.current + SAVE_GAP_MS - Date.now()
+    if (wait <= 0) return sendNow.current()
+    queuedSave.current = window.setTimeout(() => {
+      queuedSave.current = null
+      sendNow.current()
+    }, wait)
   }
 
   useEffect(() => {
@@ -238,6 +272,8 @@ export function QuizActivity({ activity }: RendererProps) {
         offset: Date.parse(run.server_now) - Date.now(),
       })
       if (examAttempt) away.reset()
+      // A new opening: the server keeps what the earlier ones reported.
+      page.current = newPageId()
       setView('run')
       void progress.refresh()
     } catch (err) {
@@ -252,11 +288,9 @@ export function QuizActivity({ activity }: RendererProps) {
     setBusy(true)
     setProblem(null)
     try {
-      const outcome = await progress.submitAttempt(
-        activity.id,
-        picks,
-        examAttempt ? away.read() : undefined,
-      )
+      if (queuedSave.current !== null) window.clearTimeout(queuedSave.current)
+      queuedSave.current = null
+      const outcome = await progress.submitAttempt(activity.id, picks, sessionNow())
       if (outcome.questions) setRunQuestions(parseQuestions({ questions: outcome.questions }))
       setResult(outcome)
       forgetDraft()
@@ -349,6 +383,18 @@ export function QuizActivity({ activity }: RendererProps) {
     ) : null
 
   const hasAttempts = Boolean(summary)
+
+  // An attempt still running when the page loads (after a reload, or coming back to the lesson):
+  // go straight back into it, once, rather than leave the learner to find Continue while their
+  // time runs. Close still closes it.
+  const reopenRun = useRef(openRun)
+  reopenRun.current = openRun
+  const autoOpened = useRef(false)
+  useEffect(() => {
+    if (!scheduled || !canRecord || !inProgress || view !== 'closed' || autoOpened.current) return
+    autoOpened.current = true
+    void reopenRun.current(true)
+  }, [scheduled, canRecord, inProgress, view])
 
   // What the main button offers. A scheduled quiz: Continue while an attempt is in progress;
   // otherwise Start only inside its window (or an unlock), and a plain status outside it.

@@ -60,6 +60,8 @@ export interface QuizIntegrity {
   tab_switches: number | null
   window_switches: number | null
   trips: { kind: 'tab' | 'window'; seconds: number; question: number | null }[]
+  /** A scheduled quiz: times it was reopened while running (reloads included); null otherwise. */
+  reopens?: number | null
 }
 
 export interface QuizRunStatus {

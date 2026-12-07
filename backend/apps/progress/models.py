@@ -80,6 +80,9 @@ class ActivityAttempt(models.Model):
     away_seconds = models.PositiveIntegerField(null=True, blank=True)
     # Each counted trip away: {kind: "tab" | "window", seconds, question (1-based or null)}.
     away_trips = models.JSONField(default=list, blank=True)
+    # A scheduled quiz's attempt: how many times the learner reopened it while it was running (a
+    # page reload, another device, or closing and continuing). Null for other attempts.
+    reopen_count = models.PositiveIntegerField(null=True, blank=True)
     # A scheduled quiz's attempt: when it started, and how it ended ("learner" submitted it, or
     # "time_up" when the deadline passed). Blank for other attempts.
     started_at = models.DateTimeField(null=True, blank=True)

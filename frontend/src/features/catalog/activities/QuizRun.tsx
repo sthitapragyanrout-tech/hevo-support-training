@@ -53,9 +53,15 @@ export function QuizRun({
   const promptRef = useRef<HTMLLegendElement>(null)
   const moved = useRef(false)
 
+  // Only when the question changes: the parent passes a new `onStep` on every render, and calling
+  // it then sent a save to the server on every keystroke.
+  const stepped = useRef(onStep)
   useEffect(() => {
-    onStep?.(step)
-  }, [step, onStep])
+    stepped.current = onStep
+  })
+  useEffect(() => {
+    stepped.current?.(step)
+  }, [step])
 
   // After Next/Back, bring the new question to a screen-reader's attention.
   useEffect(() => {

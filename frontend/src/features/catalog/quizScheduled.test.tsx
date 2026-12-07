@@ -41,6 +41,7 @@ function scheduledApi({
   deadlineIn = 60 * 60 * 1000,
   saveFails = false,
   reviewStage = false,
+  exam = false,
 }: {
   opens?: number | null
   closes?: number | null
@@ -49,6 +50,7 @@ function scheduledApi({
   deadlineIn?: number
   saveFails?: boolean
   reviewStage?: boolean
+  exam?: boolean
 } = {}) {
   const schedule = {
     opens_at: opens === null ? null : new Date(opens).toISOString(),
@@ -56,7 +58,14 @@ function scheduledApi({
     time_limit_minutes: limit,
   }
   const { calls } = mockLearnerApi({
-    quizConfig: { questions: [], scheduled: true, schedule, question_count: 2, points: 2 },
+    quizConfig: {
+      questions: [],
+      scheduled: true,
+      schedule,
+      question_count: 2,
+      points: 2,
+      ...(exam ? { no_copy_paste: true } : {}),
+    },
   })
   const base = globalThis.fetch as unknown as (url: string, init?: RequestInit) => Promise<Response>
   const server: Server = {
@@ -202,19 +211,67 @@ describe('A scheduled quiz', () => {
     })
   })
 
-  it('carries on with the attempt in progress after a reload', async () => {
+  it('goes straight back into the attempt in progress after a reload', async () => {
+    const { calls } = scheduledApi({ inProgress: true })
+    renderAt('/courses/1/lessons/3')
+    // No click: the attempt reopens by itself, with the server's saved answer.
+    await screen.findByText(SAMPLE_QUESTIONS[0].text)
+    expect(screen.getByLabelText('A destination')).toBeChecked()
+    expect(calls.filter((c) => c.path === RUN && c.method === 'GET')).toHaveLength(1)
+  })
+
+  it('in exam mode, tells the server each reopening is a new page', async () => {
+    const { server } = scheduledApi({ inProgress: true, exam: true })
+    const first = renderAt('/courses/1/lessons/3')
+    await screen.findByText(SAMPLE_QUESTIONS[0].text)
+    fireEvent.click(screen.getByLabelText('A source'))
+    await waitFor(() => expect(server.saves.length).toBeGreaterThan(0), { timeout: 4000 })
+    first.unmount() // the page reloads
+    const pageOf = (save: unknown) => (save as { session?: { page?: string } }).session?.page
+    const firstPage = pageOf(server.saves.at(-1))
+    expect(firstPage).toMatch(/\w+-\w+/)
+
+    renderAt('/courses/1/lessons/3')
+    await screen.findByText(SAMPLE_QUESTIONS[0].text)
+    fireEvent.click(screen.getByLabelText('A destination'))
+    await waitFor(() => expect(pageOf(server.saves.at(-1))).not.toBe(firstPage), {
+      timeout: 4000,
+    })
+    expect(pageOf(server.saves.at(-1))).toMatch(/\w+-\w+/)
+  })
+
+  it('stays closed once the learner closes it, and Continue opens it again', async () => {
     scheduledApi({ inProgress: true })
     renderAt('/courses/1/lessons/3')
+    await screen.findByText(SAMPLE_QUESTIONS[0].text)
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     const resume = await screen.findByRole('button', { name: 'Continue quiz' })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.queryByText(SAMPLE_QUESTIONS[0].text)).not.toBeInTheDocument()
     fireEvent.click(resume)
     await screen.findByText(SAMPLE_QUESTIONS[0].text)
-    expect(screen.getByLabelText('A destination')).toBeChecked() // the server's saved answer
   })
+
+  it('sends at most one save every two seconds, however many changes', async () => {
+    const { server } = scheduledApi({ inProgress: true })
+    renderAt('/courses/1/lessons/3')
+    await screen.findByText(SAMPLE_QUESTIONS[0].text)
+    await new Promise((r) => setTimeout(r, 2100)) // past the gap left by the reopen
+    const before = server.saves.length
+    for (let i = 0; i < 10; i++) {
+      fireEvent.click(screen.getByLabelText(i % 2 ? 'A destination' : 'A source'))
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Back' }))
+    }
+    await waitFor(() => expect(server.saves.length).toBeGreaterThan(before), { timeout: 3000 })
+    await new Promise((r) => setTimeout(r, 2500))
+    expect(server.saves.length - before).toBeLessThanOrEqual(2)
+    expect(server.saves.at(-1)).toEqual({ answers: [[1], []] }) // the latest answers
+  }, 10000)
 
   it('submits by itself when the time runs out', async () => {
     const { server } = scheduledApi({ inProgress: true, deadlineIn: 1500 })
     renderAt('/courses/1/lessons/3')
-    fireEvent.click(await screen.findByRole('button', { name: 'Continue quiz' }))
     await screen.findByText(SAMPLE_QUESTIONS[0].text)
     await waitFor(() => expect(server.submits).toHaveLength(1), { timeout: 5000 })
     expect(server.submits[0]).toEqual({ answers: [[1], []] })
@@ -223,7 +280,6 @@ describe('A scheduled quiz', () => {
   it('says so when the server reports the time already ran out', async () => {
     scheduledApi({ inProgress: true, saveFails: true })
     renderAt('/courses/1/lessons/3')
-    fireEvent.click(await screen.findByRole('button', { name: 'Continue quiz' }))
     await screen.findByText(SAMPLE_QUESTIONS[0].text)
     fireEvent.click(screen.getByLabelText('A source'))
     expect(

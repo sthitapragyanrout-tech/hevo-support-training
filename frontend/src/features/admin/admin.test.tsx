@@ -447,6 +447,7 @@ describe('Learner detail', () => {
                     tab_switches: 0,
                     window_switches: 0,
                     trips: [],
+                    reopens: 4,
                   },
                 },
               ],
@@ -470,7 +471,9 @@ describe('Learner detail', () => {
         'Attempt 1: switched tab 2 times · clicked into another window once · 2 min 30 s away · while on Q12, Q13',
       ),
     ).toBeInTheDocument()
-    expect(screen.getByText('Attempt 2: didn’t leave the quiz')).toBeInTheDocument()
+    expect(
+      screen.getByText('Attempt 2: didn’t leave the quiz · reopened the quiz 4 times'),
+    ).toBeInTheDocument()
     expect(
       screen.getByText('Attempt 3 (awaiting review): leaving the quiz not reported'),
     ).toBeInTheDocument()

@@ -271,13 +271,15 @@ class TestWhoSeesIt:
         assert (integrity["tab_switches"], integrity["window_switches"]) == (2, 1)
         assert integrity["trips"][0] == {"kind": "tab", "seconds": 60, "question": 1}
         rows = self.export(exam["root"])
-        assert rows[0][-4:] == [
+        assert rows[0][-5:] == [
             "Switched tab (times)",
             "Clicked into another window (times)",
             "Time away (min)",
             "Questions open when leaving",
+            "Reopened during the attempt (times)",
         ]
-        assert [r[-4:] for r in rows[1:]] == [["2", "1", "1.5", "Q1"]]
+        # Not a scheduled quiz, so nothing is counted for reopening.
+        assert [r[-5:] for r in rows[1:]] == [["2", "1", "1.5", "Q1", ""]]
 
     def test_a_trainer_with_results_but_not_integrity_sees_nothing(self, exam):
         submit_http(exam["learner"], exam["quiz"], [[0]], trips(("tab", 3000, 1)))
@@ -300,7 +302,7 @@ class TestWhoSeesIt:
         assert item["awaiting_integrity"]["number"] == 1
         assert item["awaiting_integrity"]["left_count"] is None
         rows = self.export(written["root"])
-        assert rows[1][-4:] == ["Not reported", "", "", ""]
+        assert rows[1][-5:] == ["Not reported", "", "", "", ""]
         trainer_item = self.quiz_entry(
             self.detail(written["trainer"], written["learner"]), written["quiz"]
         )

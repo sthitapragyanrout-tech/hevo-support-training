@@ -10,6 +10,10 @@ see `activities.quiz.schedule`). Every rule is enforced here, on the server:
   * The deadline is fixed at start (`deadline_for`). When it has passed (plus a short grace for
     the last request in flight), the run is finalised from its last autosave, by the next request
     that touches it or by the `progress.finalize_expired` beat task, whichever comes first.
+  * In exam mode the browser reports the trips away from the quiz for the page it is on (with a
+    random `page` id). Each reload or reopen is a new page, so the server keeps every earlier
+    page's trips (`merge_session`) instead of letting the new page's shorter record replace them,
+    and counts the reopens. Neither is ever sent back to the learner.
   * An admin may let one learner start outside the window (`unlock`) or give a running attempt
     more time (`extend`). The callers audit both.
 
@@ -32,6 +36,9 @@ from .models import ActivityProgress
 # The last autosave or submit may be in flight when the deadline passes.
 GRACE = timedelta(seconds=30)
 MAX_EXTENSION_MINUTES = 600
+# How many trips one run keeps across all its pages (the attempt itself keeps fewer).
+MAX_SESSION_TRIPS = 2000
+MAX_PAGES = 200
 # Ended-by values recorded on the attempt.
 BY_LEARNER = "learner"
 BY_TIME = "time_up"
@@ -91,6 +98,61 @@ def expired(row: ActivityProgress, now: datetime) -> bool:
     return bool(row.run_deadline and now > row.run_deadline + GRACE)
 
 
+# --------------------------------------------------------------------- the exam-mode record
+
+
+def _trips(value: Any) -> list:
+    return value if isinstance(value, list) else []
+
+
+def merge_session(stored: Any, incoming: Any) -> dict[str, Any]:
+    """Fold the browser's report for its current page into the run's record.
+
+    Stored: `{"page", "trips"}` for the page reporting now, `"earlier"` (the trips of every page
+    before it), `"pages"` (those pages' ids) and `"reopens"`. When a report comes from a new page,
+    the previous page's trips move into `earlier`. A late report from a page already left is
+    ignored, so no trip is counted twice. A report without a page id (an older browser tab)
+    replaces the current page's trips, as before."""
+    record = dict(stored) if isinstance(stored, dict) else {}
+    if not isinstance(incoming, dict):
+        return record
+    trips = _trips(incoming.get("trips"))[:MAX_SESSION_TRIPS]
+    page = incoming.get("page")
+    page = page[:64] if isinstance(page, str) else ""
+    pages = [p for p in _trips(record.get("pages")) if isinstance(p, str)]
+    if page and page in pages:
+        return record
+    current = record.get("page")
+    if page and isinstance(current, str) and current and current != page:
+        earlier = _trips(record.get("earlier")) + _trips(record.get("trips"))
+        record["earlier"] = earlier[-MAX_SESSION_TRIPS:]
+        record["pages"] = [*pages, current][-MAX_PAGES:]
+    record["page"] = page
+    record["trips"] = trips
+    return record
+
+
+def session_for_attempt(stored: Any) -> dict[str, Any]:
+    """Every trip of the run, all pages together, as `services.exam_integrity` reads them."""
+    record = stored if isinstance(stored, dict) else {}
+    if "trips" not in record and "earlier" not in record:
+        return {}
+    return {"trips": (_trips(record.get("earlier")) + _trips(record.get("trips")))}
+
+
+def reopens(stored: Any) -> int:
+    value = stored.get("reopens") if isinstance(stored, dict) else None
+    return value if isinstance(value, int) and value >= 0 else 0
+
+
+def _note_reopen(row: ActivityProgress) -> None:
+    """The learner opened the run again (a reload, another device, or Continue)."""
+    record = dict(row.run_session) if isinstance(row.run_session, dict) else {}
+    record["reopens"] = reopens(record) + 1
+    row.run_session = record
+    row.save(update_fields=["run_session"])
+
+
 # --------------------------------------------------------------------- what is sent
 
 
@@ -116,6 +178,7 @@ def status(row: ActivityProgress | None) -> dict[str, Any] | None:
         "deadline": _when(row.run_deadline),
         "saved_at": _when(row.run_saved_at),
         "unlocked_until": _when(row.unlocked_until),
+        "reopens": reopens(row.run_session) if is_open(row) else None,
     }
 
 
@@ -143,6 +206,7 @@ def start(user, activity: Activity) -> dict[str, Any]:
         now = timezone.now()
         row = _lock_row(user, activity, now)
         if is_open(row):
+            _note_reopen(row)
             return payload(row, activity, now)
         row, _taken, _limit = s.lock_attempts(user, activity)
         problem = start_problem(plan, now, unlocked(row, now))
@@ -178,6 +242,7 @@ def resume(user, activity: Activity) -> dict[str, Any]:
         row = _lock_row(user, activity, now)
         if not is_open(row):
             raise s.NotFound("There’s no attempt in progress.")
+        _note_reopen(row)
         return payload(row, activity, now)
 
 
@@ -194,8 +259,7 @@ def autosave(user, activity: Activity, answers: Any, session: Any) -> dict[str, 
         if not is_open(row):
             raise s.NotFound("There’s no attempt in progress.")
         row.run_answers = quiz.partial_answers(activity.config, answers)
-        if isinstance(session, dict):
-            row.run_session = session
+        row.run_session = merge_session(row.run_session, session)
         row.run_saved_at = now
         row.save(update_fields=["run_answers", "run_session", "run_saved_at"])
         return {"saved_at": now.isoformat(), "deadline": _when(row.run_deadline)}
@@ -211,8 +275,7 @@ def submit(row: ActivityProgress, activity: Activity, raw_answers: Any, session:
     if expired(row, now):
         return finalize(row, activity, BY_TIME, now)
     row.run_answers = quiz.partial_answers(activity.config, raw_answers)
-    if isinstance(session, dict):
-        row.run_session = session
+    row.run_session = merge_session(row.run_session, session)
     return finalize(row, activity, BY_LEARNER, now)
 
 
@@ -227,7 +290,8 @@ def finalize(row: ActivityProgress, activity: Activity, ended_by: str, now) -> d
     limit = activity.max_attempts
     answers = quiz.partial_answers(activity.config, row.run_answers)
     extra = {
-        **s.exam_integrity(row, activity, row.run_session),
+        **s.exam_integrity(row, activity, session_for_attempt(row.run_session)),
+        "reopen_count": reopens(row.run_session),
         "started_at": row.run_started_at,
         "ended_by": ended_by,
     }
