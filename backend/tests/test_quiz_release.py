@@ -185,13 +185,30 @@ class TestReview:
 
 
 class TestPublishing:
-    def test_publish_is_refused_while_marks_are_pending_and_says_how_many(self, world):
+    def test_with_nothing_marked_yet_there_is_nothing_to_publish(self, world):
         take(world)
         close(world)
         response = publish(world)
         assert response.status_code == 409
         assert response.json()["release"]["awaiting_marks"] == 1
         assert not ActivityAttempt.objects.filter(results_published_at__isnull=False).exists()
+
+    def test_marked_results_publish_while_others_still_wait_for_marks(self, world):
+        take(world)
+        take(world, who="other")
+        mark(world)
+        close(world)
+        response = publish(world)
+        assert response.status_code == 200 and response.json()["published"] == 1
+        assert learner_views(world)["report"]["latest"]["stage"] == release.PUBLISHED
+        # The one still waiting gets nothing: no attempt exists until a mentor marks it.
+        waiting = learner_views(world, who="other")
+        assert waiting["report"]["latest"]["stage"] != release.PUBLISHED
+        for name, payload in waiting.items():
+            assert revealing(payload) == [], name
+        mark(world, who="other")
+        assert publish(world).json()["published"] == 1  # published later, once marked
+        assert learner_views(world, who="other")["report"]["latest"]["stage"] == release.PUBLISHED
 
     def test_publish_is_refused_while_an_attempt_is_in_progress(self, world):
         take(world)
@@ -211,7 +228,7 @@ class TestPublishing:
         mark(world)
         state = quiz_page(world)["release"]
         assert (state["ready"], state["awaiting_marks"], state["published"]) == (1, 1, 0)
-        assert state["can_publish"] is False
+        assert state["can_publish"] is True  # the marked one need not wait for the other
         statuses = {r["user_id"]: r["release_status"] for r in quiz_page(world)["learners"]}
         assert statuses == {world["learner"].pk: "ready", world["other"].pk: "awaiting_marks"}
 

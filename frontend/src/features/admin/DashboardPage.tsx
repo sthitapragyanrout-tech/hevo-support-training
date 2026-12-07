@@ -55,7 +55,7 @@ const COLUMNS: Column<DashboardRow>[] = [
     header: 'Progress',
     sort: 'progress',
     render: (r) =>
-      r.lessons_done === 0 ? (
+      !r.started ? (
         // Nothing done yet reads as words, never as an empty bar or 0%.
         <span className={results.sub}>Not started · {r.lessons_total} lessons</span>
       ) : (

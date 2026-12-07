@@ -208,12 +208,16 @@ def start(user, activity: Activity) -> dict[str, Any]:
         if is_open(row):
             _note_reopen(row)
             return payload(row, activity, now)
-        row, _taken, _limit = s.lock_attempts(user, activity)
-        problem = start_problem(plan, now, unlocked(row, now))
+        # An admin's unlock is one attempt: it opens the quiz outside its window and allows one
+        # try past the limit (a retake), and is used up by starting.
+        is_unlocked = unlocked(row, now)
+        row, _taken, _limit = s.lock_attempts(user, activity, extra_try=is_unlocked, held=True)
+        problem = start_problem(plan, now, is_unlocked)
         if problem:
             raise s.AttemptNotAllowed(problem)
         row.run_started_at = now
         row.run_deadline = deadline_for(plan, now, row.unlocked_until)
+        row.unlocked_until = None
         row.run_exam_mode = quiz.exam_mode(activity.config)
         row.run_answers = quiz.partial_answers(activity.config, [])
         row.run_session = {}
@@ -226,6 +230,7 @@ def start(user, activity: Activity) -> dict[str, Any]:
                 "run_answers",
                 "run_session",
                 "run_saved_at",
+                "unlocked_until",
             ]
         )
         return payload(row, activity, now)

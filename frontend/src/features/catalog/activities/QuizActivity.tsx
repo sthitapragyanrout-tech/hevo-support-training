@@ -71,7 +71,10 @@ export function QuizActivity({ activity }: RendererProps) {
   const pending = summary?.pending === true
   // A scheduled quiz whose results aren't published: the learner knows only that it was submitted.
   const held = summary?.held === true
-  const canTryAgain = !passed && !exhausted && !pending && attemptsLeft !== 0
+  // Results held and the quiz passed or out of tries: the server says only "submitted", and no
+  // second try is offered (an admin's unlock can still give one, below).
+  const submitted = state === 'submitted'
+  const canTryAgain = !passed && !exhausted && !submitted && !pending && attemptsLeft !== 0
 
   const [view, setView] = useState<View>('closed')
   const [picks, setPicks] = useState<Answer[]>(() => blankAnswers(treeQuestions))
@@ -98,6 +101,9 @@ export function QuizActivity({ activity }: RendererProps) {
     return () => window.clearInterval(id)
   }, [scheduled])
   const open = plan ? openness(plan, clock, unlockedUntil) : 'open'
+  // An admin's unlock: one more attempt, even after the window or with the tries used up.
+  const canRetake =
+    scheduled && unlockedUntil !== null && unlockedUntil > clock && !passed && !pending
   const [timer, setTimer] = useState<{ deadline: number | null; offset: number } | null>(null)
 
   // Unsent answers to an ordinary quiz are kept in this browser (per person and quiz), so a
@@ -403,7 +409,7 @@ export function QuizActivity({ activity }: RendererProps) {
   if (scheduled && plan) {
     if (preview) status = 'Questions are shown to learners when they start'
     else if (inProgress) action = { label: 'Continue quiz', onClick: () => void openRun(true) }
-    else if (canTryAgain && open === 'open')
+    else if ((canTryAgain || canRetake) && open === 'open')
       action = { label: hasAttempts ? 'Try again' : 'Start quiz', onClick: start }
     else if (canTryAgain && open === 'locked' && plan.opensAt !== null)
       status = `Opens ${formatWhen(plan.opensAt)}`

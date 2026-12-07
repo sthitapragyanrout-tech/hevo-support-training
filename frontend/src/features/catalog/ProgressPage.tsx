@@ -34,7 +34,7 @@ export function ProgressPage() {
   const chosen = Number(params.get('course'))
   const selected =
     data.courses.find((c) => c.course_id === chosen) ??
-    data.courses.find((c) => c.lessons_done > 0 && c.lessons_done < c.lessons_total) ??
+    data.courses.find((c) => c.started && c.lessons_done < c.lessons_total) ??
     data.courses.find((c) => c.lessons_done < c.lessons_total) ??
     data.courses[0]
   const done = data.courses.reduce((n, c) => n + c.lessons_done, 0)
@@ -99,9 +99,7 @@ function CourseSection({ course }: { course: ProgressCourse }) {
   const lessonLink = (id: number) => `${base}/lessons/${id}`
   const complete = course.lessons_total > 0 && course.lessons_done === course.lessons_total
   const headingId = `course-${course.version_id}`
-  const fresh =
-    course.lessons_total === 0 ||
-    (course.lessons_done === 0 && course.lessons_awaiting_review === 0)
+  const fresh = course.lessons_total === 0 || !course.started
 
   return (
     <section className={styles.course} aria-labelledby={headingId}>

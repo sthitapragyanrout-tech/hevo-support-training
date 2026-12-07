@@ -97,6 +97,8 @@ def row(enrollment: Enrollment, course: dict[str, Any], last_activity) -> dict[s
         ),
         "lessons_done": done,
         "lessons_total": total,
+        # Anything done in the course, even before a lesson is complete (see summary).
+        "started": bool(course.get("started")),
         "progress": round(done / total, 4) if total else 0.0,
         "quiz_score": quiz_score(course),
         "course_score": st.get("score") if st["enabled"] else None,

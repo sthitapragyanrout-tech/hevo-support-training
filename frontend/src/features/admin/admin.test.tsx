@@ -74,7 +74,7 @@ const DETAIL = {
           max_attempts: 2,
           attempts: [
             { number: 1, score: 0, correct: 0, total: 2, passed: false, submitted_at: '2026-10-20T10:00:00Z' },
-            { number: 2, score: 0.5, correct: 1, total: 2, passed: false, submitted_at: '2026-10-21T10:00:00Z' },
+            { number: 2, score: 0.5, correct: 1, total: 2, passed: false, submitted_at: '2026-10-21T10:00:00Z', review_id: 77 },
           ],
         },
       ],
@@ -92,6 +92,7 @@ const ENROLLED = {
   lessons_total: 3,
   lessons_done: 2,
   lessons_awaiting_review: 0,
+  started: true,
   required_lessons_left: 1,
   next_lesson: null,
   quiz_score: 0.5,
@@ -157,6 +158,7 @@ const ROWS = [
     group: { id: 5, name: 'L1' },
     lessons_done: 2,
     lessons_total: 3,
+    started: true,
     progress: 2 / 3,
     quiz_score: 0.5,
     course_score: 0.62,
@@ -175,6 +177,7 @@ const ROWS = [
     group: null,
     lessons_done: 3,
     lessons_total: 3,
+    started: true,
     progress: 1,
     quiz_score: null,
     course_score: null,
@@ -296,11 +299,29 @@ describe('Dashboard', () => {
   })
 
   it('says "Not started" for someone with nothing done, with no empty bar', async () => {
-    mockApi([VIEW], routes(() => ({ body: dashboard([{ ...ROWS[0], lessons_done: 0, progress: 0 }]) })))
+    mockApi(
+      [VIEW],
+      routes(() => ({
+        body: dashboard([{ ...ROWS[0], lessons_done: 0, progress: 0, started: false }]),
+      })),
+    )
     renderAt('/admin/results/dashboard')
     const row = (await screen.findByRole('link', { name: /Ann Ames/ })).closest('tr')!
     expect(row).toHaveTextContent('Not started · 3 lessons')
     expect(within(row).queryByRole('progressbar')).not.toBeInTheDocument()
+  })
+
+  it('shows someone who has begun but finished no lesson as 0 of N, not "Not started"', async () => {
+    mockApi(
+      [VIEW],
+      routes(() => ({
+        body: dashboard([{ ...ROWS[0], lessons_done: 0, progress: 0, started: true }]),
+      })),
+    )
+    renderAt('/admin/results/dashboard')
+    const row = (await screen.findByRole('link', { name: /Ann Ames/ })).closest('tr')!
+    expect(row).not.toHaveTextContent('Not started')
+    expect(row).toHaveTextContent('0 of 3')
   })
 
   it('sorts by progress and quiz score from the column headers', async () => {
@@ -411,6 +432,11 @@ describe('Learner detail', () => {
     expect(within(attempts).getAllByRole('listitem')).toHaveLength(2)
     expect(attempts).toHaveTextContent('0%')
     expect(attempts).toHaveTextContent('50%')
+    // Only the attempt a mentor marked opens its per-question marks.
+    expect(within(attempts).getAllByRole('link', { name: /View breakdown/ })).toHaveLength(1)
+    expect(
+      within(attempts).getByRole('link', { name: 'View breakdown of attempt 2 at Sources quiz' }),
+    ).toHaveAttribute('href', '/admin/ratings/quiz/77')
   })
 
   it('shows work in a switched-off module apart, as a record with no actions', async () => {
@@ -924,6 +950,36 @@ describe('Quizzes', () => {
     expect(screen.getByRole('link', { name: /Ann Ames/ })).toHaveAttribute('href', '/admin/results/learners/11')
     expect(screen.getByRole('columnheader', { name: 'Attempts (of 2)' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /bob@example.com/ }).closest('tr')).toHaveTextContent('Not passed')
+    // No marked written attempts: no Marks column.
+    expect(screen.queryByRole('columnheader', { name: 'Marks' })).not.toBeInTheDocument()
+  })
+
+  it('links each marked attempt to its per-question marks', async () => {
+    const row = { email: 'x@example.com', state: 'completed', best_score: 1, last_score: 1, last_attempt_at: '2026-10-21T10:00:00Z' }
+    mockApi([VIEW], {
+      'GET /api/v1/admin/results/quizzes/6/': {
+        body: {
+          id: 6,
+          title: 'Mixed quiz',
+          course: 'CX Onboarding',
+          version: 1,
+          lesson: 'Pipelines',
+          max_attempts: 2,
+          learners: [
+            { ...row, user_id: 11, name: 'Ann Ames', attempts: 1, marked: [{ number: 1, review_id: 40 }] },
+            { ...row, user_id: 12, name: 'Bob B', attempts: 2, marked: [{ number: 1, review_id: 41 }, { number: 2, review_id: 42 }] },
+            { ...row, user_id: 13, name: 'Cy C', attempts: 1, marked: [] },
+          ],
+        },
+      },
+    })
+    renderAt('/admin/results/quizzes/6')
+    expect(await screen.findByRole('columnheader', { name: 'Marks' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'View breakdown of Ann Ames’s attempt 1' })).toHaveAttribute('href', '/admin/ratings/quiz/40')
+    const bob = screen.getByRole('link', { name: /^Bob B/ }).closest('tr')!
+    expect(within(bob).getByRole('link', { name: 'View breakdown of Bob B’s attempt 2' })).toHaveTextContent('Attempt 2')
+    const cy = screen.getByRole('link', { name: /^Cy C/ }).closest('tr')!
+    expect(within(cy).queryByRole('link', { name: /View breakdown/ })).not.toBeInTheDocument()
   })
 
   function heldQuiz(release: Record<string, unknown>) {
@@ -1027,6 +1083,33 @@ describe('Quizzes', () => {
     )
   })
 
+  it('offers a retake to someone marked and not passed, and says it is one more attempt', async () => {
+    const base = heldQuiz({})
+    const quiz = {
+      ...base,
+      learners: [{ ...base.learners[0], state: 'exhausted', best_score: 0.3, last_score: 0.3 }],
+    }
+    const calls = mockApi([VIEW, 'progress.manage_exams'], {
+      'GET /api/v1/admin/results/quizzes/6/': { body: quiz },
+      'POST /api/v1/admin/results/learners/11/activities/6/unlock/': {
+        body: { unlocked_until: [null, 'x'], attempt_ends_at_unlock: false },
+      },
+    })
+    renderAt('/admin/results/quizzes/6')
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow a retake…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Let Ann Ames retake the quiz' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Allow' }))
+    expect(
+      await screen.findByText('Ann Ames can start one more attempt until then.'),
+    ).toBeInTheDocument()
+    expect(calls).toContainEqual(
+      expect.objectContaining({
+        method: 'POST',
+        path: '/api/v1/admin/results/learners/11/activities/6/unlock/',
+      }),
+    )
+  })
+
   it('confirms publishing with the number of results', async () => {
     const calls = mockApi([VIEW, 'progress.manage_exams'], {
       'GET /api/v1/admin/results/quizzes/6/': { body: heldQuiz({}) },
@@ -1043,6 +1126,21 @@ describe('Quizzes', () => {
       expect(calls).toContainEqual(
         expect.objectContaining({ method: 'POST', path: '/api/v1/admin/results/quizzes/6/publish/' }),
       ),
+    )
+  })
+
+  it('lets marked results be published while others still wait for marks', async () => {
+    mockApi([VIEW, 'progress.manage_exams'], {
+      'GET /api/v1/admin/results/quizzes/6/': { body: heldQuiz({ awaiting_marks: 2 }) },
+    })
+    renderAt('/admin/results/quizzes/6')
+    const panel = await screen.findByRole('region', { name: 'Results' })
+    expect(panel).toHaveTextContent(
+      '2 attempts are still waiting for marks. You can publish the marked ones now',
+    )
+    fireEvent.click(within(panel).getByRole('button', { name: 'Publish 1 result' }))
+    expect(screen.getByRole('alertdialog', { name: 'Publish 1 result?' })).toHaveTextContent(
+      '2 attempts still waiting for marks stay hidden until you publish again.',
     )
   })
 

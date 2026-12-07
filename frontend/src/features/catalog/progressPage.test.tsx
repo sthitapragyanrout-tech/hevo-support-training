@@ -15,6 +15,7 @@ const course = (over: Partial<ProgressCourse> = {}): ProgressCourse => ({
   lessons_total: 4,
   lessons_done: 1,
   lessons_awaiting_review: 0,
+  started: true,
   next_lesson: { id: 7, title: 'Reading a failure log' },
   modules: [
     {
@@ -211,6 +212,7 @@ describe('My progress', () => {
       title: 'Escalations',
       lessons_total: 5,
       lessons_done: 0,
+      started: false,
     })
     mockServer([course({ lessons_awaiting_review: 2 }), billing, fresh])
     renderAt('/progress')
@@ -234,7 +236,13 @@ describe('My progress', () => {
   })
 
   it('opens on the course under way, and says "Not started" with no 0% for one not begun', async () => {
-    const fresh = course({ course_id: 3, version_id: 12, title: 'Escalations', lessons_done: 0 })
+    const fresh = course({
+      course_id: 3,
+      version_id: 12,
+      title: 'Escalations',
+      lessons_done: 0,
+      started: false,
+    })
     mockServer([fresh, course()])
     renderAt('/progress')
     expect(await screen.findByRole('region', { name: 'Support basics' })).toBeInTheDocument()
@@ -247,6 +255,14 @@ describe('My progress', () => {
     expect(section).toHaveTextContent('Not started · 4 lessons')
     expect(section).not.toHaveTextContent('0%')
     expect(within(section).queryByRole('progressbar')).toBeNull()
+  })
+
+  it('shows a course begun but with no lesson finished as under way, not "Not started"', async () => {
+    mockServer([course({ lessons_done: 0, started: true })])
+    renderAt('/progress')
+    const section = await screen.findByRole('region', { name: 'Support basics' })
+    expect(section).not.toHaveTextContent('Not started · 4 lessons')
+    expect(within(section).getByRole('progressbar')).toBeInTheDocument()
   })
 
   it('opens the course named in the address', async () => {

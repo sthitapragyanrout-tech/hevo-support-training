@@ -113,6 +113,7 @@ export function enrolledCourse(courseId: number, versionId: number, title: strin
     lessons_total: 3,
     lessons_done: 1,
     lessons_awaiting_review: 0,
+    started: true,
     required_lessons_left: 2,
     next_lesson: null,
     quiz_score: null,

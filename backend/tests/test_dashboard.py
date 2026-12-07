@@ -85,6 +85,7 @@ class TestRows:
         assert ann["certificate_on"] is False and ann["course_score"] is None
         cy = body["results"][2]
         assert cy["quiz_score"] is None and cy["progress"] == 0.0 and cy["group"] is None
+        assert (ann["started"], cy["started"]) == (True, False)
         assert body["totals"] == {"learners": 3, "enrollments": 3, "certificates": 0, "courses": 1}
         assert body["groups"] == [{"id": world["l1"].pk, "name": "L1"}]
 

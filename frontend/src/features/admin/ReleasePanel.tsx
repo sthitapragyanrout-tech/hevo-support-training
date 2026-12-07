@@ -26,7 +26,7 @@ function waitingFor(release: QuizRelease): string | null {
     return `Waiting for ${r.learner} to finish${r.deadline ? ` (their time ends ${formatWhen(Date.parse(r.deadline))})` : ''}.`
   }
   if (running.length > 1) return `Waiting for ${running.length} learners to finish.`
-  if (release.awaiting_marks > 0) {
+  if (release.ready === 0 && release.awaiting_marks > 0) {
     return `Waiting for a mentor to mark ${plural(release.awaiting_marks, 'attempt', 'attempts')}.`
   }
   if (release.ready === 0) {
@@ -88,6 +88,13 @@ export function ReleasePanel({ quizId, release, canPublish, canMark, onDone }: P
         </div>
       </dl>
       {wait && <p className={styles.sub}>{wait}</p>}
+      {!wait && release.awaiting_marks > 0 && (
+        // Marked results don't wait for the rest: those are published later, once marked.
+        <p className={styles.sub}>
+          {plural(release.awaiting_marks, 'attempt is', 'attempts are')} still waiting for marks.
+          You can publish the marked ones now and the rest once they are marked.
+        </p>
+      )}
       {release.awaiting_marks > 0 && canMark && (
         <p className={styles.sub}>
           <Link to="/admin/ratings">Open the marking queue</Link>
@@ -121,6 +128,8 @@ export function ReleasePanel({ quizId, release, canPublish, canMark, onDone }: P
         >
           {plural(release.ready, 'learner', 'learners')} will see their final score, their marks,
           the correct answers, the reference answers and the mentor’s feedback.
+          {release.awaiting_marks > 0 &&
+            ` ${plural(release.awaiting_marks, 'attempt', 'attempts')} still waiting for marks ${release.awaiting_marks === 1 ? 'stays' : 'stay'} hidden until you publish again.`}
         </ConfirmDialog>
       )}
     </section>

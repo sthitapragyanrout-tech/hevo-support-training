@@ -85,7 +85,8 @@ def mask_state(state: str | None) -> str | None:
 def readiness(activity: Activity) -> dict[str, Any]:
     """What an admin needs before publishing: how many attempts are fully marked and waiting to be
     published, how many still need a mentor, who is still taking it (and until when), and whether
-    publishing is allowed now."""
+    publishing is allowed now. Attempts waiting for marks don't hold up the marked ones: they are
+    published later, once marked."""
     from apps.manual_sim.models import QuizReview
 
     from .reporting import display_name
@@ -108,11 +109,6 @@ def readiness(activity: Activity) -> dict[str, Any]:
         blocking = (
             f"{len(running)} {'attempt is' if len(running) == 1 else 'attempts are'} still in "
             "progress."
-        )
-    elif awaiting_count:
-        blocking = (
-            f"{awaiting_count} {'attempt is' if awaiting_count == 1 else 'attempts are'} still "
-            "waiting for a mentor's marks."
         )
     elif not ready:
         blocking = "There’s nothing new to publish."
@@ -139,10 +135,9 @@ class CannotPublish(Exception):
 
 def publish(activity: Activity) -> dict[str, Any]:
     """Publish every fully marked, unpublished attempt at this quiz, in one transaction. Refused
-    while an attempt is in progress or waiting for marks. An attempt with written answers exists
-    only once a mentor has marked it, so nothing half-marked can ever be published."""
-    from apps.manual_sim.models import QuizReview
-
+    while an attempt is in progress. An attempt with written answers exists only once a mentor has
+    marked it, so nothing half-marked can ever be published: those still waiting are left for a
+    later publish."""
     with transaction.atomic():
         rows = list(
             ActivityAttempt.objects.select_for_update()
@@ -152,10 +147,6 @@ def publish(activity: Activity) -> dict[str, Any]:
         state = readiness(activity)
         if not state["can_publish"]:
             raise CannotPublish(state["blocking"], state)
-        if QuizReview.objects.filter(
-            activity=activity, state=QuizReview.State.SUBMITTED
-        ).exists():  # pragma: no cover - readiness says so first
-            raise CannotPublish("Some attempts are still waiting for marks.", state)
         now = timezone.now()
         count = ActivityAttempt.objects.filter(pk__in=[pk for pk, _ in rows]).update(
             results_published_at=now

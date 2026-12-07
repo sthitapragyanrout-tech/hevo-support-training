@@ -422,6 +422,29 @@ class TestReporting:
         assert quiz_row["awaiting_review"] is False
         assert (quiz_row["attempts"][0]["correct"], quiz_row["attempts"][0]["total"]) == (5, 6)
 
+    def test_each_marked_attempt_links_to_its_marking(self, world):
+        submit(world, ALL_WRONG)
+        (course,) = reporting.learner_detail(world["learner"])["courses"]
+        quiz_row = next(a for a in course["activities"] if a["id"] == world["quiz"].pk)
+        assert quiz_row["attempts"] == []  # nothing to open while it waits
+        assert reporting.quiz_detail(world["quiz"])["learners"][0]["marked"] == []
+        mark(world, {2: 0})
+        first = review_of(world)
+        submit(world)
+        mark(world, {2: 3})
+        second = review_of(world)
+        (course,) = reporting.learner_detail(world["learner"])["courses"]
+        quiz_row = next(a for a in course["activities"] if a["id"] == world["quiz"].pk)
+        assert [(t["number"], t["review_id"]) for t in quiz_row["attempts"]] == [
+            (1, first.pk),
+            (2, second.pk),
+        ]
+        (learner,) = reporting.quiz_detail(world["quiz"])["learners"]
+        assert learner["marked"] == [
+            {"number": 1, "review_id": first.pk},
+            {"number": 2, "review_id": second.pk},
+        ]
+
     def test_the_export_says_awaiting_review_instead_of_not_passed(self, world):
         submit(world)
         rows = list(reporting.export_rows())
@@ -441,6 +464,9 @@ class TestReporting:
         assert result["passed"] is True and "pending" not in result
         assert not QuizReview.objects.exists()
         assert [r["awaiting_review"] for r in reporting.quiz_rows()] == [0]
+        (course,) = reporting.learner_detail(w["learner"])["courses"]
+        quiz_row = next(a for a in course["activities"] if a["id"] == w["quiz"].pk)
+        assert quiz_row["attempts"][0]["review_id"] is None  # nothing was marked by hand
 
 
 class TestTheConsole:

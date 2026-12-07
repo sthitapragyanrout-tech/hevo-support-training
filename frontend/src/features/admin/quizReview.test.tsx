@@ -126,6 +126,36 @@ describe('the queue lists written quiz answers beside simulations', () => {
   })
 })
 
+describe('opening a marked attempt from Results', () => {
+  const marked = thread({
+    state: 'rated',
+    access: { can_rate: false, reason: 'It has been marked.', can_manage: false },
+    result: {
+      marked_by: 'Mia Mentor',
+      marked_at: '2026-11-11T10:00:00Z',
+      score: 5 / 6,
+      passed: true,
+      comment: 'Well done',
+    },
+    questions: [
+      ...thread().questions.slice(0, 2),
+      { ...thread().questions[2], marks: 3, comment: 'Mention the resync first.' },
+    ],
+  })
+
+  it('shows someone who only sees results the marks and feedback, with no form or queue', async () => {
+    mockApi(['progress.view_results'], { [THREAD_URL]: marked })
+    renderAt('/admin/ratings/quiz/9')
+    expect(
+      await screen.findByRole('heading', { name: 'Mixed quiz: attempt 1' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/Marked by Mia Mentor.*passed \(83%\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Mention the resync first/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Submit marks' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Back to the queue' })).not.toBeInTheDocument()
+  })
+})
+
 describe('marking the written answers', () => {
   const setup = (
     over: Record<string, unknown> = {},

@@ -340,6 +340,8 @@ export interface ProgressCourse {
   lessons_done: number
   /** Lessons moved past while written answers or work wait to be marked. */
   lessons_awaiting_review: number
+  /** True once they have done anything in the course (opened a lesson, tried a quiz). */
+  started: boolean
   next_lesson: { id: number; title: string } | null
   /** The course's modules in order (switched-off and empty ones left out). */
   modules: ProgressModule[]

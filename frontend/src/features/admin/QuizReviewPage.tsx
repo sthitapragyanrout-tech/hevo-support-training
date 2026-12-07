@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router-dom'
 
 import { PageState } from '../../components/PageState'
 import { ApiError } from '../../lib/api'
+import { useCan } from '../../lib/capabilities'
+import { CAN } from '../../lib/capabilityKeys'
 import { AdminPage } from './AdminPage'
 import { adminApi, type QuizReviewQuestion, type QuizReviewThread } from './adminApi'
 import { formatDateTime, untilText } from './format'
@@ -74,6 +76,9 @@ function Review({
 }) {
   const open = t.state === 'submitted'
   const due = untilText(t.routing.review_due_at)
+  // Someone who only sees results opens this read-only from Results, and has no queue.
+  const canRate = useCan(CAN.rateSimulations)
+  const canManage = useCan(CAN.manageReviews)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -99,7 +104,13 @@ function Review({
       title={`${t.activity.title}: attempt ${t.attempt_no}`}
       hint={
         <>
-          {t.learner.name} · {t.course} · <Link to="/admin/ratings">Back to the queue</Link>
+          {t.learner.name} · {t.course}
+          {(canRate || canManage) && (
+            <>
+              {' '}
+              · <Link to="/admin/ratings">Back to the queue</Link>
+            </>
+          )}
         </>
       }
     >

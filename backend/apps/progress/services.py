@@ -281,26 +281,40 @@ def uncomplete_activity(user, activity_id: int) -> str | None:
 # -------------------------------------------------------------------- attempts
 
 
-def lock_attempts(user, activity: Activity) -> tuple[ActivityProgress, int, int]:
+# A scheduled quiz with results held: the same refusal whether it was passed or the tries are
+# used up, so the reason never gives the result away.
+HELD_NO_MORE_TRIES = "You’ve already submitted this quiz. Ask your trainer if you need another try."
+
+
+def lock_attempts(
+    user, activity: Activity, *, extra_try: bool = False, held: bool = False
+) -> tuple[ActivityProgress, int, int]:
     """Lock the learner's progress row for this activity and return it with the
     number of tries taken and the limit (0 = unlimited). Raises
     `AttemptNotAllowed` if it is already passed or the tries are used up. Call
     inside a transaction; every scored kind of activity (quiz, practice ticket)
-    takes its attempts through here so they share one set of rules."""
+    takes its attempts through here so they share one set of rules.
+
+    `extra_try`: an admin's unlock of a scheduled quiz, which allows one more attempt past the
+    limit. `held`: a scheduled quiz, whose refusals mustn't say whether it was passed."""
     now = timezone.now()
     row, _ = ActivityProgress.objects.select_for_update().get_or_create(
         user=user, activity=activity, defaults={"started_at": now}
     )
     if row.state == ActivityProgress.State.COMPLETED:
-        raise AttemptNotAllowed("You’ve already passed this one.")
+        raise AttemptNotAllowed(HELD_NO_MORE_TRIES if held else "You’ve already passed this one.")
     if _awaiting_marks(user, activity):
         raise AttemptNotAllowed(
             "Your last attempt is still waiting for its written answers to be marked."
         )
     taken = ActivityAttempt.objects.filter(user=user, activity=activity).count()
     limit = activity.max_attempts  # 0 = unlimited
-    if limit and taken >= limit:
-        raise AttemptNotAllowed("You’ve used all your attempts. Ask your trainer for another try.")
+    if limit and taken >= limit and not extra_try:
+        raise AttemptNotAllowed(
+            HELD_NO_MORE_TRIES
+            if held
+            else "You’ve used all your attempts. Ask your trainer for another try."
+        )
     return row, taken, limit
 
 
@@ -432,8 +446,17 @@ def submit_attempt(user, activity_id: int, raw_answers, session=None) -> dict:
         raise NotCompletable("This activity isn’t scored.")
 
     now = timezone.now()
-    row, taken, limit = lock_attempts(user, activity)
-    if activity.activity_type == "mcq" and quiz.is_scheduled(activity.config):
+    scheduled = activity.activity_type == "mcq" and quiz.is_scheduled(activity.config)
+    # A scheduled quiz's open attempt was allowed when it started (an unlock may have allowed a
+    # retake past the limit), so submitting it is allowed too.
+    running = (
+        scheduled
+        and ActivityProgress.objects.filter(
+            user=user, activity=activity, run_started_at__isnull=False
+        ).exists()
+    )
+    row, taken, limit = lock_attempts(user, activity, extra_try=running, held=scheduled)
+    if scheduled:
         # A scheduled quiz: only an attempt that was started may be submitted, partial answers
         # are allowed, and a late submit is finalised from the last autosave (see `runs`).
         from . import runs

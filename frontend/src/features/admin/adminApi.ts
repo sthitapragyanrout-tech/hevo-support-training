@@ -48,6 +48,8 @@ export interface AttemptRow {
   total: number
   passed: boolean
   submitted_at: string
+  /** A marked written attempt: its marking page (per-question marks and feedback). */
+  review_id?: number | null
   /** Exam-mode quizzes, and only for people allowed to see it (the server leaves it out otherwise). */
   integrity?: QuizIntegrity
 }
@@ -208,6 +210,8 @@ export interface DashboardRow {
   group: { id: number; name: string } | null
   lessons_done: number
   lessons_total: number
+  /** True once they have done anything in the course. */
+  started: boolean
   progress: number
   quiz_score: number | null
   course_score: number | null
@@ -265,6 +269,8 @@ export interface QuizLearnerRow {
   best_score: number | null
   last_score: number | null
   last_attempt_at: string | null
+  /** Each marked written attempt, to open its per-question marks and feedback. */
+  marked?: { number: number; review_id: number }[]
   /** A scheduled quiz: where this learner stands on the way to published results. */
   release_status?: 'not_started' | 'in_progress' | 'awaiting_marks' | 'ready' | 'published'
   /** A scheduled quiz: their attempt in progress and any unlock (null: neither). */

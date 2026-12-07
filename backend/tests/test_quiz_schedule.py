@@ -20,7 +20,7 @@ from apps.activities.registry import learner_config, validate_config
 from apps.audit.models import AuditLog
 from apps.manual_sim import quiz_reviews
 from apps.manual_sim.models import QuizReview
-from apps.progress import runs, tasks
+from apps.progress import runs, services, tasks
 from apps.progress.models import ActivityAttempt, ActivityProgress
 from tests.written_quiz_helpers import CHOICE, CONFIG, MULTI, cast, written_course
 
@@ -339,6 +339,37 @@ class TestAdminOverrides:
         assert body["attempt_ends_at_unlock"] is True
         run = start(world["learner"], world["quiz"]).json()["run"]
         assert datetime.fromisoformat(run["deadline"]) == until
+
+    def test_an_unlock_gives_one_retake_past_the_limit_then_is_used_up(self, open_quiz):
+        learner, activity = open_quiz["learner"], open_quiz["quiz"]
+        assert start(learner, activity).status_code == 200
+        assert submit(learner, activity, [[1], [1]]).status_code == 201  # failed, the one try
+        refused = start(learner, activity)
+        assert refused.status_code == 409
+        assert refused.json()["detail"] == services.HELD_NO_MORE_TRIES
+        until = iso(timezone.now() + HOUR)
+        assert (
+            self.post(open_quiz["root"], "quiz-unlock", open_quiz, {"until": until}).status_code
+            == 200
+        )
+        assert start(learner, activity).status_code == 200
+        assert row_of(open_quiz).unlocked_until is None  # used up by starting
+        assert submit(learner, activity, [[0], [0, 2]]).status_code == 201
+        assert ActivityAttempt.objects.filter(user=learner, activity=activity).count() == 2
+        assert start(learner, activity).status_code == 409  # one retake, not unlimited
+
+    def test_a_passed_held_quiz_is_refused_in_the_same_words_as_one_out_of_tries(
+        self, make_role_user
+    ):
+        now = timezone.now()
+        world = build(make_role_user, config(opens=now - HOUR, closes=now + HOUR), attempts=3)
+        learner, activity = world["learner"], world["quiz"]
+        start(learner, activity)
+        assert submit(learner, activity, [[0], [0, 2]]).status_code == 201  # passed
+        refused = start(learner, activity)
+        assert refused.status_code == 409
+        assert refused.json()["detail"] == services.HELD_NO_MORE_TRIES
+        assert "pass" not in refused.json()["detail"].lower()
 
     def test_an_unlock_must_end_in_the_future(self, open_quiz):
         past = iso(timezone.now() - HOUR)

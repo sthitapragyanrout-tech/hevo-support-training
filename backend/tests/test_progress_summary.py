@@ -391,8 +391,21 @@ class TestModuleIndex:
         progress.complete_lesson(learner, world["extra"].pk)
         one, two = row(world)["modules"]
         assert (two["state"], two["lessons_done"]) == ("done", 1)
-        assert one["state"] == "not_started" and one["lessons_done"] == 0
+        # Work done in Module One (a reading, a passed quiz) starts it, though no lesson is done.
+        assert one["state"] == "in_progress" and one["lessons_done"] == 0
         assert [x["state"] for x in two["lessons"]] == ["done"]
+
+    def test_a_failed_quiz_starts_the_course_and_its_module_with_no_lesson_done(self, world):
+        assert row(world)["started"] is False
+        progress.submit_attempt(world["learner"], world["plain"].pk, [[1]])
+        course = row(world)
+        assert course["started"] is True and course["lessons_done"] == 0
+        one, two = course["modules"]
+        assert (one["state"], two["state"]) == ("in_progress", "not_started")
+
+    def test_opening_a_reading_starts_the_course(self, world):
+        progress.start_activity(world["learner"], world["reading"].pk)
+        assert row(world)["started"] is True
 
     def test_an_optional_lesson_says_so(self, world):
         world["extra"].is_required = False

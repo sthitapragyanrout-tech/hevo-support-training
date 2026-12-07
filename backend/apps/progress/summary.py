@@ -165,6 +165,11 @@ def _course(user, enrollment: Enrollment) -> dict[str, Any]:
             )
 
     required_left = sum(1 for lesson in ordered if lesson.required and lesson.id not in completed)
+    # Lessons where they have done something (opened a reading, started or submitted a quiz...).
+    # A course or module with any is "in progress", even before a lesson is complete: a quiz
+    # waiting for marks, failed with a try left, or with results held doesn't complete its lesson.
+    touched = {lesson.pk for activity, lesson in placed if activity.pk in payload["activities"]}
+    awaiting_lessons = set(payload["awaiting_review_lessons"])
     course = {
         "course_id": version.course_id,
         "enrollment_id": enrollment.pk,
@@ -173,9 +178,10 @@ def _course(user, enrollment: Enrollment) -> dict[str, Any]:
         "lessons_total": len(ordered),
         "lessons_done": len(completed),
         "lessons_awaiting_review": len(payload["awaiting_review_lessons"]),
+        "started": bool(completed or awaiting_lessons or touched),
         "next_lesson": {"id": next_id, "title": titles[next_id]} if next_id in titles else None,
         "modules": _modules(
-            version, disabled, completed, set(payload["awaiting_review_lessons"]), next_id, titles
+            version, disabled, completed, awaiting_lessons, next_id, titles, touched
         ),
         "required_lessons_left": required_left,
         "quizzes": quizzes,
@@ -189,7 +195,13 @@ def _course(user, enrollment: Enrollment) -> dict[str, Any]:
 
 
 def _modules(
-    version, disabled, completed: set[int], awaiting: set[int], next_id, titles
+    version,
+    disabled,
+    completed: set[int],
+    awaiting: set[int],
+    next_id,
+    titles,
+    touched: frozenset[int] | set[int] = frozenset(),
 ) -> list[dict[str, Any]]:
     """The course's modules in order, each with how many of its lessons are done and every lesson
     with its state. A lesson waiting for marks is not done (as on the course page); switched-off
@@ -213,7 +225,7 @@ def _modules(
         if not lessons:  # an empty module has nothing to finish; leave it out of the index
             continue
         done = sum(1 for lesson_id in lessons if lesson_id in completed)
-        started = done or any(lesson_id in awaiting for lesson_id in lessons)
+        started = done or any(i in awaiting or i in touched for i in lessons)
         state = "done" if done == len(lessons) else "in_progress" if started else "not_started"
         nxt = next_id if next_id in lessons else None
         out.append(

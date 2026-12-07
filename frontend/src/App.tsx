@@ -118,17 +118,26 @@ function App() {
             <Route index element={<CoursesPage />} />
             <Route path=":courseId" element={<CourseDetailPage />} />
           </Route>
-          <Route
-            path="ratings"
-            element={
-              <RequireCapability any={[CAN.rateSimulations, CAN.manageReviews]}>
-                <Outlet />
-              </RequireCapability>
-            }
-          >
-            <Route index element={<RatingsPage />} />
-            <Route path="quiz/:reviewId" element={<QuizReviewPage />} />
-            <Route path=":submissionId" element={<RatingPage />} />
+          <Route path="ratings">
+            {/* A quiz's marking is also opened read-only from Results ("View breakdown"). */}
+            <Route
+              path="quiz/:reviewId"
+              element={
+                <RequireCapability any={[CAN.rateSimulations, CAN.manageReviews, CAN.viewResults]}>
+                  <QuizReviewPage />
+                </RequireCapability>
+              }
+            />
+            <Route
+              element={
+                <RequireCapability any={[CAN.rateSimulations, CAN.manageReviews]}>
+                  <Outlet />
+                </RequireCapability>
+              }
+            >
+              <Route index element={<RatingsPage />} />
+              <Route path=":submissionId" element={<RatingPage />} />
+            </Route>
           </Route>
           <Route
             path="practice"

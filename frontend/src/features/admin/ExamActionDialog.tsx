@@ -6,7 +6,8 @@ import { adminApi } from './adminApi'
 import styles from './ExamActionDialog.module.css'
 
 interface Props {
-  kind: 'unlock' | 'addTime'
+  /** `retake`: an unlock for someone who has already submitted (one more attempt). */
+  kind: 'unlock' | 'retake' | 'addTime'
   learnerId: number
   learnerName: string
   quizId: number
@@ -23,7 +24,8 @@ export function ExamActionDialog({ kind, learnerId, learnerName, quizId, onDone,
   const [minutes, setMinutes] = useState('10')
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const unlock = kind === 'unlock'
+  const unlock = kind !== 'addTime'
+  const retake = kind === 'retake'
   const fieldId = `exam-action-${learnerId}`
 
   async function confirm() {
@@ -34,10 +36,13 @@ export function ExamActionDialog({ kind, learnerId, learnerName, quizId, onDone,
         const iso = fromLocalInput(until)
         if (!iso) throw new Error('Choose a date and time.')
         const reply = await adminApi.unlockQuiz(learnerId, quizId, iso)
+        const lead = retake
+          ? `${learnerName} can start one more attempt until then.`
+          : `${learnerName} can start until then.`
         onDone(
           reply.attempt_ends_at_unlock
-            ? `${learnerName} can start until then. This quiz has no time limit, so their attempt also ends then.`
-            : `${learnerName} can start until then.`,
+            ? `${lead} This quiz has no time limit, so their attempt also ends then.`
+            : lead,
         )
       } else {
         const n = Number(minutes)
@@ -54,7 +59,13 @@ export function ExamActionDialog({ kind, learnerId, learnerName, quizId, onDone,
 
   return (
     <Dialog
-      title={unlock ? `Let ${learnerName} start the quiz` : `Give ${learnerName} more time`}
+      title={
+        retake
+          ? `Let ${learnerName} retake the quiz`
+          : unlock
+            ? `Let ${learnerName} start the quiz`
+            : `Give ${learnerName} more time`
+      }
       onClose={onClose}
       actions={
         <>
@@ -94,9 +105,11 @@ export function ExamActionDialog({ kind, learnerId, learnerName, quizId, onDone,
           />
         )}
         <p className={styles.hint}>
-          {unlock
-            ? 'Works even if the quiz hasn’t opened or has already closed. They still get the quiz’s full time limit once they start.'
-            : 'Added to the time they have left now.'}
+          {retake
+            ? 'One more attempt, even if the quiz has closed or their attempts are used up. They get the quiz’s full time limit once they start.'
+            : unlock
+              ? 'Works even if the quiz hasn’t opened or has already closed. They still get the quiz’s full time limit once they start.'
+              : 'Added to the time they have left now.'}
         </p>
       </div>
       {problem && (

@@ -15,6 +15,8 @@ export interface OutlineCourse {
   lessons_done: number
   lessons_total: number
   lessons_awaiting_review: number
+  /** True once they have done anything in the course. */
+  started: boolean
   modules: ProgressModule[]
 }
 
@@ -79,7 +81,7 @@ export function ProgressOutline({
           {courses.map((c) => {
             const current = c.course_id === selected.course_id
             const complete = c.lessons_total > 0 && c.lessons_done === c.lessons_total
-            const fresh = c.lessons_done === 0 && c.lessons_awaiting_review === 0
+            const fresh = !c.started
             return (
               <li key={c.course_id}>
                 <Link

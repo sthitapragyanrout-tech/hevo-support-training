@@ -245,6 +245,12 @@ def attempt_rows(
     user, activity: Activity, *, include_integrity: bool = False
 ) -> list[dict[str, Any]]:
     rows = []
+    # A marked written attempt: its marking, which shows the per-question marks and feedback.
+    reviews = dict(
+        QuizReview.objects.filter(
+            user=user, activity=activity, state=QuizReview.State.RATED, attempt__isnull=False
+        ).values_list("attempt_id", "pk")
+    )
     for a in ActivityAttempt.objects.filter(user=user, activity=activity).order_by("number"):
         # Points, not questions, once a quiz has written ones (a bool is one point).
         earned, possible = quiz.tally(a.details)
@@ -255,6 +261,7 @@ def attempt_rows(
             "total": possible,
             "passed": a.passed,
             "submitted_at": a.submitted_at.isoformat(),
+            "review_id": reviews.get(a.pk),
         }
         record = integrity_of(a) if include_integrity else None
         if record is not None:
@@ -547,6 +554,15 @@ def quiz_detail(activity: Activity) -> dict[str, Any]:
         ).select_related("user")
     }
     users.update({uid: r.user for uid, r in waiting_users.items()})
+    marked: dict[int, list[dict[str, int]]] = defaultdict(list)
+    for uid, number, pk in (
+        QuizReview.objects.filter(
+            activity=activity, state=QuizReview.State.RATED, attempt__isnull=False
+        )
+        .order_by("attempt__number")
+        .values_list("user_id", "attempt__number", "pk")
+    ):
+        marked[uid].append({"number": number, "review_id": pk})
     if is_held:
         # A scheduled quiz's page is where an admin runs the exam, so it lists everyone who can
         # take it (enrolled on this version with its module on), not only those who started.
@@ -591,6 +607,8 @@ def quiz_detail(activity: Activity) -> dict[str, Any]:
                 "best_score": max((t.score for t in tries), default=None),
                 "last_score": tries[-1].score if tries else None,
                 "last_attempt_at": tries[-1].submitted_at.isoformat() if tries else None,
+                # Each marked written attempt, to open its per-question marks and feedback.
+                "marked": marked.get(uid, []),
             }
         )
     rows.sort(key=lambda r: (str(r["name"]).lower(), r["user_id"]))

@@ -42,6 +42,7 @@ function scheduledApi({
   saveFails = false,
   reviewStage = false,
   exam = false,
+  tried = null,
 }: {
   opens?: number | null
   closes?: number | null
@@ -51,6 +52,8 @@ function scheduledApi({
   saveFails?: boolean
   reviewStage?: boolean
   exam?: boolean
+  /** Already tried once: the (masked) state, tries left and any unlock. */
+  tried?: { state: string; attemptsLeft: number; unlockedUntil?: number } | null
 } = {}) {
   const schedule = {
     opens_at: opens === null ? null : new Date(opens).toISOString(),
@@ -138,21 +141,35 @@ function scheduledApi({
           },
         })
       }
-      if (path === '/api/v1/progress/courses/1/' && (server.submits.length || reviewStage)) {
+      if (
+        path === '/api/v1/progress/courses/1/' &&
+        (server.submits.length || reviewStage || tried)
+      ) {
         const data = await response.json()
         return reply(200, {
           ...data,
-          activities: { ...data.activities, 2: 'submitted' },
+          activities: { ...data.activities, 2: tried?.state ?? 'submitted' },
           attempts: {
             2: {
               count: 1,
               best_score: null,
               last_score: null,
-              attempts_left: 0,
+              attempts_left: tried?.attemptsLeft ?? 0,
               held: true,
               stage: reviewStage ? 'review' : 'submitted',
             },
           },
+          ...(tried?.unlockedUntil
+            ? {
+                quiz_runs: {
+                  2: {
+                    in_progress: false,
+                    deadline: null,
+                    unlocked_until: new Date(tried.unlockedUntil).toISOString(),
+                  },
+                },
+              }
+            : {}),
         })
       }
       return response
@@ -307,6 +324,29 @@ describe('Held results', () => {
     await waitFor(() =>
       expect(row()).toHaveTextContent('Quiz · Submitted · results after evaluation'),
     )
+  })
+
+  it('offers no second try once the result is held as "submitted" (passed or out of tries)', async () => {
+    scheduledApi({ tried: { state: 'submitted', attemptsLeft: 1 } })
+    renderAt('/courses/1/lessons/3')
+    await screen.findByRole('button', { name: 'View results' })
+    expect(within(row()).queryByRole('button', { name: /Try again|Start quiz/ })).toBeNull()
+  })
+
+  it('offers Try again in the window to someone who failed with a try left', async () => {
+    scheduledApi({ tried: { state: 'started', attemptsLeft: 1 } })
+    renderAt('/courses/1/lessons/3')
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument()
+  })
+
+  it('offers Try again after the window when an admin unlocked a retake', async () => {
+    scheduledApi({
+      opens: Date.now() - 3 * HOUR,
+      closes: Date.now() - HOUR,
+      tried: { state: 'submitted', attemptsLeft: 0, unlockedUntil: Date.now() + HOUR },
+    })
+    renderAt('/courses/1/lessons/3')
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument()
   })
 
   it('after the quiz closes, shows their own answers and nothing about marks', async () => {

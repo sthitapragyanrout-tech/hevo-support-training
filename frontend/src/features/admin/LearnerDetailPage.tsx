@@ -94,7 +94,7 @@ export function LearnerDetailPage() {
   const focus = Number(searchParams.get('course')) || null
   const selected =
     data.enrolled.find((c) => c.course_id === focus) ??
-    data.enrolled.find((c) => c.lessons_done > 0 && c.lessons_done < c.lessons_total) ??
+    data.enrolled.find((c) => c.started && c.lessons_done < c.lessons_total) ??
     data.enrolled[0] ??
     null
   const current = new Set(data.enrolled.map((c) => c.version_id))
@@ -271,6 +271,14 @@ export function LearnerDetailPage() {
                     {t.correct} of {t.total} · {t.passed ? 'Passed' : 'Not passed'}
                   </span>
                   <span className={styles.sub}>{formatDateTime(t.submitted_at)}</span>
+                  {t.review_id != null && (
+                    <Link
+                      to={`/admin/ratings/quiz/${t.review_id}`}
+                      aria-label={`View breakdown of attempt ${t.number} at ${a.title}`}
+                    >
+                      View breakdown
+                    </Link>
+                  )}
                 </li>
               ))}
             </ol>
@@ -480,7 +488,7 @@ function CourseView({
           </p>
         </div>
         <div className={styles.courseStats}>
-          {course.lessons_done === 0 && course.lessons_awaiting_review === 0 ? (
+          {!course.started ? (
             <span>Not started · {course.lessons_total} lessons</span>
           ) : (
             <>

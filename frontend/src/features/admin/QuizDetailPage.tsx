@@ -25,9 +25,10 @@ export function QuizDetailPage() {
     () => adminApi.quiz(activityId),
     `quiz-${activityId}`,
   )
-  const [acting, setActing] = useState<{ kind: 'unlock' | 'addTime'; row: QuizLearnerRow } | null>(
-    null,
-  )
+  const [acting, setActing] = useState<{
+    kind: 'unlock' | 'retake' | 'addTime'
+    row: QuizLearnerRow
+  } | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   // When the page was loaded; it reloads after every change, so this stays current enough.
   const [loadedAt, setLoadedAt] = useState(() => Date.now())
@@ -85,6 +86,30 @@ export function QuizDetailPage() {
       render: (l) => formatWhen(l.last_attempt_at),
     },
   ]
+  // Written answers are marked by a mentor: each marked attempt opens its per-question marks.
+  if (data.learners.some((l) => l.marked && l.marked.length > 0)) {
+    columns.push({
+      key: 'marked',
+      header: 'Marks',
+      render: (l) => {
+        const marked = l.marked ?? []
+        if (marked.length === 0) return null
+        return (
+          <span className={styles.rowActions}>
+            {marked.map((m) => (
+              <Link
+                key={m.review_id}
+                to={`/admin/ratings/quiz/${m.review_id}`}
+                aria-label={`View breakdown of ${l.name}’s attempt ${m.number}`}
+              >
+                {marked.length === 1 ? 'View breakdown' : `Attempt ${m.number}`}
+              </Link>
+            ))}
+          </span>
+        )
+      },
+    })
+  }
   if (scheduled && canManageExams) {
     columns.push({
       key: 'actions',
@@ -100,6 +125,15 @@ export function QuizDetailPage() {
                 onClick={() => setActing({ kind: 'unlock', row: l })}
               >
                 Let them start…
+              </button>
+            )}
+            {can.retake && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setActing({ kind: 'retake', row: l })}
+              >
+                Allow a retake…
               </button>
             )}
             {can.addTime && (
