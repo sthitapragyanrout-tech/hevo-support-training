@@ -287,6 +287,12 @@
   margin-top: calc(-1 * var(--sp-4));
 }
 
+/* The note under "Switched-off modules": clears the grouped list's pull-up below it. */
+.switchedNote {
+  margin: 0 0 calc(var(--sp-4) + var(--sp-3));
+  color: var(--text-muted);
+}
+
 .groupModule {
   display: flex;
   flex-direction: column;

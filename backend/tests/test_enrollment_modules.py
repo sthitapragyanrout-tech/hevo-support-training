@@ -463,6 +463,45 @@ class TestStaffReporting:
         listed = {a["title"] for a in course["activities"]}
         assert listed == {"Read A", "Read C"}  # nothing from B, not even its section's
 
+    def test_work_in_a_switched_off_module_is_shown_apart_and_does_not_count(self, world):
+        from apps.progress import reporting
+
+        a, b, _ = world["mods"]
+        enrolled(world)
+        now = world["version"].published_at
+        # They took Quiz B (in module B, on a section) while B was on, then B was switched off:
+        # like a first assessment set before being moved to the other one.
+        ActivityProgress.objects.create(
+            user=world["learner"], activity=world["quiz"], started_at=now
+        )
+        ActivityAttempt.objects.create(
+            user=world["learner"],
+            activity=world["quiz"],
+            number=1,
+            score=0.5,
+            passed=False,
+            submitted_at=now,
+        )
+        ModuleExclusion.objects.create(
+            enrollment=Enrollment.objects.get(user=world["learner"]), node=b
+        )
+        (course,) = reporting.learner_detail(world["learner"])["courses"]
+        assert "Quiz B" not in {x["title"] for x in course["activities"]}
+        assert course["lessons_total"] == 2
+        (kept,) = course["switched_off"]
+        assert (kept["title"], kept["module"]) == ("Quiz B", "Module B")
+        assert kept["best_score"] == 0.5 and [x["number"] for x in kept["attempts"]] == [1]
+        # Untouched activities in the switched-off module aren't listed at all.
+        assert all(x["title"] != "Read B" for x in course["switched_off"])
+
+    def test_nothing_switched_off_means_nothing_listed_apart(self, world):
+        from apps.progress import reporting
+
+        enrolled(world)
+        self.done(world, 0)
+        (course,) = reporting.learner_detail(world["learner"])["courses"]
+        assert course["switched_off"] == []
+
     def test_the_detail_for_someone_with_everything_on_lists_it_all(self, world):
         from apps.progress import reporting
 

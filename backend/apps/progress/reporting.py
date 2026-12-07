@@ -194,6 +194,14 @@ def _lesson_title(activity: Activity) -> str:
     return node.title
 
 
+def _module_title(activity: Activity) -> str:
+    """The module (segment) an activity sits in, by name."""
+    node: ContentNode | None = activity.content_node
+    while node is not None and node.kind != ContentNode.Kind.SEGMENT:
+        node = node.parent
+    return node.title if node is not None else ""
+
+
 def _lesson_id(activity: Activity) -> int:
     node = activity.content_node
     if node.kind == ContentNode.Kind.SUBTOPIC and node.parent_id is not None:
@@ -378,6 +386,7 @@ def learner_detail(user, *, include_integrity: bool = False) -> dict[str, Any]:
         lessons_total = lessons.count()
         lessons_done = lessons.filter(pk__in=done_lessons).count()
         activities = []
+        earlier: list[dict[str, Any]] = []
         for activity in (
             Activity.objects.filter(content_node__course_version=version)
             .select_related("content_node__parent__parent")
@@ -392,9 +401,12 @@ def learner_detail(user, *, include_integrity: bool = False) -> dict[str, Any]:
         ):
             if not is_completable(activity.activity_type, activity.config):
                 continue
-            if off and access.module_id_of(activity.content_node) in off:
-                continue
+            switched_off = bool(off) and access.module_id_of(activity.content_node) in off
             row = progress_by_activity.get(activity.id)
+            # A switched-off module's work is kept, and shown apart (it no longer counts) so an
+            # admin can still see it, for example a first assessment set before the other one.
+            if switched_off and row is None and activity.id not in waiting_marks:
+                continue
             scored = activity.activity_type in SCORED_TYPES
             attempts = (
                 attempt_rows(user, activity, include_integrity=include_integrity) if scored else []
@@ -424,7 +436,11 @@ def learner_detail(user, *, include_integrity: bool = False) -> dict[str, Any]:
                 record = integrity_of(waiting)
                 if record is not None:
                     entry["awaiting_integrity"] = {"number": waiting.attempt_no, **record}
-            activities.append(entry)
+            if switched_off:
+                entry["module"] = _module_title(activity)
+                earlier.append(entry)
+            else:
+                activities.append(entry)
         courses.append(
             {
                 "course_id": version.course_id,
@@ -435,6 +451,9 @@ def learner_detail(user, *, include_integrity: bool = False) -> dict[str, Any]:
                 "lessons_total": lessons_total,
                 "lessons_completed": lessons_done,
                 "activities": activities,
+                # What they did in modules since switched off for them: not part of the course
+                # any more, but kept and shown to admins.
+                "switched_off": earlier,
             }
         )
     return {

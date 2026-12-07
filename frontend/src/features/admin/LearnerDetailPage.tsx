@@ -102,8 +102,10 @@ export function LearnerDetailPage() {
   const earlier = data.courses.filter((c) => !current.has(c.version_id))
   const detail = selected ? byVersion.get(selected.version_id) : undefined
   const withActivities = new Set(detail?.activities.map((a) => a.lesson_id))
+  const switchedOff = detail?.switched_off ?? []
 
-  const activityList = (list: LearnerActivity[], showLesson = true) => (
+  /** `readOnly`: a record only (work in a switched-off module), so no exam or reset actions. */
+  const activityList = (list: LearnerActivity[], showLesson = true, readOnly = false) => (
     <ul className={styles.activities}>
       {list.map((a) => (
         <li key={a.id} id={`activity-${a.id}`} className={styles.activity}>
@@ -205,27 +207,28 @@ export function LearnerDetailPage() {
               )}
             </p>
           )}
-          {a.schedule && <ExamStatus activity={a} />}
-          {((a.rated && canManageReviews) || (a.scored && canReset && a.attempts.length > 0)) && (
-            <div className={styles.activityActions}>
-              {a.rated && canManageReviews && (
-                <CaseActions
-                  caseId={a.rated.case_id}
-                  status={a.rated.status}
-                  onDone={() => reload()}
-                />
-              )}
-              {a.scored && canReset && a.attempts.length > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setResetting(a)}
-                >
-                  Reset attempts
-                </button>
-              )}
-            </div>
-          )}
+          {a.schedule && !readOnly && <ExamStatus activity={a} />}
+          {!readOnly &&
+            ((a.rated && canManageReviews) || (a.scored && canReset && a.attempts.length > 0)) && (
+              <div className={styles.activityActions}>
+                {a.rated && canManageReviews && (
+                  <CaseActions
+                    caseId={a.rated.case_id}
+                    status={a.rated.status}
+                    onDone={() => reload()}
+                  />
+                )}
+                {a.scored && canReset && a.attempts.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setResetting(a)}
+                  >
+                    Reset attempts
+                  </button>
+                )}
+              </div>
+            )}
           {a.sim && a.sim.sessions.length > 0 && (
             <ol className={styles.attempts} aria-label={`Practice tickets for ${a.title}`}>
               {a.sim.sessions.map((t, i) => (
@@ -379,6 +382,29 @@ export function LearnerDetailPage() {
               grouped(selected, detail.activities)
             ) : (
               <p className={styles.quiet}>Nothing started on this course yet.</p>
+            )}
+            {switchedOff.length > 0 && (
+              <section aria-labelledby="switched-off">
+                <h3 id="switched-off" className={`${styles.blockTitle} ${styles.sectionTitle}`}>
+                  Switched-off modules
+                </h3>
+                <p className={styles.switchedNote}>
+                  What {data.name} did in modules that have since been switched off for them. Kept
+                  for the record; it doesn’t count towards this course’s progress or scores.
+                </p>
+                <div className={styles.grouped}>
+                  {[...new Set(switchedOff.map((a) => a.module ?? ''))].map((title) => (
+                    <div key={title} className={styles.groupModule}>
+                      <h4 className={styles.groupModuleTitle}>{title}</h4>
+                      {activityList(
+                        switchedOff.filter((a) => (a.module ?? '') === title),
+                        true,
+                        true,
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
             )}
           </CourseView>
         </OutlineLayout>

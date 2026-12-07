@@ -80,6 +80,8 @@ export interface LearnerActivity {
   type: string
   lesson: string
   lesson_id: number
+  /** Only on work in a module since switched off for this learner: that module's name. */
+  module?: string
   required: boolean
   state: ActivityStatus
   scored: boolean
@@ -141,6 +143,8 @@ export interface LearnerCourse {
   lessons_total: number
   lessons_completed: number
   activities: LearnerActivity[]
+  /** Work in modules since switched off for this learner (kept; doesn't count). */
+  switched_off?: LearnerActivity[]
 }
 
 export interface CertificateInfo {

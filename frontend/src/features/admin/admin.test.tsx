@@ -413,6 +413,49 @@ describe('Learner detail', () => {
     expect(attempts).toHaveTextContent('50%')
   })
 
+  it('shows work in a switched-off module apart, as a record with no actions', async () => {
+    const quiz = DETAIL.courses[0].activities[1]
+    const detail = {
+      ...DETAIL,
+      courses: [
+        {
+          ...DETAIL.courses[0],
+          switched_off: [
+            {
+              ...quiz,
+              id: 901,
+              title: 'DBMS Assessment, Set A',
+              module: 'DBMS Assessment: Set A',
+              schedule: { opens_at: null, closes_at: null, time_limit_minutes: 60 },
+              run: null,
+              attempts: [{ ...quiz.attempts[0], number: 1, score: 0.57 }],
+            },
+          ],
+        },
+      ],
+    }
+    mockApi([VIEW, 'progress.manage_attempts', 'progress.manage_exams'], {
+      'GET /api/v1/admin/results/learners/11/': { body: detail },
+    })
+    renderAt('/admin/results/learners/11')
+    const section = await screen.findByRole('region', { name: 'Switched-off modules' })
+    expect(section).toHaveTextContent('DBMS Assessment: Set A')
+    expect(section).toHaveTextContent('doesn’t count towards this course’s progress or scores')
+    const attempts = within(section).getByRole('list', {
+      name: 'Attempts at DBMS Assessment, Set A',
+    })
+    expect(attempts).toHaveTextContent('57%')
+    // A record only: no reset, unlock or extra time on it.
+    expect(within(section).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('has no switched-off section when nothing was switched off', async () => {
+    mockApi([VIEW], { 'GET /api/v1/admin/results/learners/11/': { body: DETAIL } })
+    renderAt('/admin/results/learners/11')
+    await screen.findByRole('list', { name: 'Attempts at Sources quiz' })
+    expect(screen.queryByRole('region', { name: 'Switched-off modules' })).not.toBeInTheDocument()
+  })
+
   it('shows how often the learner left an exam-mode quiz when the API sends it', async () => {
     const quiz = DETAIL.courses[0].activities[1]
     const detail = {
