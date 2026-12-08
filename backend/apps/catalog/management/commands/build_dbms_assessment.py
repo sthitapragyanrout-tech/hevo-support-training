@@ -90,7 +90,7 @@ class Command(BaseCommand):
         for key, questions in SETS.items():
             config = quiz_config(questions, pass_mark, schedule)
             problems = validate_config("mcq", config, strict=False)
-            problems += quiz._schedule_problems(config)
+            problems += quiz.schedule_problems(config)
             if problems:
                 raise CommandError(f"Set {key} isn't a valid quiz: {problems[0]}")
 

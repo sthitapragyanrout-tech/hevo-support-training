@@ -28,7 +28,11 @@ class ActivitySummarySerializer(serializers.ModelSerializer):
         ]
 
     def get_config(self, obj: Activity) -> dict:
-        return learner_config(obj.activity_type, obj.config)
+        # A scheduled quiz's times as they apply now: an admin may have moved them since the
+        # version was published (`progress.schedules`).
+        from apps.progress import schedules
+
+        return learner_config(obj.activity_type, schedules.effective_config(obj))
 
     def get_completable(self, obj: Activity) -> bool:
         return is_completable(obj.activity_type, obj.config)
@@ -39,6 +43,7 @@ class AuthoringActivitySerializer(serializers.ModelSerializer):
 
     needs_setup = serializers.SerializerMethodField()
     completable = serializers.SerializerMethodField()
+    schedule_set_by_admin = serializers.SerializerMethodField()
 
     class Meta:
         model = Activity
@@ -47,6 +52,7 @@ class AuthoringActivitySerializer(serializers.ModelSerializer):
             "activity_type",
             "title",
             "config",
+            "schedule_set_by_admin",
             "completable",
             "is_required",
             "points",
@@ -58,6 +64,16 @@ class AuthoringActivitySerializer(serializers.ModelSerializer):
 
     def get_completable(self, obj: Activity) -> bool:
         return is_completable(obj.activity_type, obj.config)
+
+    def get_schedule_set_by_admin(self, obj: Activity) -> bool:
+        """A scheduled quiz whose times an admin has set on its results page: the times in its
+        settings are not the ones used."""
+        from apps.activities import quiz
+        from apps.progress import schedules
+
+        if obj.activity_type != "mcq" or not quiz.is_scheduled(obj.config):
+            return False
+        return obj.pk in schedules.overrides([obj.pk])
 
     def get_needs_setup(self, obj: Activity) -> bool:
         return bool(validate_config(obj.activity_type, obj.config, strict=True))

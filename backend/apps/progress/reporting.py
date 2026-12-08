@@ -23,7 +23,7 @@ from apps.enrollment import access
 from apps.enrollment.models import Enrollment, ModuleExclusion
 from apps.manual_sim.models import QuizReview
 
-from . import runs, watching
+from . import runs, schedules, watching
 from .models import ActivityAttempt, ActivityProgress, LessonCompletion, VideoWatch
 
 User = get_user_model()
@@ -436,7 +436,7 @@ def learner_detail(user, *, include_integrity: bool = False) -> dict[str, Any]:
                 "rated": rated.get(activity.id) if activity.activity_type == "manual_sim" else None,
             }
             if activity.activity_type == "mcq" and quiz.is_scheduled(activity.config):
-                entry["schedule"] = quiz.schedule(activity.config).payload()
+                entry["schedule"] = schedules.effective(activity).payload()
                 entry["run"] = runs.status(row)
             waiting = waiting_reviews.get(activity.id)
             if include_integrity and waiting is not None:
@@ -621,7 +621,11 @@ def quiz_detail(activity: Activity) -> dict[str, Any]:
         "lesson": _lesson_title(activity),
         "max_attempts": activity.max_attempts,
         "learners": rows,
-        **({"release": release.readiness(activity)} if is_held else {}),
+        **(
+            {"release": release.readiness(activity), "schedule": schedules.describe(activity)}
+            if is_held
+            else {}
+        ),
     }
 
 

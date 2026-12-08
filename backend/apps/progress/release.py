@@ -23,6 +23,7 @@ from django.utils import timezone
 from apps.activities import quiz
 from apps.catalog.models import Activity
 
+from . import schedules
 from .models import ActivityAttempt, ActivityProgress
 
 SUBMITTED = "submitted"
@@ -70,7 +71,7 @@ def learner_stage(user, activity: Activity) -> str:
         user=user, activity=activity, state=QuizReview.State.SUBMITTED
     ).exists()
     published = bool(latest and latest.results_published_at and not waiting)
-    return stage(published, settled(activity.pk, activity.config))
+    return stage(published, settled(activity.pk, schedules.effective_config(activity)))
 
 
 def mask_state(state: str | None) -> str | None:
@@ -112,7 +113,8 @@ def readiness(activity: Activity) -> dict[str, Any]:
         )
     elif not ready:
         blocking = "There’s nothing new to publish."
-    closes = quiz.schedule(activity.config).closes_at
+    config = schedules.effective_config(activity)
+    closes = quiz.schedule(config).closes_at
     return {
         "held": True,
         "ready": ready,
@@ -120,7 +122,7 @@ def readiness(activity: Activity) -> dict[str, Any]:
         "awaiting_marks": awaiting_count,
         "in_progress": running,
         "closes_at": closes.isoformat() if closes else None,
-        "review_open": settled(activity.pk, activity.config),
+        "review_open": settled(activity.pk, config),
         "can_publish": blocking is None,
         "blocking": blocking,
     }

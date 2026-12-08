@@ -118,7 +118,7 @@ def is_scheduled(config: Any) -> bool:
     return schedule(config).any
 
 
-def _schedule_problems(config: Any) -> list[str]:
+def schedule_problems(config: Any) -> list[str]:
     if not isinstance(config, dict):
         return []
     problems: list[str] = []
@@ -324,7 +324,7 @@ def check_complete(config: Any) -> list[str]:
             problems.append(f"{prefix} needs a correct answer.")
         elif any(c >= len(choices) for c in correct):
             problems.append(f"{prefix} has a correct answer that isn’t one of its choices.")
-    problems.extend(_schedule_problems(config))
+    problems.extend(schedule_problems(config))
     if has_written(config):
         from apps.manual_sim import eligibility
 

@@ -31,6 +31,7 @@ from django.utils import timezone
 from apps.activities import quiz
 from apps.catalog.models import Activity
 
+from . import schedules
 from .models import ActivityProgress
 
 # The last autosave or submit may be in flight when the deadline passes.
@@ -197,7 +198,7 @@ def start(user, activity: Activity) -> dict[str, Any]:
     """Begin an attempt, or carry on with the open one. Raises `services.AttemptNotAllowed`
     (with a sentence for the learner) when it can't start."""
     s = _services()
-    plan = quiz.schedule(activity.config)
+    plan = schedules.effective(activity)
     # A run that has run out of time is submitted and committed first; only then is the learner
     # told (raising inside the transaction would undo the submission).
     if _finalize_if_expired(user, activity):
@@ -380,7 +381,7 @@ def unlock(learner, activity: Activity, until: Any, *, now=None) -> dict[str, An
         before = row.unlocked_until
         row.unlocked_until = moment
         row.save(update_fields=["unlocked_until"])
-    plan = quiz.schedule(activity.config)
+    plan = schedules.effective(activity)
     ends_at_unlock = plan.time_limit is None and bool(plan.closes_at and plan.closes_at <= now)
     return {
         "unlocked_until": [_when(before), moment.isoformat()],

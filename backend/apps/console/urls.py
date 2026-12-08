@@ -38,6 +38,11 @@ urlpatterns = [
         results.PublishResultsView.as_view(),
         name="quiz-publish",
     ),
+    path(
+        "results/quizzes/<int:activity_id>/schedule/",
+        results.QuizScheduleView.as_view(),
+        name="quiz-schedule",
+    ),
     path("results/export/", results.ResultsExportView.as_view(), name="results-export"),
     # Practice tickets: the scenario bank and transcripts
     path("practice/options/", practice.OptionsView.as_view(), name="practice-options"),

@@ -33,7 +33,7 @@ from apps.activities.registry import get_type, is_completable
 from apps.catalog.models import Activity, ContentNode, CourseVersion
 from apps.enrollment import access
 
-from . import release, sequencing
+from . import release, schedules, sequencing
 from .models import ActivityAttempt, ActivityProgress, LessonCompletion
 
 
@@ -1120,6 +1120,8 @@ def _attempt_summaries(user, version: CourseVersion) -> dict[int, dict]:
         if release.is_held("mcq", config):
             held[activity_id] = config
             published[activity_id] = False  # still being marked
+    # Their schedule as it applies now (an admin may have moved the closing time).
+    held = schedules.effective_configs(held)
     out = {}
     for activity_id, e in summaries.items():
         taken = e["count"] + (1 if activity_id in waiting else 0)

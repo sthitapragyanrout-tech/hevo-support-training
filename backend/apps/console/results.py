@@ -17,7 +17,7 @@ from apps.catalog.models import Activity
 from apps.certification import services as cert_services
 from apps.certification.models import Certificate
 from apps.enrollment.models import Program
-from apps.progress import dashboard, reporting, runs, services, summary
+from apps.progress import dashboard, reporting, runs, schedules, services, summary
 
 from .base import ConsoleError, ConsoleView, optional_int, paginate
 
@@ -299,6 +299,48 @@ class PublishResultsView(ConsoleView):
             changes={"published": outcome["published"], "learners": outcome["learners"]},
         )
         return Response({**outcome, "release": release.readiness(activity)})
+
+
+class QuizScheduleView(ConsoleView):
+    """Set (PUT) or clear (DELETE) a scheduled quiz's opening time, closing time and time limit
+    here, instead of in the course: it applies at once to every learner in every version, with no
+    publishing. Attempts under way keep their deadline. Always audited."""
+
+    required_action = MANAGE_EXAMS
+
+    def _quiz(self, activity_id: int) -> Activity:
+        return get_object_or_404(
+            Activity.objects.select_related("content_node__course_version"),
+            pk=activity_id,
+            activity_type="mcq",
+        )
+
+    def _done(self, request: Request, activity: Activity, changes: dict) -> Response:
+        audit.record(
+            request,
+            "quiz.schedule",
+            target_type="activity",
+            target_id=activity.pk,
+            target_label=activity.title,
+            changes=changes,
+        )
+        return Response({"schedule": schedules.describe(activity)})
+
+    def put(self, request: Request, activity_id: int) -> Response:
+        activity = self._quiz(activity_id)
+        try:
+            changes = schedules.save(activity, request.data, request.user)
+        except services.ProgressError as exc:
+            raise ConsoleError(exc.message, exc.status_code) from exc
+        return self._done(request, activity, changes)
+
+    def delete(self, request: Request, activity_id: int) -> Response:
+        activity = self._quiz(activity_id)
+        try:
+            changes = schedules.clear(activity)
+        except services.ProgressError as exc:
+            raise ConsoleError(exc.message, exc.status_code) from exc
+        return self._done(request, activity, changes)
 
 
 class _Echo:

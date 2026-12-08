@@ -187,3 +187,25 @@ class VideoWatch(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user} · {self.activity} · {self.credited_seconds:.0f}s"
+
+
+class QuizSchedule(models.Model):
+    """When a scheduled quiz opens and closes, and its time limit, as set by an admin on the
+    quiz's results page. It replaces the times in the quiz's settings (which live in the course
+    version and can't change once published) for every learner, whichever version they are on:
+    `quiz` is the first copy of the quiz, the one every later version's copy leads back to through
+    `Activity.origin` (see `progress.schedules`)."""
+
+    quiz = models.OneToOneField(
+        "catalog.Activity", on_delete=models.CASCADE, related_name="exam_schedule"
+    )
+    opens_at = models.DateTimeField(null=True, blank=True)
+    closes_at = models.DateTimeField(null=True, blank=True)
+    time_limit_minutes = models.PositiveIntegerField(null=True, blank=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"Schedule · {self.quiz}"

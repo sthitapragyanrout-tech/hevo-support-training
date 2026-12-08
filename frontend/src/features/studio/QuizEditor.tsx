@@ -127,6 +127,7 @@ export function QuizEditor({ activity, disabled, save }: EditorProps) {
       <ScheduleSettings
         activityId={activity.id}
         config={config}
+        setByAdmin={activity.schedule_set_by_admin === true}
         disabled={disabled}
         write={write}
       />

@@ -7,6 +7,7 @@ import { useCan } from '../../lib/capabilities'
 import { CAN } from '../../lib/capabilityKeys'
 import { AdminPage } from './AdminPage'
 import { ExamActionDialog } from './ExamActionDialog'
+import { ExamSchedulePanel } from './ExamSchedulePanel'
 import { examActions, examStatusText } from './examText'
 import { ReleasePanel } from './ReleasePanel'
 import { adminApi, type QuizLearnerRow } from './adminApi'
@@ -162,6 +163,19 @@ export function QuizDetailPage() {
         </Link>
       }
     >
+      {data.schedule && data.release && (
+        <ExamSchedulePanel
+          quizId={data.id}
+          schedule={data.schedule}
+          release={data.release}
+          learners={data.learners}
+          canEdit={canManageExams}
+          onDone={() => {
+            setLoadedAt(Date.now())
+            reload()
+          }}
+        />
+      )}
       {data.release && (
         <ReleasePanel
           quizId={data.id}

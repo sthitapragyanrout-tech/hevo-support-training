@@ -290,6 +290,23 @@ export interface QuizRelease {
   blocking: string | null
 }
 
+/** A scheduled quiz's times as they apply now: set by an admin on the results page (`set_here`),
+ * or the course's own (`course`). */
+export interface QuizExamSchedule {
+  opens_at: string | null
+  closes_at: string | null
+  time_limit_minutes: number | null
+  set_here: boolean
+  course: { opens_at: string | null; closes_at: string | null; time_limit_minutes: number | null }
+  updated_at: string | null
+}
+
+export interface QuizExamScheduleInput {
+  opens_at: string | null
+  closes_at: string | null
+  time_limit_minutes: number | null
+}
+
 export interface QuizDetail {
   id: number
   title: string
@@ -300,6 +317,8 @@ export interface QuizDetail {
   learners: QuizLearnerRow[]
   /** Scheduled quizzes only. */
   release?: QuizRelease
+  /** Scheduled quizzes only. */
+  schedule?: QuizExamSchedule
 }
 
 export interface AuditEntry {
@@ -1017,6 +1036,17 @@ export const adminApi = {
       admin(`results/quizzes/${id}/publish/`),
       send('POST'),
     ),
+  /** Set a scheduled quiz's times here: every learner, every version, no publishing. */
+  saveQuizSchedule: (id: number | string, body: QuizExamScheduleInput) =>
+    request<{ schedule: QuizExamSchedule }>(
+      admin(`results/quizzes/${id}/schedule/`),
+      send('PUT', body),
+    ),
+  /** Go back to the course's own times. */
+  clearQuizSchedule: (id: number | string) =>
+    request<{ schedule: QuizExamSchedule }>(admin(`results/quizzes/${id}/schedule/`), {
+      method: 'DELETE',
+    }),
   /** A plain link: the browser downloads the CSV with the session cookie. */
   exportUrl: (course?: number | string) => admin('results/export/', { course }),
   courseList: (q: Query) => request<Paged<CourseRow>>(admin('courses/', q)),
