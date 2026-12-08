@@ -139,6 +139,25 @@ key is approved. Without `COMPOSE_PROFILES=debuglab` nothing about it runs here,
 Needs Docker Compose 2.24 or newer (`docker compose version`), for the optional
 `.env.debuglab`.
 
+**Connect it to courses** (optional; needs a Debug Lab version with the onboarding
+integration). Without this, Debug Lab is only a link and Debug Lab activities never hold a
+lesson up. With it, people open Debug Lab from the tool already signed in, Debug Lab reports
+each intern's incidents back, a Debug Lab activity completes once every incident switched on for
+its source and part is submitted, and trainers' grades show on the learner pages (and count in
+the course score if a course gives Debug Lab a certificate weight).
+
+1. Make one shared secret: `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`.
+2. Here, in `.env.prod`: `DEBUG_LAB_SECRET=<it>`, then `make prod-up` (restarts `web`).
+3. In Debug Lab's `.env`: `ONBOARDING_SECRET=<it>` and `ONBOARDING_URL=<this app's address, as
+   Debug Lab can reach it>`, then restart Debug Lab. Optionally `SSO_ONLY=1` once every intern
+   comes through the tool.
+4. Check: open a lesson with a Debug Lab activity, click "Open Debug Lab", and you arrive signed
+   in. A submitted incident shows on the lesson within a minute or so.
+
+Debug Lab sends results to `/api/v1/debug-lab/results/` on this app, so when it runs on another
+server, that server must be able to reach this one. Each report is signed with the secret and
+refused if it's more than 5 minutes old; keep the secret only in the two `.env` files.
+
 ## Updating to a new version
 
 ```bash

@@ -152,7 +152,12 @@ function CourseSection({ course }: { course: ProgressCourse }) {
   )
 }
 
-const KIND = { quiz: 'quizzes', practice: 'practice tickets', rated: 'mentor-rated work' }
+const KIND = {
+  quiz: 'quizzes',
+  practice: 'practice tickets',
+  rated: 'mentor-rated work',
+  debug_lab: 'Debug Lab grading',
+}
 
 /** The course's certificate, when it has one: earned (with a link), or the course score so far
  * against what is needed, and what is still missing. Nothing at all when it isn't switched on. */

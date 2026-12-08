@@ -154,7 +154,7 @@ class TestIssuing:
         finish(world, 5, 4, django_capture_on_commit_callbacks)
         (cert,) = mine(world)
         assert cert.score == pytest.approx(0.9) and cert.threshold == 70
-        assert cert.weights == {"quiz": 1, "practice": 1, "rated": 1}
+        assert cert.weights == {"quiz": 1, "practice": 1, "rated": 1, "debug_lab": 0}
         assert cert.breakdown["quiz"]["average"] == pytest.approx(0.9)
         assert cert.course_title == "Support basics" and cert.version == world["version"]
         note = Notification.objects.get(user=world["learner"], kind=certs.CERTIFICATE_EARNED)
@@ -356,7 +356,7 @@ class TestThePolicyEndpoint:
         client.force_login(world["author"])
         body = client.get(self.url(world)).json()
         assert body["enabled"] is False and body["threshold"] == 70
-        assert body["weights"] == {"quiz": 1, "practice": 1, "rated": 1}
+        assert body["weights"] == {"quiz": 1, "practice": 1, "rated": 1, "debug_lab": 0}
         done = self.put(
             client,
             world["author"],
@@ -364,7 +364,7 @@ class TestThePolicyEndpoint:
             {"enabled": True, "threshold": 80, "weights": {"quiz": 2, "rated": 0}},
         )
         assert done.status_code == 200
-        assert done.json()["weights"] == {"quiz": 2, "practice": 1, "rated": 0}
+        assert done.json()["weights"] == {"quiz": 2, "practice": 1, "rated": 0, "debug_lab": 0}
         entry = AuditLog.objects.get(action="certificates.policy")
         assert entry.changes == {
             "enabled": [False, True],

@@ -13,6 +13,7 @@ import {
   type RatedSummary,
   type SimSummary,
   type WatchSummary,
+  type DebugLabItem,
 } from '../../lib/api'
 
 export interface Progress {
@@ -36,6 +37,8 @@ export interface Progress {
   rated: Record<number, RatedSummary>
   /** Scheduled quizzes: an attempt in progress and any unlock, by activity id. */
   quizRuns: Record<number, QuizRunSummary>
+  /** Debug Lab activities: what Debug Lab last reported, by activity id (empty until connected). */
+  debugLab: Record<number, DebugLabItem>
   /** Re-read progress from the server (after something finished elsewhere). */
   refresh: () => Promise<void>
   /** Show "Reset attempts" (testing only; the server decides). */
@@ -74,6 +77,7 @@ interface Snapshot {
   sim: Record<number, SimSummary>
   rated: Record<number, RatedSummary>
   quizRuns: Record<number, QuizRunSummary>
+  debugLab: Record<number, DebugLabItem>
   canReset: boolean
   learningOrder: 'free' | 'sequential'
   locked: Record<number, { blockedBy: number; title: string }>
@@ -91,6 +95,7 @@ const EMPTY: Snapshot = {
   sim: {},
   rated: {},
   quizRuns: {},
+  debugLab: {},
   canReset: false,
   learningOrder: 'free',
   locked: {},
@@ -111,6 +116,7 @@ export const INERT_PROGRESS: Progress = {
   sim: {},
   rated: {},
   quizRuns: {},
+  debugLab: {},
   refresh: noop,
   canResetAttempts: false,
   learningOrder: 'free',
@@ -156,6 +162,9 @@ export function useProgress(versionId: number | null, enabled = true): Progress 
       rated: Object.fromEntries(Object.entries(data.rated ?? {}).map(([id, v]) => [Number(id), v])),
       quizRuns: Object.fromEntries(
         Object.entries(data.quiz_runs ?? {}).map(([id, v]) => [Number(id), v]),
+      ),
+      debugLab: Object.fromEntries(
+        Object.entries(data.debug_lab ?? {}).map(([id, v]) => [Number(id), v]),
       ),
       canReset: data.can_reset_attempts === true,
       learningOrder: data.learning_order ?? 'free',
@@ -215,6 +224,7 @@ export function useProgress(versionId: number | null, enabled = true): Progress 
       sim: state.sim,
       rated: state.rated,
       quizRuns: state.quizRuns,
+      debugLab: state.debugLab,
       refresh,
       canResetAttempts: state.canReset,
       learningOrder: state.learningOrder,

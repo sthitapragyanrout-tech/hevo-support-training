@@ -6,6 +6,7 @@ import { useBuilder } from './builderContext'
 import { AutosaveField } from './AutosaveField'
 import { QuizEditor, type EditorProps } from './QuizEditor'
 import { BotSimEditor } from './BotSimEditor'
+import { DebugLabEditor } from './DebugLabEditor'
 import { ManualSimEditor } from './ManualSimEditor'
 import { SchemaForm } from './SchemaForm'
 import { VideoEditor } from './VideoEditor'
@@ -21,6 +22,7 @@ const EDITORS: Record<string, ComponentType<EditorProps>> = {
   video: VideoEditor,
   bot_sim: BotSimEditor,
   manual_sim: ManualSimEditor,
+  debug_lab: DebugLabEditor,
 }
 
 interface Props {

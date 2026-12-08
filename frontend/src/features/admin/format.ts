@@ -23,7 +23,13 @@ export function formatDateTime(iso: string): string {
 /** Plain words for where a learner stands on an activity. */
 export function statusLabel(state: ActivityStatus, type: string): string {
   if (state === 'completed') {
-    return type === 'reading' ? 'Read' : type === 'video' ? 'Watched' : type === 'bot_sim' ? 'Completed' : 'Passed'
+    return type === 'reading'
+      ? 'Read'
+      : type === 'video'
+        ? 'Watched'
+        : type === 'bot_sim' || type === 'debug_lab'
+          ? 'Completed'
+          : 'Passed'
   }
   if (state === 'exhausted') return type === 'bot_sim' ? 'All tickets used' : type === 'manual_sim' ? 'Closed' : 'Not passed'
   if (state === 'started') return 'In progress'
@@ -34,6 +40,7 @@ export function statusLabel(state: ActivityStatus, type: string): string {
 export function typeLabel(type: string): string {
   if (type === 'bot_sim') return 'Practice ticket'
   if (type === 'manual_sim') return 'Mentor-rated simulation'
+  if (type === 'debug_lab') return 'Debug Lab'
   return type === 'mcq' ? 'Quiz' : type === 'video' ? 'Video' : 'Reading'
 }
 

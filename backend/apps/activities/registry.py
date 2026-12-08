@@ -25,7 +25,7 @@ from typing import Any
 
 import jsonschema
 
-from . import bot_sim, manual_sim, quiz, video
+from . import bot_sim, debug_lab, manual_sim, quiz, video
 
 
 @dataclass(frozen=True)
@@ -381,6 +381,36 @@ ACTIVITY_TYPES: dict[str, ActivityTypeDescriptor] = {
             completable_config=bot_sim.is_playable,
             check_warnings=bot_sim.warnings,
             default_max_attempts=3,
+        ),
+        ActivityTypeDescriptor(
+            key="debug_lab",
+            label="Debug Lab (WIP)",
+            description=(
+                "Build a pipeline on a practice database in Debug Lab and investigate the "
+                "incidents that break it."
+            ),
+            icon="tool",
+            config_schema={
+                "type": "object",
+                "properties": {
+                    "source": {
+                        "type": "string",
+                        "enum": list(debug_lab.SOURCES),
+                        "title": "Source",
+                    },
+                    "part": {"type": "string", "enum": list(debug_lab.PARTS), "title": "Part"},
+                },
+                "required": ["source", "part"],
+                "additionalProperties": False,
+            },
+            default_config={"source": "mysql", "part": "A"},
+            # Finished only when Debug Lab reports every incident submitted (`apps.debug_lab`).
+            completion="external",
+            learner_view=debug_lab.learner_view,
+            check_complete=debug_lab.check_complete,
+            completable_config=debug_lab.is_connected,
+            # Debug Lab counts the incidents; there are no tries here to limit.
+            default_max_attempts=0,
         ),
     ]
 }

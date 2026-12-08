@@ -1,7 +1,14 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
-import type { ProgressCourse, ProgressQuiz, ProgressRated, ProgressTicket } from '../../lib/api'
+import type {
+  ProgressCourse,
+  ProgressDebugLab,
+  ProgressQuiz,
+  ProgressRated,
+  ProgressTicket,
+} from '../../lib/api'
+import { debugLabStatus, debugLabWhere } from './activities/debugLabFormat'
 import { percent, shortDate } from './activities/quizTypes'
 import styles from './ProgressPage.module.css'
 import { RATED_STATUS } from './progressLabels'
@@ -34,7 +41,7 @@ export function Go({
 type Rated = ProgressRated & { last_score?: number | null }
 
 interface Props {
-  course: Pick<ProgressCourse, 'title' | 'quizzes' | 'practice'> & { rated: Rated[] }
+  course: Pick<ProgressCourse, 'title' | 'quizzes' | 'practice' | 'debug_lab'> & { rated: Rated[] }
   /** Where an item's title links to. */
   hrefOf: (item: { lesson_id: number; activity_id: number }) => string
   anchors?: boolean
@@ -42,7 +49,8 @@ interface Props {
   staff?: boolean
 }
 
-/** How the course's scored work has gone: quizzes, practice tickets and mentor-rated work, each
+/** How the course's scored work has gone: quizzes, practice tickets, mentor-rated work and Debug
+ * Lab, each
  * a plain table. Shared by My progress and the staff view of a learner, so they never differ. */
 export function ProgressScores({ course, hrefOf, anchors, staff }: Props) {
   const go = (item: { lesson_id: number; activity_id: number }, text: string) => (
@@ -50,7 +58,11 @@ export function ProgressScores({ course, hrefOf, anchors, staff }: Props) {
       {text}
     </Go>
   )
-  if (course.quizzes.length + course.practice.length + course.rated.length === 0) return null
+  const labs = course.debug_lab ?? []
+  // Staff always see the trainer's score; a learner only where Debug Lab lets interns see it.
+  const labScores = staff || labs.some((d) => d.scores_visible)
+  if (course.quizzes.length + course.practice.length + course.rated.length + labs.length === 0)
+    return null
   return (
     <>
       {course.quizzes.length > 0 && (
@@ -133,7 +145,47 @@ export function ProgressScores({ course, hrefOf, anchors, staff }: Props) {
           </tbody>
         </Table>
       )}
+
+      {labs.length > 0 && (
+        <Table label={`Debug Lab work in ${course.title}`} heading="Debug Lab">
+          <thead>
+            <tr>
+              <th scope="col">Lab</th>
+              <th scope="col">Status</th>
+              <th scope="col" className={styles.num}>
+                Graded
+              </th>
+              {labScores && (
+                <th scope="col" className={styles.num}>
+                  Score
+                </th>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {labs.map((d) => (
+              <LabRow key={d.activity_id} d={d} title={go(d, d.title)} score={labScores} />
+            ))}
+          </tbody>
+        </Table>
+      )}
     </>
+  )
+}
+
+function LabRow({ d, title, score }: { d: ProgressDebugLab; title: ReactNode; score: boolean }) {
+  return (
+    <tr>
+      <th scope="row">
+        {title}
+        <span className={styles.sub}>
+          {debugLabWhere(d)} · {d.lesson_title}
+        </span>
+      </th>
+      <td>{debugLabStatus(d, d.status === 'complete')}</td>
+      <td className={styles.num}>{d.total ? d.graded : '–'}</td>
+      {score && <td className={styles.num}>{d.score == null ? '–' : percent(d.score)}</td>}
+    </tr>
   )
 }
 

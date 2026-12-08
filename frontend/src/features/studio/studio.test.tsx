@@ -542,7 +542,7 @@ describe('Learning order setting', () => {
 const POLICY = {
   enabled: false,
   threshold: 70,
-  weights: { quiz: 1, practice: 1, rated: 1 },
+  weights: { quiz: 1, practice: 1, rated: 1, debug_lab: 0 },
   updated_at: null,
 }
 
@@ -577,13 +577,14 @@ describe('Certificate setting', () => {
     fireEvent.change(screen.getByLabelText('Passing threshold (%)'), { target: { value: '80' } })
     fireEvent.change(screen.getByLabelText('Weight for quizzes'), { target: { value: '2' } })
     fireEvent.change(screen.getByLabelText('Weight for mentor-rated work'), { target: { value: '0' } })
+    fireEvent.change(screen.getByLabelText('Weight for Debug Lab'), { target: { value: '1' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save certificate settings' }))
     expect(await screen.findByText(/Everyone on the course is checked again/)).toBeInTheDocument()
     const put = calls.find((c) => c.method === 'PUT')!
     expect(put.body).toEqual({
       enabled: true,
       threshold: 80,
-      weights: { quiz: 2, practice: 1, rated: 0 },
+      weights: { quiz: 2, practice: 1, rated: 0, debug_lab: 1 },
     })
   })
 

@@ -154,4 +154,4 @@ def test_the_session_says_where_debug_lab_is_only_when_it_is_set_up(client, ann,
     settings.DEBUG_LAB_URL = ""
     assert url() == ""
     settings.DEBUG_LAB_URL = "/debug-lab/"
-    assert url() == "/debug-lab/"
+    assert url() == "/api/v1/debug-lab/launch/"  # signs people in once Debug Lab is connected

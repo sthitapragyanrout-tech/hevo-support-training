@@ -20,6 +20,7 @@ export const ACTIVITY_LABELS: Record<string, string> = {
   mcq: 'Quiz',
   manual_sim: 'Simulation',
   bot_sim: 'Practice ticket',
+  debug_lab: 'Debug Lab (WIP)',
   ...RETIRED_LABELS,
 }
 
@@ -32,6 +33,7 @@ const ICONS: Record<string, IconName> = {
   external_course: 'external',
   manual_sim: 'chat',
   bot_sim: 'chat',
+  debug_lab: 'tool',
 }
 
 export function activityIcon(type: string): IconName {
@@ -49,6 +51,7 @@ const MIX_ORDER: { label: string; types: string[] }[] = [
   { label: 'videos', types: ['video'] },
   { label: 'quizzes', types: ['mcq'] },
   { label: 'simulations', types: ['manual_sim', 'bot_sim'] },
+  { label: 'Debug Lab incidents', types: ['debug_lab'] },
 ]
 
 /** e.g. ["readings", "videos", "quizzes", "simulations"] — only kinds present. */

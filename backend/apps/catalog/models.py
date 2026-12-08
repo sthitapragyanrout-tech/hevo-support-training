@@ -236,6 +236,7 @@ class Activity(models.Model):
         EXTERNAL_COURSE = "external_course", "External course (retired)"
         MANUAL_SIM = "manual_sim", "Manual simulation"
         BOT_SIM = "bot_sim", "Bot simulation"
+        DEBUG_LAB = "debug_lab", "Debug Lab"
 
     content_node = models.ForeignKey(
         ContentNode, on_delete=models.CASCADE, related_name="activities"

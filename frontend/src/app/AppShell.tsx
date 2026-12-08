@@ -60,7 +60,7 @@ export function AppShell() {
               {/* A separate app with its own sign-in, so it opens in its own tab. */}
               {user?.debug_lab_url && (
                 <a href={user.debug_lab_url} target="_blank" rel="noopener">
-                  Debug Lab <span className="sr-only">(opens in a new tab)</span>
+                  Debug Lab (WIP) <span className="sr-only">(opens in a new tab)</span>
                 </a>
               )}
             </nav>

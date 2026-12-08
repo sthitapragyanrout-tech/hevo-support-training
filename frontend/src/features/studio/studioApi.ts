@@ -31,7 +31,7 @@ export interface CertificatePolicy {
   enabled: boolean
   /** Whole percent, 1–100. */
   threshold: number
-  weights: { quiz: number; practice: number; rated: number }
+  weights: { quiz: number; practice: number; rated: number; debug_lab: number }
   updated_at: string | null
 }
 

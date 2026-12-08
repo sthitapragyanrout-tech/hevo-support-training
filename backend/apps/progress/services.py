@@ -128,6 +128,8 @@ def _self_attested(activity_id: int, user) -> Activity:
     if descriptor is not None and descriptor.completion == "external":
         if activity.activity_type == "manual_sim":
             raise NotCompletable("This activity is completed when a mentor passes your work.")
+        if activity.activity_type == "debug_lab":
+            raise NotCompletable("This activity completes in Debug Lab.")
         raise NotCompletable("This activity is completed by finishing the practice ticket.")
     return activity
 
@@ -782,6 +784,12 @@ def reset_attempts_for(learner, activity_id: int) -> dict:
             "A mentor-rated simulation keeps its history, so it can’t be reset. "
             "Extend, waive, close or reopen the case instead."
         )
+    if activity.activity_type == "debug_lab":
+        # Debug Lab holds the work and the grading; nothing here to wipe.
+        raise NotCompletable(
+            "Debug Lab work is recorded in Debug Lab, so it can’t be reset here. "
+            "A trainer can reopen incidents in Debug Lab."
+        )
     return _wipe_attempts(learner, activity)
 
 
@@ -966,6 +974,7 @@ def course_progress(user, version_id: int) -> dict:
     done = {node_id for node_id, _ in completions}
     availability = sequencing.lesson_availability(ordered, done, version.learning_order)
     titles = {lesson.id: lesson.title for lesson in ordered}
+    debug_lab = _debug_lab_items(user, version, hidden_activities, activities)
     return {
         "completed_lessons": lessons,
         "awaiting_review_lessons": awaiting,
@@ -985,7 +994,28 @@ def course_progress(user, version_id: int) -> dict:
         "next_lesson_id": sequencing.next_lesson_id(ordered, done, version.learning_order),
         # Only when there is something to say, so an ordinary course's payload is unchanged.
         **({"quiz_runs": quiz_runs} if quiz_runs else {}),
+        # Debug Lab activities: incidents submitted of total, from what Debug Lab last reported.
+        **({"debug_lab": debug_lab} if debug_lab else {}),
     }
+
+
+def _debug_lab_items(user, version: CourseVersion, hidden: set[int], states: dict) -> dict:
+    from apps.activities.debug_lab import is_connected
+
+    if not is_connected():  # nothing reported until Debug Lab is connected; no query
+        return {}
+    activities = [
+        a
+        for a in Activity.objects.filter(
+            content_node__course_version=version, activity_type="debug_lab"
+        )
+        if a.pk not in hidden
+    ]
+    if not activities:
+        return {}
+    from apps.debug_lab import services as debug_lab
+
+    return debug_lab.progress_items(user, activities, states)
 
 
 def _progress_rows(user, version: CourseVersion) -> list[tuple]:

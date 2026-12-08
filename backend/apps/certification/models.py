@@ -31,6 +31,8 @@ class CertificatePolicy(models.Model):
     weight_quiz = models.PositiveSmallIntegerField(default=1)
     weight_practice = models.PositiveSmallIntegerField(default=1)
     weight_rated = models.PositiveSmallIntegerField(default=1)
+    # Off unless a course chooses it, so adding Debug Lab changes no existing certificate.
+    weight_debug_lab = models.PositiveSmallIntegerField(default=0)
     updated_at = models.DateTimeField(auto_now=True)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
@@ -45,6 +47,7 @@ class CertificatePolicy(models.Model):
             "quiz": self.weight_quiz,
             "practice": self.weight_practice,
             "rated": self.weight_rated,
+            "debug_lab": self.weight_debug_lab,
         }
 
 

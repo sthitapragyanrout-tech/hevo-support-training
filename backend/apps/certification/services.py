@@ -86,7 +86,9 @@ def set_policy(course, data: dict[str, Any], *, by=None) -> tuple[CertificatePol
     weights = data.get("weights")
     if weights is not None:
         if not isinstance(weights, dict) or set(weights) - set(scoring.KINDS):
-            raise CertificateError("Weights are given for quiz, practice and rated work.")
+            raise CertificateError(
+                "Weights are given for quiz, practice, rated and Debug Lab work."
+            )
         for kind, value in weights.items():
             setattr(policy, f"weight_{kind}", _whole(value, "Each weight", 0, 100))
     if not any(policy.weights.values()):

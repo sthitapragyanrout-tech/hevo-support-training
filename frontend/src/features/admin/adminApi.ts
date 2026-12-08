@@ -1,4 +1,9 @@
-import { request, type ProgressCourse, type TrainerSimResult } from '../../lib/api'
+import {
+  request,
+  type DebugLabItem,
+  type ProgressCourse,
+  type TrainerSimResult,
+} from '../../lib/api'
 
 export interface Paged<T> {
   results: T[]
@@ -104,6 +109,8 @@ export interface LearnerActivity {
   max_attempts: number
   /** Mentor-rated simulations only: where the learner's work stands, for a trainer. */
   rated?: RatedOverview | null
+  /** Debug Lab only: what Debug Lab last reported, scores included (staff view). */
+  debug_lab?: DebugLabItem
   /** Practice tickets only: each go, with its score, so a trainer can open the transcript. */
   sim?: {
     best_raw: number | null
@@ -170,8 +177,8 @@ export type CertificationStanding =
       enabled: true
       threshold: number
       score: number | null
-      missing: ('quiz' | 'practice' | 'rated')[]
-      parts?: Record<'quiz' | 'practice' | 'rated', CertificationPart>
+      missing: ('quiz' | 'practice' | 'rated' | 'debug_lab')[]
+      parts?: Partial<Record<'quiz' | 'practice' | 'rated' | 'debug_lab', CertificationPart>>
       eligible: boolean
       certificate: CertificateInfo | null
     }

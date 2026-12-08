@@ -48,11 +48,15 @@ _INTERNAL_RATED = ("last_score",)
 def public(course: dict[str, Any]) -> dict[str, Any]:
     """The learner's copy of a course summary: without the mentor scores, and without the
     per-kind breakdown of the course score (one of its parts is the mentor's average)."""
+    from apps.debug_lab.services import public_item
+
     return {
         **course,
         "rated": [
             {k: v for k, v in r.items() if k not in _INTERNAL_RATED} for r in course["rated"]
         ],
+        # The trainer's Debug Lab scores, only where Debug Lab lets interns see them.
+        "debug_lab": [public_item(d) for d in course.get("debug_lab", [])],
         "certification": {k: v for k, v in course["certification"].items() if k != "parts"},
     }
 
@@ -99,7 +103,10 @@ def _course(user, enrollment: Enrollment) -> dict[str, Any]:
             placed.append((activity, lesson))
     placed.sort(key=lambda pair: (position[pair[1].pk], pair[0].order, pair[0].pk))
 
-    quizzes, practice, rated = [], [], []
+    quizzes, practice, rated, debug_lab = [], [], [], []
+    lab_results = (
+        _debug_lab_results(user) if any(a.activity_type == "debug_lab" for a, _ in placed) else {}
+    )
     ticket_ids = [a.pk for a, _ in placed if a.activity_type == "bot_sim"]
     tries = _tickets(user, ticket_ids)
     notes = _feedback(user, [a.pk for a, _ in placed if a.activity_type == "manual_sim"])
@@ -163,6 +170,18 @@ def _course(user, enrollment: Enrollment) -> dict[str, Any]:
                     "required": activity.is_required,
                 }
             )
+        elif activity.activity_type == "debug_lab":
+            from apps.debug_lab.services import item, key_of
+
+            config = activity.config or {}
+            result = lab_results.get(key_of(config))
+            debug_lab.append(
+                {
+                    **where,
+                    **item(result, config, payload["activities"].get(activity.pk)),
+                    "required": activity.is_required,
+                }
+            )
 
     required_left = sum(1 for lesson in ordered if lesson.required and lesson.id not in completed)
     # Lessons where they have done something (opened a reading, started or submitted a quiz...).
@@ -187,6 +206,7 @@ def _course(user, enrollment: Enrollment) -> dict[str, Any]:
         "quizzes": quizzes,
         "practice": practice,
         "rated": rated,
+        "debug_lab": debug_lab,
     }
     from apps.certification import services as certification
 
@@ -287,3 +307,9 @@ def _feedback(user, activity_ids: list[int]) -> dict[int, dict[str, Any]]:
     ):
         out[activity_id] = {"comment": comment or None, "at": at.isoformat() if at else None}
     return out
+
+
+def _debug_lab_results(user):
+    from apps.debug_lab.services import results_for
+
+    return results_for(user)

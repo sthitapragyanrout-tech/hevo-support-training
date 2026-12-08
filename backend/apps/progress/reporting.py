@@ -382,6 +382,9 @@ def learner_detail(user, *, include_integrity: bool = False) -> dict[str, Any]:
     waiting_marks = set(waiting_reviews)
     sims = sim_rows(user)
     rated = rated_rows(user)
+    from apps.debug_lab import services as debug_lab
+
+    lab_results = debug_lab.results_for(user)
     courses = []
     for version in versions.order_by("course_id", "-version"):
         # Modules a trainer switched off for this learner are not part of their course: they
@@ -435,6 +438,13 @@ def learner_detail(user, *, include_integrity: bool = False) -> dict[str, Any]:
                 "sim": _sim_for(sims, activity),
                 "rated": rated.get(activity.id) if activity.activity_type == "manual_sim" else None,
             }
+            if activity.activity_type == "debug_lab":
+                config = activity.config or {}
+                entry["debug_lab"] = debug_lab.item(
+                    lab_results.get(debug_lab.key_of(config)),
+                    config,
+                    row.state if row else None,
+                )
             if activity.activity_type == "mcq" and quiz.is_scheduled(activity.config):
                 entry["schedule"] = quiz.schedule(activity.config).payload()
                 entry["run"] = runs.status(row)
@@ -708,3 +718,58 @@ def export_rows(course_id: int | None = None, *, include_integrity: bool = False
             "",
             *(_integrity_cells(r) if include_integrity else []),
         ]
+    yield from _debug_lab_export(course_id, include_integrity)
+
+
+def _debug_lab_export(course_id: int | None, include_integrity: bool):
+    """Debug Lab work has no attempts here: one row per enrolled person and Debug Lab activity
+    that Debug Lab has reported on, with the trainer's score over the graded incidents."""
+    from apps.debug_lab.models import DebugLabResult
+    from apps.debug_lab.services import key_of
+
+    found = Activity.objects.filter(activity_type="debug_lab").select_related(
+        "content_node__course_version__root_node", "content_node__course_version__course"
+    )
+    if course_id is not None:
+        found = found.filter(content_node__course_version__course_id=course_id)
+    activities = list(found.order_by("content_node__course_version__course_id", "id"))
+    if not activities:
+        return
+    version_ids = {a.content_node.course_version_id for a in activities}
+    enrolled: dict[int, list] = {}
+    for e in Enrollment.objects.filter(
+        version_id__in=version_ids, state=Enrollment.State.ACTIVE
+    ).select_related("user"):
+        enrolled.setdefault(e.version_id, []).append(e.user)
+    users = {u.pk for people in enrolled.values() for u in people}
+    results = {
+        (r.user_id, r.source, r.part): r for r in DebugLabResult.objects.filter(user_id__in=users)
+    }
+    done = set(
+        ActivityProgress.objects.filter(
+            activity__in=activities, state=ActivityProgress.State.COMPLETED
+        ).values_list("user_id", "activity_id")
+    )
+    for activity in activities:
+        version = activity.content_node.course_version
+        config = activity.config or {}
+        for user in sorted(enrolled.get(version.pk, []), key=lambda u: u.pk):
+            result = results.get((user.pk, *key_of(config)))
+            if result is None:
+                continue
+            score = result.score
+            yield [
+                user.email,
+                display_name(user),
+                user.employee_id or "",
+                _course_title(version),
+                version.version,
+                activity.title,
+                "",
+                "" if score is None else round(score * 100),
+                "Complete" if (user.pk, activity.pk) in done else "In progress",
+                result.snapshot_at.isoformat(),
+                "Debug Lab",
+                "",
+                *([""] * INTEGRITY_COLUMNS if include_integrity else []),
+            ]
