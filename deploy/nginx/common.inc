@@ -7,6 +7,9 @@ location ~ ^/(api|django-admin|healthz)(/|$) {
     proxy_pass http://web:8000;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    # The visitor's address as nginx saw it (replaces anything the browser sent). Django
+    # uses it for lockouts, the Sign-ins page and the audit log.
+    proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-Proto $forwarded_proto;
     proxy_read_timeout 120s;
     proxy_request_buffering off;   # stream big uploads instead of buffering them twice

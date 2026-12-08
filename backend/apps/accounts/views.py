@@ -12,6 +12,7 @@ from rest_framework.views import APIView
 
 from apps.audit import services as audit
 
+from . import signin
 from .models import User
 from .serializers import LoginSerializer, UserSerializer
 
@@ -54,6 +55,11 @@ class LoginView(APIView):
         username = user_obj.username if user_obj else identifier
 
         user = authenticate(request, username=username, password=password)
+        # django-axes flags a locked-out sign-in on the request it is given (this DRF request),
+        # which its middleware never sees: say so here, or the person is told "Invalid
+        # credentials" even with the right password.
+        if getattr(request, "axes_locked_out", False):
+            return Response(signin.lockout_body(), status=signin.LOCKOUT_STATUS)
         if user is None:
             return Response({"detail": "Invalid credentials."}, status=status.HTTP_400_BAD_REQUEST)
         if not user.is_active:

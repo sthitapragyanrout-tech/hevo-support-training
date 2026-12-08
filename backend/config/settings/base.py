@@ -70,6 +70,8 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    # An active person's session keeps going (see apps.accounts.signin).
+    "apps.accounts.signin.KeepSignedInMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "axes.middleware.AxesMiddleware",
@@ -134,6 +136,10 @@ AXES_LOCKOUT_PARAMETERS = [["ip_address", "username"]]
 # not just the live counter that is cleared on success or unlock. This is what
 # the Admin Console's "Failed attempts" screen reads.
 AXES_ENABLE_ACCESS_FAILURE_LOG = True
+# Behind nginx, REMOTE_ADDR is nginx's own address for everyone: use the real one.
+AXES_CLIENT_IP_CALLABLE = "apps.accounts.signin.client_ip"
+# A JSON sentence the sign-in page can show ("Try again in 15 minutes...").
+AXES_LOCKOUT_CALLABLE = "apps.accounts.signin.lockout_response"
 
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
@@ -152,6 +158,8 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # Session cookies, not JWTs, per §11 — same-origin SPA, no cross-domain requirement.
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
+# Two weeks, started again (hourly) while the person uses the site: KeepSignedInMiddleware.
+SESSION_COOKIE_AGE = 60 * 60 * 24 * 14
 CSRF_COOKIE_SAMESITE = "Lax"
 
 REST_FRAMEWORK = {
@@ -161,6 +169,8 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
     ],
+    # Marks "not signed in" errors (`signed_out: true`) so the app can ask to sign in again.
+    "EXCEPTION_HANDLER": "apps.accounts.signin.exception_handler",
     # A player sends a heartbeat every ~15 s (plus a few on pause/seek/leave).
     "DEFAULT_THROTTLE_RATES": {
         "video_watch": "40/min",

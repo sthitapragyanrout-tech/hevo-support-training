@@ -51,6 +51,17 @@ function describeError(body: unknown, fallback: string): string {
   return fallback
 }
 
+const signedOutListeners = new Set<() => void>()
+
+/** Run `listener` whenever the server says a request wasn't signed in: the session ended (or
+ * an admin ended it) while the page was open. Returns a function that stops listening. */
+export function onSignedOut(listener: () => void): () => void {
+  signedOutListeners.add(listener)
+  return () => {
+    signedOutListeners.delete(listener)
+  }
+}
+
 export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase()
   const headers = new Headers(options.headers)
@@ -72,15 +83,17 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
   })
 
   if (!response.ok) {
-    let detail = response.statusText
     let body: unknown = null
     try {
       body = await response.json()
-      detail = describeError(body, detail)
     } catch {
       // no JSON body — fall back to statusText
     }
-    throw new ApiError(response.status, detail, body)
+    if (response.status === 403 && (body as { signed_out?: unknown } | null)?.signed_out === true) {
+      signedOutListeners.forEach((listener) => listener())
+    }
+    const fallback = response.statusText || `The request failed (${response.status}).`
+    throw new ApiError(response.status, describeError(body, fallback), body)
   }
 
   if (response.status === 204) {

@@ -14,6 +14,7 @@ export function LoginPage() {
   const auth = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
+  const signedOut = (location.state as { signedOut?: boolean } | null)?.signedOut === true
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -62,6 +63,12 @@ export function LoginPage() {
           </div>
           <h1>Sign in</h1>
           <p className={styles.sub}>Use your work email or username.</p>
+          {signedOut && !error && (
+            <p role="status" className={styles.notice}>
+              You’ve been signed out. Sign in again to carry on where you left off. Anything already
+              saved, including quiz answers, is kept.
+            </p>
+          )}
 
           <label className={styles.field}>
             Email or username
