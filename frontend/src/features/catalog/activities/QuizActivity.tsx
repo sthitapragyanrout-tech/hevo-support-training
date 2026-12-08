@@ -6,6 +6,8 @@ import {
   type Answer,
   type AttemptResult,
   type QuizRun as QuizRunPayload,
+  type QuizRunState,
+  type RunEnd,
 } from '../../../lib/api'
 import { useAuth } from '../../../lib/auth'
 import { useCourse } from '../courseContext'
@@ -33,6 +35,16 @@ function newPageId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 }
 const TIME_UP = 'Your time ran out, so your answers were submitted.'
+/** How often the screen checks with the server while a scheduled attempt is open: an admin may
+ * have given more time, paused it, or ended it. */
+const STATE_CHECK_MS = 5000
+/** What the learner is told when the attempt they had open ended without them. */
+const END_TEXT: Record<RunEnd, string> = {
+  submitted: 'Your attempt was submitted.',
+  time_up: TIME_UP,
+  ended: 'An administrator ended your attempt and submitted the answers you had saved.',
+  withdrawn: 'An administrator withdrew your attempt. It doesn’t count as a try.',
+}
 
 /** Take the quiz one question at a time; the server judges it. Passing
  * completes the activity. Using every attempt without a pass finishes it too —
@@ -105,6 +117,8 @@ export function QuizActivity({ activity }: RendererProps) {
   const canRetake =
     scheduled && unlockedUntil !== null && unlockedUntil > clock && !passed && !pending
   const [timer, setTimer] = useState<{ deadline: number | null; offset: number } | null>(null)
+  // An admin paused the open attempt: the questions are hidden and nothing is saved until resumed.
+  const [paused, setPaused] = useState(false)
 
   // Unsent answers to an ordinary quiz are kept in this browser (per person and quiz), so a
   // reload doesn't lose them. A scheduled quiz keeps them on the server instead.
@@ -112,7 +126,7 @@ export function QuizActivity({ activity }: RendererProps) {
   // Read on every render (a small local read); bumping this after a save or clear re-renders.
   const [, setDraftEdits] = useState(0)
   const hasDraft = key ? loadDraft(key, treeQuestions.length) !== null : false
-  const latest = useRef({ picks, away: undefined as AwayState | undefined, view })
+  const latest = useRef({ picks, away: undefined as AwayState | undefined, view, paused })
   const persist = useCallback(() => {
     if (!key || view !== 'run') return
     const { picks: answers, away: record } = latest.current
@@ -131,7 +145,8 @@ export function QuizActivity({ activity }: RendererProps) {
     [],
   )
   const away = useAwayCounter(
-    view === 'run' && examAttempt,
+    // Time paused by an admin isn't time away.
+    view === 'run' && examAttempt && !paused,
     () => onScreen.current + 1,
     (record) => {
       latest.current.away = record
@@ -142,12 +157,47 @@ export function QuizActivity({ activity }: RendererProps) {
     },
   )
 
-  const timeUp = useCallback(() => {
-    setTimer(null)
-    setView('closed')
-    setProblem(TIME_UP)
-    void progress.refresh()
-  }, [progress])
+  /** The open attempt is over without this screen submitting it: say how. */
+  const finishRun = useCallback(
+    (how: RunEnd | undefined) => {
+      if (queuedSave.current !== null) window.clearTimeout(queuedSave.current)
+      queuedSave.current = null
+      setTimer(null)
+      setPaused(false)
+      setView('closed')
+      setProblem(how ? END_TEXT[how] : TIME_UP)
+      void progress.refresh()
+    },
+    [progress],
+  )
+  const timeUp = useCallback(() => finishRun('time_up'), [finishRun])
+
+  /** Bring the screen in line with the server: the deadline as it is now (an admin may have
+   * given more time), paused or not, or over. */
+  const applyState = useCallback(
+    (s: QuizRunState) => {
+      if (s.state === 'none') return finishRun(s.last_end?.how)
+      if (s.state === 'paused') setStartStep(onScreen.current)
+      setPaused(s.state === 'paused')
+      const next = s.deadline ? Date.parse(s.deadline) : null
+      const offset = Date.parse(s.server_now) - Date.now()
+      setTimer((t) => (t && t.deadline === next ? t : { deadline: next, offset }))
+    },
+    [finishRun],
+  )
+  const checkState = useCallback(
+    () =>
+      progressApi
+        .runState(activity.id)
+        .then(applyState)
+        .catch(() => undefined), // offline for a moment: the next check, or the server, decides
+    [activity.id, applyState],
+  )
+  useEffect(() => {
+    if (!scheduled || view !== 'run' || !canRecord) return
+    const id = window.setInterval(() => void checkState(), STATE_CHECK_MS)
+    return () => window.clearInterval(id)
+  }, [scheduled, view, canRecord, checkState])
 
   /** What goes with a save or submit about leaving the quiz (exam mode only). */
   function sessionNow() {
@@ -159,10 +209,13 @@ export function QuizActivity({ activity }: RendererProps) {
    * and sent once at the end of the gap, with whatever is latest by then. */
   const sendNow = useRef<() => void>(() => {})
   sendNow.current = () => {
-    if (!scheduled || latest.current.view !== 'run' || !canRecord) return
+    if (!scheduled || latest.current.view !== 'run' || !canRecord || latest.current.paused) return
     lastSave.current = Date.now()
     progressApi.saveRun(activity.id, latest.current.picks, sessionNow()).catch((err) => {
-      if (err instanceof ApiError && err.status === 409) timeUp()
+      if (!(err instanceof ApiError)) return
+      if (err.status === 409) timeUp()
+      else if (err.status === 423) setPaused(true)
+      else if (err.status === 404) void checkState() // ended or withdrawn by an admin
     })
   }
   saveToServer.current = () => {
@@ -178,11 +231,12 @@ export function QuizActivity({ activity }: RendererProps) {
   useEffect(() => {
     latest.current.picks = picks
     latest.current.view = view
+    latest.current.paused = paused
     persist()
     if (!scheduled || view !== 'run') return
     const id = window.setTimeout(() => saveToServer.current(), AUTOSAVE_MS)
     return () => window.clearTimeout(id)
-  }, [picks, persist, scheduled, view])
+  }, [picks, persist, scheduled, view, paused])
 
   function forgetDraft() {
     if (key) clearDraft(key)
@@ -277,6 +331,7 @@ export function QuizActivity({ activity }: RendererProps) {
         deadline: run.deadline ? Date.parse(run.deadline) : null,
         offset: Date.parse(run.server_now) - Date.now(),
       })
+      setPaused(Boolean(run.paused_at))
       if (examAttempt) away.reset()
       // A new opening: the server keeps what the earlier ones reported.
       page.current = newPageId()
@@ -290,13 +345,26 @@ export function QuizActivity({ activity }: RendererProps) {
     }
   }
 
-  async function submit() {
+  /** The countdown reached zero. Ask the server first: an admin may have given more time or
+   * paused it (then carry on), or ended it. Only a deadline that has really passed submits. */
+  async function timeIsUp() {
+    try {
+      const s = await progressApi.runState(activity.id)
+      const later = s.deadline !== null && Date.parse(s.deadline) > Date.parse(s.server_now)
+      if (s.state !== 'running' || later) return applyState(s)
+    } catch {
+      // Can't check: send it; the server refuses it if the time isn't up.
+    }
+    await submit(true)
+  }
+
+  async function submit(auto = false) {
     setBusy(true)
     setProblem(null)
     try {
       if (queuedSave.current !== null) window.clearTimeout(queuedSave.current)
       queuedSave.current = null
-      const outcome = await progress.submitAttempt(activity.id, picks, sessionNow())
+      const outcome = await progress.submitAttempt(activity.id, picks, sessionNow(), auto)
       if (outcome.questions) setRunQuestions(parseQuestions({ questions: outcome.questions }))
       setResult(outcome)
       forgetDraft()
@@ -304,7 +372,21 @@ export function QuizActivity({ activity }: RendererProps) {
       setView('results')
       if (scheduled) void progress.refresh()
     } catch (err) {
+      const body = (err instanceof ApiError ? err.body : null) as Record<string, unknown> | null
+      if (body?.not_due === true && typeof body.deadline === 'string') {
+        // More time was given: carry on with the deadline as it is now.
+        const serverNow = typeof body.server_now === 'string' ? Date.parse(body.server_now) : Date.now()
+        setTimer({ deadline: Date.parse(body.deadline), offset: serverNow - Date.now() })
+        return
+      }
+      if (body?.paused === true) {
+        setStartStep(onScreen.current)
+        setPaused(true)
+        return
+      }
       setProblem(err instanceof Error ? err.message : 'Something went wrong. Please try again.')
+      // Ended or withdrawn by an admin meanwhile: say so plainly.
+      if (scheduled && err instanceof ApiError && err.status === 409) void checkState()
     } finally {
       setBusy(false)
     }
@@ -345,7 +427,14 @@ export function QuizActivity({ activity }: RendererProps) {
   }
 
   const panel =
-    view === 'run' ? (
+    view === 'run' && paused ? (
+      <div role="status" className={styles.pausedNote}>
+        <p>
+          <strong>Paused by an administrator.</strong> Your answers so far are saved.
+        </p>
+        <p>The quiz carries on, with the time you had left, as soon as it’s resumed.</p>
+      </div>
+    ) : view === 'run' ? (
       <QuizRun
         activityId={activity.id}
         questions={questions}
@@ -366,7 +455,7 @@ export function QuizActivity({ activity }: RendererProps) {
         }}
         timed={
           scheduled && timer
-            ? { deadline: timer.deadline, offset: timer.offset, onTimeUp: () => void submit() }
+            ? { deadline: timer.deadline, offset: timer.offset, onTimeUp: () => void timeIsUp() }
             : undefined
         }
       />
@@ -462,6 +551,9 @@ export function QuizActivity({ activity }: RendererProps) {
             >
               Reset attempts
             </button>
+          )}
+          {scheduled && runInfo?.withdrawn && !inProgress && (
+            <span className={styles.none}>Your last attempt was withdrawn and didn’t count</span>
           )}
           {status && <span className={styles.none}>{status}</span>}
           {action && (

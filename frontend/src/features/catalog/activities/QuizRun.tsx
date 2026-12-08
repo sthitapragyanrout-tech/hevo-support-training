@@ -196,7 +196,8 @@ export function QuizRun({
 }
 
 /** Time left on a scheduled attempt. Says so out loud at 5 minutes and at 1 minute, and calls
- * `onTimeUp` once when it reaches zero (the server finalises it anyway if this tab is gone). */
+ * `onTimeUp` once when it reaches zero, again only if the deadline moves (the server finalises it
+ * anyway if this tab is gone). */
 function Countdown({
   deadline,
   offset,
@@ -214,6 +215,8 @@ function Countdown({
     timeUp.current = onTimeUp
   })
   useEffect(() => {
+    // A new deadline (more time given) arms it again.
+    fired.current = false
     const tick = () => {
       const remaining = deadline - (Date.now() + offset)
       setMs(remaining)

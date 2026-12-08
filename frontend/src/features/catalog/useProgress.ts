@@ -52,7 +52,12 @@ export interface Progress {
   completeActivity: (id: number) => Promise<void>
   uncompleteActivity: (id: number) => Promise<void>
   /** Judged by the server; resolves with the result, rejects with a readable message. */
-  submitAttempt: (id: number, answers: Answer[], session?: AttemptSession) => Promise<AttemptResult>
+  submitAttempt: (
+    id: number,
+    answers: Answer[],
+    session?: AttemptSession,
+    auto?: boolean,
+  ) => Promise<AttemptResult>
   /** Forget the learner's tries so the activity can be taken again. */
   resetAttempts: (id: number) => Promise<void>
   /** Send a player heartbeat. The server alone decides what counts, and when a
@@ -237,9 +242,9 @@ export function useProgress(versionId: number | null, enabled = true): Progress 
         attempt(setActivity(id, 'started'), () => progressApi.uncompleteActivity(id), {
           reconcile: true,
         }),
-      submitAttempt: async (id, answers, session) => {
+      submitAttempt: async (id, answers, session, auto) => {
         // No optimistic guess: the server decides whether this passed.
-        const result = await progressApi.submitAttempt(id, answers, session)
+        const result = await progressApi.submitAttempt(id, answers, session, auto)
         setState((s) => {
           const before = s.attempts[id]
           // Written answers still to be marked: a try is taken, but there is no score yet.

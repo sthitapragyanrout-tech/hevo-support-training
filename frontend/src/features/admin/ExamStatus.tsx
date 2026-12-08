@@ -15,12 +15,18 @@ export function ExamStatus({ activity }: { activity: LearnerActivity }) {
   if (!activity.schedule) return null
   const run = activity.run ?? null
   const line = run?.in_progress
-    ? run.deadline
-      ? `Taking it now · time ends ${at(run.deadline)}`
-      : 'Taking it now'
+    ? run.paused_at
+      ? `Paused since ${at(run.paused_at)}`
+      : run.deadline
+        ? `Taking it now · time ends ${at(run.deadline)}`
+        : 'Taking it now'
     : run?.unlocked_until && Date.parse(run.unlocked_until) > drawnAt
       ? `May start until ${at(run.unlocked_until)}`
-      : null
+      : run?.last_end?.how === 'withdrawn'
+        ? `Last attempt withdrawn ${at(run.last_end.at)}`
+        : run?.last_end?.how === 'ended'
+          ? `Last attempt ended by an administrator ${at(run.last_end.at)}`
+          : null
   return (
     <p className={styles.sub}>
       {line && <>{line} · </>}

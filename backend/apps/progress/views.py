@@ -22,7 +22,7 @@ class ProgressView(APIView):
         if isinstance(exc, services.LessonBlocked):
             return Response({"detail": exc.message, "pending": exc.pending}, status=exc.status_code)
         if isinstance(exc, services.ProgressError):
-            return Response({"detail": exc.message}, status=exc.status_code)
+            return Response({"detail": exc.message, **exc.extra}, status=exc.status_code)
         return super().handle_exception(exc)
 
 
@@ -70,6 +70,14 @@ class ActivityRunView(ProgressView):
         )
 
 
+class ActivityRunStateView(ProgressView):
+    """GET: is the open attempt still running (and its deadline now), paused, or over (and how)?
+    Checked every few seconds by the learner's screen; it doesn't count as reopening the quiz."""
+
+    def get(self, request: Request, pk: int) -> Response:
+        return Response(services.run_state(request.user, pk))
+
+
 class ActivityCompleteView(ProgressView):
     def post(self, request: Request, pk: int) -> Response:
         return Response({"state": services.complete_activity(request.user, pk)})
@@ -82,7 +90,11 @@ class ActivityAttemptView(ProgressView):
     def post(self, request: Request, pk: int) -> Response:
         body = request.data if isinstance(request.data, dict) else {}
         outcome = services.submit_attempt(
-            request.user, pk, body.get("answers"), session=body.get("session")
+            request.user,
+            pk,
+            body.get("answers"),
+            session=body.get("session"),
+            auto=body.get("auto") is True,
         )
         return Response(outcome, status=status.HTTP_201_CREATED)
 

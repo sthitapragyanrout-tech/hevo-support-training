@@ -44,6 +44,12 @@ class ActivityProgress(models.Model):
     run_saved_at = models.DateTimeField(null=True, blank=True)
     # An admin let this learner start a scheduled quiz outside its window, until this time.
     unlocked_until = models.DateTimeField(null=True, blank=True)
+    # An admin paused the attempt in progress at this time: the clock is stopped and the learner
+    # can't answer until it is resumed (which moves the deadline on by the time paused).
+    run_paused_at = models.DateTimeField(null=True, blank=True)
+    # How the last attempt ended, so the learner's screen (and a later visit) can say so:
+    # {"how": "submitted" | "time_up" | "ended" | "withdrawn", "at"}. Cleared on the next start.
+    run_last_end = models.JSONField(null=True, blank=True)
 
     class Meta:
         constraints = [
@@ -83,8 +89,8 @@ class ActivityAttempt(models.Model):
     # A scheduled quiz's attempt: how many times the learner reopened it while it was running (a
     # page reload, another device, or closing and continuing). Null for other attempts.
     reopen_count = models.PositiveIntegerField(null=True, blank=True)
-    # A scheduled quiz's attempt: when it started, and how it ended ("learner" submitted it, or
-    # "time_up" when the deadline passed). Blank for other attempts.
+    # A scheduled quiz's attempt: when it started, and how it ended ("learner" submitted it,
+    # "time_up" when the deadline passed, or "admin" ended it). Blank for other attempts.
     started_at = models.DateTimeField(null=True, blank=True)
     ended_by = models.CharField(max_length=10, blank=True)
     # A scheduled quiz's result is held from the learner until an admin publishes it

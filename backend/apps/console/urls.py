@@ -31,6 +31,20 @@ urlpatterns = [
         results.ExtendQuizView.as_view(),
         name="quiz-extend",
     ),
+    *[
+        path(
+            f"results/learners/<int:user_id>/activities/<int:activity_id>/{segment}/",
+            view.as_view(),
+            name=f"quiz-{segment}",
+        )
+        for segment, view in (
+            ("pause", results.PauseQuizView),
+            ("resume", results.ResumeQuizView),
+            ("reset-time", results.ResetTimeQuizView),
+            ("end", results.EndQuizView),
+            ("withdraw", results.WithdrawQuizView),
+        )
+    ],
     path("results/quizzes/", results.QuizListView.as_view(), name="quizzes"),
     path("results/quizzes/<int:activity_id>/", results.QuizDetailView.as_view(), name="quiz"),
     path(

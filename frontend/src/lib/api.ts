@@ -21,10 +21,13 @@ interface SessionResponse {
 
 export class ApiError extends Error {
   status: number
+  /** The response body, for the few callers that need more than the message. */
+  body: unknown
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, body: unknown = null) {
     super(message)
     this.status = status
+    this.body = body
     this.name = 'ApiError'
   }
 }
@@ -70,12 +73,14 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
 
   if (!response.ok) {
     let detail = response.statusText
+    let body: unknown = null
     try {
-      detail = describeError(await response.json(), detail)
+      body = await response.json()
+      detail = describeError(body, detail)
     } catch {
       // no JSON body — fall back to statusText
     }
-    throw new ApiError(response.status, detail)
+    throw new ApiError(response.status, detail, body)
   }
 
   if (response.status === 204) {
@@ -203,6 +208,22 @@ export interface QuizRunSummary {
   in_progress: boolean
   deadline: string | null
   unlocked_until: string | null
+  /** An administrator paused the attempt in progress. */
+  paused?: boolean
+  /** An administrator withdrew the last attempt (it didn't count); until they start again. */
+  withdrawn?: boolean
+}
+
+/** How a scheduled quiz's last attempt ended, as the learner is told. */
+export type RunEnd = 'submitted' | 'time_up' | 'ended' | 'withdrawn'
+
+/** What the learner's screen checks every few seconds while an attempt is open. */
+export interface QuizRunState {
+  state: 'running' | 'paused' | 'none'
+  deadline: string | null
+  paused_at: string | null
+  server_now: string
+  last_end: { how: RunEnd; at: string } | null
 }
 
 /** An attempt in progress at a scheduled quiz: the questions are handed out only here. */
@@ -214,6 +235,8 @@ export interface QuizRun {
   server_now: string
   questions: Record<string, unknown>[]
   answers: Answer[]
+  /** An administrator paused it: no answering until it is resumed. */
+  paused_at?: string | null
 }
 
 export type RatedStatus =
@@ -528,14 +551,18 @@ export const progressApi = {
     request<{ state: ActivityState | null }>(progress(`activities/${id}/complete/`), {
       method: 'DELETE',
     }),
-  submitAttempt: (id: number, answers: Answer[], session?: AttemptSession) =>
+  /** `auto`: a scheduled quiz's countdown reached zero. The server refuses it (409, `not_due`,
+   * with the deadline) if an admin has given more time since. */
+  submitAttempt: (id: number, answers: Answer[], session?: AttemptSession, auto = false) =>
     request<AttemptResult>(progress(`activities/${id}/attempts/`), {
       method: 'POST',
-      body: JSON.stringify(session ? { answers, session } : { answers }),
+      body: JSON.stringify({ answers, ...(session ? { session } : {}), ...(auto ? { auto } : {}) }),
     }),
   attempts: (id: number) => request<AttemptReport>(progress(`activities/${id}/attempts/`)),
   /** A scheduled quiz's attempt in progress (any device). */
   run: (id: number) => request<QuizRun>(progress(`activities/${id}/run/`)),
+  /** Is the open attempt still running, paused, or over (and how)? Not a reopen. */
+  runState: (id: number) => request<QuizRunState>(progress(`activities/${id}/run/state/`)),
   saveRun: (id: number, answers: Answer[], session?: AttemptSession) =>
     request<{ saved_at: string; deadline: string | null }>(progress(`activities/${id}/run/`), {
       method: 'PUT',

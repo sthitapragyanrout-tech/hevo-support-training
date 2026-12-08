@@ -41,6 +41,12 @@ export function typeLabel(type: string): string {
 const ACTION_WORDS: Record<string, string> = {
   'quiz.unlock': 'Let a learner start a quiz',
   'quiz.extend': 'Gave a learner more quiz time',
+  'quiz.pause': 'Paused a learner’s quiz',
+  'quiz.resume': 'Resumed a learner’s quiz',
+  'quiz.reset_time': 'Reset a learner’s quiz time',
+  'quiz.end': 'Ended a learner’s quiz and submitted it',
+  'quiz.withdraw': 'Withdrew a learner’s quiz attempt',
+  'quiz.schedule': 'Changed a quiz’s exam schedule',
   'quiz.time_up': 'Quiz submitted when time ran out',
   'quiz.publish_results': 'Published quiz results',
 }

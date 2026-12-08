@@ -152,6 +152,51 @@ class ExtendQuizView(_QuizOverrideView):
         return runs.extend(learner, activity, body.get("minutes"))
 
 
+class PauseQuizView(_QuizOverrideView):
+    """Stop the clock on one learner's attempt in progress."""
+
+    action = "quiz.pause"
+
+    def apply(self, learner, activity, body) -> dict:
+        return runs.pause_run(learner, activity)
+
+
+class ResumeQuizView(_QuizOverrideView):
+    """Restart a paused attempt; the time paused is given back."""
+
+    action = "quiz.resume"
+
+    def apply(self, learner, activity, body) -> dict:
+        return runs.resume_run(learner, activity)
+
+
+class ResetTimeQuizView(_QuizOverrideView):
+    """Give an attempt in progress the quiz's full time limit again."""
+
+    action = "quiz.reset_time"
+
+    def apply(self, learner, activity, body) -> dict:
+        return runs.reset_run_time(learner, activity)
+
+
+class EndQuizView(_QuizOverrideView):
+    """Submit one learner's attempt now, from their saved answers."""
+
+    action = "quiz.end"
+
+    def apply(self, learner, activity, body) -> dict:
+        return runs.end_run(learner, activity)
+
+
+class WithdrawQuizView(_QuizOverrideView):
+    """Throw one learner's attempt away: not scored, not counted as a try."""
+
+    action = "quiz.withdraw"
+
+    def apply(self, learner, activity, body) -> dict:
+        return runs.withdraw_run(learner, activity)
+
+
 class DashboardView(ConsoleView):
     """One row per active enrollment, sortable by progress, quiz score, course score, ...
     `?export=csv` downloads the same rows (logged, like every export)."""

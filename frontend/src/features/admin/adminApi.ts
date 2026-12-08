@@ -72,6 +72,10 @@ export interface QuizRunStatus {
   deadline: string | null
   saved_at: string | null
   unlocked_until: string | null
+  /** Paused by an admin since then (an attempt in progress only). */
+  paused_at?: string | null
+  /** How their last attempt ended (none in progress). */
+  last_end?: { how: 'submitted' | 'time_up' | 'ended' | 'withdrawn'; at: string } | null
 }
 
 export type ActivityStatus = 'not_started' | 'started' | 'completed' | 'exhausted'
@@ -996,6 +1000,9 @@ export interface MovePreview {
   left_lessons?: { id: number; title: string }[]
 }
 
+const examAction = (learnerId: number, activityId: number, action: string) =>
+  admin(`results/learners/${learnerId}/activities/${activityId}/${action}/`)
+
 const send = (method: string, body?: unknown): RequestInit => ({
   method,
   body: body === undefined ? undefined : JSON.stringify(body),
@@ -1027,6 +1034,23 @@ export const adminApi = {
     request<{ deadline: [string, string]; minutes: number }>(
       admin(`results/learners/${learnerId}/activities/${activityId}/extend/`),
       send('POST', { minutes }),
+    ),
+  /** Live control of one learner's attempt in progress (each audited). */
+  pauseQuiz: (learnerId: number, activityId: number) =>
+    request<{ paused_at: string }>(examAction(learnerId, activityId, 'pause'), send('POST')),
+  resumeQuiz: (learnerId: number, activityId: number) =>
+    request<{ paused_seconds: number }>(examAction(learnerId, activityId, 'resume'), send('POST')),
+  resetQuizTime: (learnerId: number, activityId: number) =>
+    request<{ deadline: [string | null, string] }>(
+      examAction(learnerId, activityId, 'reset-time'),
+      send('POST'),
+    ),
+  endQuiz: (learnerId: number, activityId: number) =>
+    request<{ answered: number }>(examAction(learnerId, activityId, 'end'), send('POST')),
+  withdrawQuiz: (learnerId: number, activityId: number) =>
+    request<{ answers_discarded: number }>(
+      examAction(learnerId, activityId, 'withdraw'),
+      send('POST'),
     ),
   quizzes: (q: Query) => request<Paged<QuizRow>>(admin('results/quizzes/', q)),
   quiz: (id: number | string) => request<QuizDetail>(admin(`results/quizzes/${id}/`)),

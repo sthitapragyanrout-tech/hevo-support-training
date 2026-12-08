@@ -10,6 +10,11 @@ urlpatterns = [
     path("activities/<int:pk>/start/", views.ActivityStartView.as_view(), name="activity-start"),
     path("activities/<int:pk>/run/", views.ActivityRunView.as_view(), name="activity-run"),
     path(
+        "activities/<int:pk>/run/state/",
+        views.ActivityRunStateView.as_view(),
+        name="activity-run-state",
+    ),
+    path(
         "activities/<int:pk>/complete/",
         views.ActivityCompleteView.as_view(),
         name="activity-complete",

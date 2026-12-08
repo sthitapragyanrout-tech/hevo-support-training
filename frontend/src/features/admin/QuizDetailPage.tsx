@@ -7,6 +7,7 @@ import { useCan } from '../../lib/capabilities'
 import { CAN } from '../../lib/capabilityKeys'
 import { AdminPage } from './AdminPage'
 import { ExamActionDialog } from './ExamActionDialog'
+import { ExamControlDialog, type ExamControl } from './ExamControlDialog'
 import { ExamSchedulePanel } from './ExamSchedulePanel'
 import { examActions, examStatusText } from './examText'
 import { ReleasePanel } from './ReleasePanel'
@@ -16,8 +17,9 @@ import { useQuery } from './useQuery'
 import styles from './results.module.css'
 
 /** One quiz's results. For a scheduled quiz this is the one page an admin runs the exam from:
- * everyone who can take it, where each stands in plain words, the two actions an admin may need
- * (let someone start, or give them more time), and publishing the results. */
+ * everyone who can take it, where each stands in plain words, what an admin may do for one learner
+ * (let them start or retake; while they take it: more time, pause or resume, the full time again,
+ * or stop), the exam schedule, and publishing the results. */
 export function QuizDetailPage() {
   const { activityId = '' } = useParams()
   const canManageExams = useCan(CAN.manageExams)
@@ -30,6 +32,9 @@ export function QuizDetailPage() {
     kind: 'unlock' | 'retake' | 'addTime'
     row: QuizLearnerRow
   } | null>(null)
+  const [controlling, setControlling] = useState<{ kind: ExamControl; row: QuizLearnerRow } | null>(
+    null,
+  )
   const [message, setMessage] = useState<string | null>(null)
   // When the page was loaded; it reloads after every change, so this stays current enough.
   const [loadedAt, setLoadedAt] = useState(() => Date.now())
@@ -45,6 +50,7 @@ export function QuizDetailPage() {
   }
 
   const scheduled = Boolean(data.release)
+  const timeLimit = data.schedule?.time_limit_minutes ?? null
   const columns: Column<QuizLearnerRow>[] = [
     {
       key: 'learner',
@@ -116,7 +122,16 @@ export function QuizDetailPage() {
       key: 'actions',
       header: 'Actions',
       render: (l) => {
-        const can = examActions(l)
+        const can = examActions(l, timeLimit !== null)
+        const control = (kind: ExamControl, label: string) => (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => setControlling({ kind, row: l })}
+          >
+            {label}
+          </button>
+        )
         return (
           <span className={styles.rowActions}>
             {can.unlock && (
@@ -146,6 +161,10 @@ export function QuizDetailPage() {
                 Add time…
               </button>
             )}
+            {can.pause && control('pause', 'Pause…')}
+            {can.resume && control('resume', 'Resume…')}
+            {can.resetTime && control('resetTime', 'Reset time…')}
+            {can.stop && control('stop', 'Stop…')}
           </span>
         )
       },
@@ -200,6 +219,22 @@ export function QuizDetailPage() {
           scheduled ? 'Nobody is enrolled on this quiz yet.' : 'Nobody has tried this quiz yet.'
         }
       />
+      {controlling && (
+        <ExamControlDialog
+          kind={controlling.kind}
+          learnerId={controlling.row.user_id}
+          learnerName={controlling.row.name}
+          quizId={data.id}
+          timeLimit={timeLimit}
+          onClose={() => setControlling(null)}
+          onDone={(text) => {
+            setControlling(null)
+            setMessage(text)
+            setLoadedAt(Date.now())
+            reload()
+          }}
+        />
+      )}
       {acting && (
         <ExamActionDialog
           kind={acting.kind}

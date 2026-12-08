@@ -39,6 +39,8 @@ from .models import ActivityAttempt, ActivityProgress, LessonCompletion
 
 class ProgressError(Exception):
     status_code = 400
+    # More for the response body, beside `detail` (e.g. the deadline for `NotDue`).
+    extra: dict = {}
 
     def __init__(self, message: str):
         super().__init__(message)
@@ -61,6 +63,31 @@ class AttemptNotAllowed(ProgressError):
     """Already passed, or out of attempts."""
 
     status_code = 409
+
+
+class Paused(ProgressError):
+    """An admin paused the attempt: nothing can be saved or submitted until it is resumed."""
+
+    status_code = 423
+
+    def __init__(self):
+        super().__init__("An administrator has paused your attempt. Your answers so far are saved.")
+        self.extra = {"paused": True}
+
+
+class NotDue(ProgressError):
+    """The browser's countdown reached zero but the deadline kept on the server hasn't (an admin
+    gave more time): the attempt carries on, with the deadline as it is now."""
+
+    status_code = 409
+
+    def __init__(self, deadline, now):
+        super().__init__("You have more time.")
+        self.extra = {
+            "not_due": True,
+            "deadline": deadline.isoformat(),
+            "server_now": now.isoformat(),
+        }
 
 
 class ResetNotAllowed(ProgressError):
@@ -235,6 +262,17 @@ def autosave_run(user, activity_id: int, answers, session) -> dict:
 
     activity = _scheduled(activity_id, user)
     return runs.autosave(user, activity, answers, session)
+
+
+def run_state(user, activity_id: int) -> dict:
+    """The open attempt's state for the learner's screen to check (see `runs.state`). A run whose
+    time ran out is submitted first, so the answer is up to date."""
+    from . import runs
+
+    activity = _scheduled(activity_id, user)
+    runs._finalize_if_expired(user, activity)
+    row = ActivityProgress.objects.filter(user=user, activity=activity).first()
+    return runs.state(row, timezone.now())
 
 
 def _scheduled(activity_id: int, user) -> Activity:
@@ -434,7 +472,7 @@ def _end_run(row: ActivityProgress) -> None:
 
 
 @transaction.atomic
-def submit_attempt(user, activity_id: int, raw_answers, session=None) -> dict:
+def submit_attempt(user, activity_id: int, raw_answers, session=None, *, auto=False) -> dict:
     """Judge and record one try at a scored activity. The progress row is
     locked first, so two quick submits can't both take the last attempt or
     skip a number. A pass completes the activity (permanently). `session` is the
@@ -461,7 +499,7 @@ def submit_attempt(user, activity_id: int, raw_answers, session=None) -> dict:
         # are allowed, and a late submit is finalised from the last autosave (see `runs`).
         from . import runs
 
-        runs.submit(row, activity, raw_answers, session, now)
+        runs.submit(row, activity, raw_answers, session, now, auto=auto)
         return _held_submitted(user, activity)
     integrity = exam_integrity(row, activity, session) if activity.activity_type == "mcq" else None
 
@@ -938,7 +976,10 @@ def course_progress(user, version_id: int) -> dict:
     # A scheduled quiz whose time ran out while nobody was looking is submitted first, so what
     # follows is up to date even if the background job hasn't run yet (no extra query otherwise).
     now = timezone.now()
-    if any(r[3] is not None and r[2] is not None and now > r[3] + runs.GRACE for r in rows):
+    if any(
+        r[3] is not None and r[2] is not None and r[5] is None and now > r[3] + runs.GRACE
+        for r in rows
+    ):
         runs.finalize_expired(user=user, now=now)
         rows = _progress_rows(user, version)
     attempts = _without(_attempt_summaries(user, version), hidden_activities)
@@ -952,14 +993,18 @@ def course_progress(user, version_id: int) -> dict:
     }
     # Scheduled quizzes: an attempt in progress (its deadline) and any unlock, so the page can
     # offer Continue and say until when they may start. Never the answers or questions.
+    # An attempt an admin withdrew is said so until the learner starts again.
     quiz_runs = {
         activity_id: {
             "in_progress": started is not None,
             "deadline": deadline.isoformat() if started is not None and deadline else None,
             "unlocked_until": unlocked.isoformat() if unlocked else None,
+            "paused": started is not None and paused_at is not None,
+            "withdrawn": started is None and _withdrawn(ended),
         }
-        for activity_id, _state, started, deadline, unlocked in rows
-        if (started is not None or unlocked is not None) and activity_id not in hidden_activities
+        for activity_id, _state, started, deadline, unlocked, paused_at, ended in rows
+        if (started is not None or unlocked is not None or _withdrawn(ended))
+        and activity_id not in hidden_activities
     }
     ordered = _lessons_in_order(version, disabled)
     # A lesson awaiting a rating has opened what follows it, but isn't complete.
@@ -988,12 +1033,25 @@ def course_progress(user, version_id: int) -> dict:
     }
 
 
+def _withdrawn(ended) -> bool:
+    return isinstance(ended, dict) and ended.get("how") == "withdrawn"
+
+
 def _progress_rows(user, version: CourseVersion) -> list[tuple]:
-    """(activity id, state, run started, run deadline, unlocked until) — one query."""
+    """(activity id, state, run started, run deadline, unlocked until, run paused at, how the
+    last run ended) — one query."""
     return list(
         ActivityProgress.objects.filter(
             user=user, activity__content_node__course_version=version
-        ).values_list("activity_id", "state", "run_started_at", "run_deadline", "unlocked_until")
+        ).values_list(
+            "activity_id",
+            "state",
+            "run_started_at",
+            "run_deadline",
+            "unlocked_until",
+            "run_paused_at",
+            "run_last_end",
+        )
     )
 
 
