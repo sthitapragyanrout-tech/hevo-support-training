@@ -52,6 +52,8 @@ export function QuizDetailPage() {
   }
 
   const scheduled = Boolean(data.release)
+  // Learners on older versions of the course take that version's copy of the quiz; all are listed.
+  const spread = (data.versions?.length ?? 0) > 1
   const timeLimit = data.schedule?.time_limit_minutes ?? null
   const columns: Column<QuizLearnerRow>[] = [
     {
@@ -61,6 +63,9 @@ export function QuizDetailPage() {
         <span className={styles.person}>
           <strong>{l.name}</strong>
           {l.name !== l.email && <span className={styles.sub}>{l.email}</span>}
+          {spread && l.version !== undefined && (
+            <span className={styles.sub}>Course version {l.version}</span>
+          )}
         </span>
       ),
     },
@@ -165,7 +170,7 @@ export function QuizDetailPage() {
     <AdminPage
       eyebrow="Results · Quizzes"
       title={data.title}
-      hint={`${data.course} · ${data.lesson}`}
+      hint={`${data.course} · ${data.lesson}${spread ? ` · learners on ${data.versions?.length} versions of the course` : ''}`}
       actions={
         <Link to="/admin/results/quizzes" className="btn">
           All quizzes
@@ -203,7 +208,7 @@ export function QuizDetailPage() {
         label={scheduled ? `Learners for ${data.title}` : `Learners who tried ${data.title}`}
         columns={columns}
         rows={data.learners}
-        rowKey={(l) => l.user_id}
+        rowKey={(l) => `${l.activity_id ?? data.id}-${l.user_id}`}
         rowHref={(l) => `/admin/results/learners/${l.user_id}`}
         empty={
           scheduled ? 'Nobody is enrolled on this quiz yet.' : 'Nobody has tried this quiz yet.'
@@ -214,7 +219,7 @@ export function QuizDetailPage() {
           kind={controlling.kind}
           learnerId={controlling.row.user_id}
           learnerName={controlling.row.name}
-          quizId={data.id}
+          quizId={controlling.row.activity_id ?? data.id}
           timeLimit={timeLimit}
           onClose={() => setControlling(null)}
           onDone={(text) => {
@@ -230,7 +235,7 @@ export function QuizDetailPage() {
           kind={acting.kind}
           learnerId={acting.row.user_id}
           learnerName={acting.row.name}
-          quizId={data.id}
+          quizId={acting.row.activity_id ?? data.id}
           onClose={() => setActing(null)}
           onDone={(text) => {
             setActing(null)

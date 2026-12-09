@@ -251,6 +251,8 @@ export interface QuizRow {
   course: string
   course_id: number
   version: number
+  /** How many live course versions this quiz's learners are spread over. */
+  versions?: number
   lesson: string
   required: boolean
   learners: number
@@ -264,6 +266,11 @@ export interface QuizRow {
 
 export interface QuizLearnerRow {
   user_id: number
+  /** The copy of the quiz this learner is on (one per course version): admin actions for them
+   * act on it. */
+  activity_id?: number
+  /** The course version that copy belongs to. */
+  version?: number
   name: string
   email: string
   state: ActivityStatus
@@ -316,6 +323,8 @@ export interface QuizDetail {
   title: string
   course: string
   version: number
+  /** The course versions this quiz's learners are on, newest first. */
+  versions?: number[]
   lesson: string
   max_attempts: number
   learners: QuizLearnerRow[]

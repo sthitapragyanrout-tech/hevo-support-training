@@ -83,26 +83,41 @@ def mask_state(state: str | None) -> str | None:
 # --------------------------------------------------------------------- admin
 
 
+def held_copies(activity: Activity) -> list[Activity]:
+    """The quiz's scheduled copies in every live version of its course (see
+    `reporting.copies`): an admin runs and publishes them as one quiz."""
+    from .reporting import copies
+
+    return [c for c in copies(activity) if held(c)] or [activity]
+
+
 def readiness(activity: Activity) -> dict[str, Any]:
     """What an admin needs before publishing: how many attempts are fully marked and waiting to be
     published, how many still need a mentor, who is still taking it (and until when), and whether
-    publishing is allowed now. Attempts waiting for marks don't hold up the marked ones: they are
-    published later, once marked."""
+    publishing is allowed now. Counts every copy of the quiz (`held_copies`), since learners on
+    older versions of the course take their own copy. Attempts waiting for marks don't hold up the
+    marked ones: they are published later, once marked."""
     from apps.manual_sim.models import QuizReview
 
     from .reporting import display_name
 
-    attempts = ActivityAttempt.objects.filter(activity=activity)
+    group = held_copies(activity)
+    ids = [c.pk for c in group]
+    attempts = ActivityAttempt.objects.filter(activity_id__in=ids)
     ready = attempts.filter(results_published_at__isnull=True).count()
     published = attempts.filter(results_published_at__isnull=False).count()
-    awaiting = QuizReview.objects.filter(activity=activity, state=QuizReview.State.SUBMITTED)
+    awaiting = QuizReview.objects.filter(activity_id__in=ids, state=QuizReview.State.SUBMITTED)
     running = [
         {
             "learner_id": row.user_id,
             "learner": display_name(row.user),
             "deadline": row.run_deadline.isoformat() if row.run_deadline else None,
         }
-        for row in open_runs(activity.pk).select_related("user").order_by("run_deadline")
+        for row in ActivityProgress.objects.filter(
+            activity_id__in=ids, run_started_at__isnull=False
+        )
+        .select_related("user")
+        .order_by("run_deadline")
     ]
     awaiting_count = awaiting.count()
     blocking = None
@@ -113,8 +128,9 @@ def readiness(activity: Activity) -> dict[str, Any]:
         )
     elif not ready:
         blocking = "There’s nothing new to publish."
-    config = schedules.effective_config(activity)
-    closes = quiz.schedule(config).closes_at
+    configs = [(c, schedules.effective_config(c)) for c in group]
+    closing = [t for t in (quiz.schedule(cfg).closes_at for _, cfg in configs) if t]
+    closes = max(closing) if closing else None
     return {
         "held": True,
         "ready": ready,
@@ -122,7 +138,7 @@ def readiness(activity: Activity) -> dict[str, Any]:
         "awaiting_marks": awaiting_count,
         "in_progress": running,
         "closes_at": closes.isoformat() if closes else None,
-        "review_open": settled(activity.pk, config),
+        "review_open": all(settled(c.pk, cfg) for c, cfg in configs),
         "can_publish": blocking is None,
         "blocking": blocking,
     }
@@ -136,14 +152,17 @@ class CannotPublish(Exception):
 
 
 def publish(activity: Activity) -> dict[str, Any]:
-    """Publish every fully marked, unpublished attempt at this quiz, in one transaction. Refused
-    while an attempt is in progress. An attempt with written answers exists only once a mentor has
-    marked it, so nothing half-marked can ever be published: those still waiting are left for a
-    later publish."""
+    """Publish every fully marked, unpublished attempt at this quiz, on every copy of it
+    (`held_copies`), in one transaction. Refused while an attempt is in progress on any copy.
+    An attempt with written answers exists only once a mentor has marked it, so nothing
+    half-marked can ever be published: those still waiting are left for a later publish."""
     with transaction.atomic():
         rows = list(
             ActivityAttempt.objects.select_for_update()
-            .filter(activity=activity, results_published_at__isnull=True)
+            .filter(
+                activity_id__in=[c.pk for c in held_copies(activity)],
+                results_published_at__isnull=True,
+            )
             .values_list("pk", "user_id")
         )
         state = readiness(activity)

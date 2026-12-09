@@ -472,42 +472,78 @@ def learner_detail(user, *, include_integrity: bool = False) -> dict[str, Any]:
     }
 
 
+def _quiz_related(qs):
+    return qs.select_related(
+        "content_node__parent",
+        "content_node__course_version__root_node",
+        "content_node__course_version__course",
+    )
+
+
+def _newest_first(group: list[Activity]) -> list[Activity]:
+    return sorted(group, key=lambda a: (-a.content_node.course_version.version, -a.pk))
+
+
+def copies(activity: Activity) -> list[Activity]:
+    """This quiz as it is in every live version of its course, newest version first.
+
+    Publishing a course copies each quiz into the new version (`Activity.origin` points back), and
+    learners stay on the version they enrolled on, so one quiz can have learners on several copies.
+    The admin sees, runs and publishes them as one quiz. The quiz asked about is always included."""
+    course_id = activity.content_node.course_version.course_id
+    candidates = list(
+        _quiz_related(
+            Activity.objects.filter(
+                Q(content_node__course_version__in=CourseVersion.objects.filter(_live_versions()))
+                | Q(pk=activity.pk),
+                activity_type=activity.activity_type,
+                content_node__course_version__course_id=course_id,
+            )
+        )
+    )
+    root_of = schedules.roots([c.pk for c in candidates])
+    mine = root_of[activity.pk]
+    return _newest_first([c for c in candidates if root_of[c.pk] == mine])
+
+
 def quiz_rows(course_id: int | None = None) -> list[dict[str, Any]]:
-    """Every scored activity in a live version (see `_live_versions`), with how learners did."""
-    activities = (
+    """Every scored activity in a live version (see `_live_versions`), with how learners did. A
+    quiz's copies in several live versions (see `copies`) make one row, named after the newest."""
+    activities = _quiz_related(
         Activity.objects.filter(
             activity_type__in=SCORED_TYPES,
             content_node__course_version__in=CourseVersion.objects.filter(_live_versions()),
         )
-        .select_related(
-            "content_node__parent",
-            "content_node__course_version__root_node",
-            "content_node__course_version__course",
-        )
-        .order_by("content_node__course_version__course_id", "id")
-    )
+    ).order_by("content_node__course_version__course_id", "id")
     if course_id is not None:
         activities = activities.filter(content_node__course_version__course_id=course_id)
     found = list(activities)
     ids = [a.id for a in found]
+    root_of = schedules.roots(ids)
+    groups: dict[int, list[Activity]] = defaultdict(list)
+    for a in found:
+        groups[root_of[a.id]].append(a)
+    # Scores are per learner across the copies: their best on whichever copy they took.
     best: dict[int, dict[int, float]] = defaultdict(dict)
     for activity_id, user_id, score in ActivityAttempt.objects.filter(
         activity_id__in=ids
     ).values_list("activity_id", "user_id", "score"):
-        best[activity_id][user_id] = max(score, best[activity_id].get(user_id, 0.0))
+        root = root_of[activity_id]
+        best[root][user_id] = max(score, best[root].get(user_id, 0.0))
     states: dict[int, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for activity_id, state in ActivityProgress.objects.filter(activity_id__in=ids).values_list(
         "activity_id", "state"
     ):
-        states[activity_id][state] += 1
+        states[root_of[activity_id]][state] += 1
     waiting: dict[int, int] = defaultdict(int)
     for activity_id in QuizReview.objects.filter(
         activity_id__in=ids, state=QuizReview.State.SUBMITTED
     ).values_list("activity_id", flat=True):
-        waiting[activity_id] += 1
+        waiting[root_of[activity_id]] += 1
     rows = []
-    for a in found:
-        scores = list(best[a.id].values())
+    for root, group in groups.items():
+        a = _newest_first(group)[0]
+        scores = list(best[root].values())
         version = a.content_node.course_version
         rows.append(
             {
@@ -516,25 +552,22 @@ def quiz_rows(course_id: int | None = None) -> list[dict[str, Any]]:
                 "course": _course_title(version),
                 "course_id": version.course_id,
                 "version": version.version,
+                "versions": len(group),
                 "lesson": _lesson_title(a),
                 "required": a.is_required,
                 "learners": len(scores),
-                "passed": states[a.id]["completed"],
-                "not_passed": states[a.id]["exhausted"],
-                "in_progress": states[a.id]["started"],
-                "awaiting_review": waiting[a.id],
+                "passed": states[root]["completed"],
+                "not_passed": states[root]["exhausted"],
+                "in_progress": states[root]["started"],
+                "awaiting_review": waiting[root],
                 "average_best_score": sum(scores) / len(scores) if scores else None,
             }
         )
     return rows
 
 
-def quiz_detail(activity: Activity) -> dict[str, Any]:
-    from . import release
-
-    is_held = release.held(activity)
-    if is_held:
-        runs.finalize_expired()  # so the counts below are up to date
+def _copy_learner_rows(activity: Activity, is_held: bool) -> list[dict[str, Any]]:
+    """The learner rows of one copy of a quiz (see `quiz_detail`)."""
     rows = []
     progress = {
         p.user_id: p
@@ -576,6 +609,7 @@ def quiz_detail(activity: Activity) -> dict[str, Any]:
             )
         for e in enrolled:
             users.setdefault(e.user_id, e.user)
+    version = activity.content_node.course_version.version
     for uid, user in users.items():
         tries = attempts_by_user.get(uid, [])
         extra: dict[str, Any] = {}
@@ -599,6 +633,9 @@ def quiz_detail(activity: Activity) -> dict[str, Any]:
             {
                 **extra,
                 "user_id": uid,
+                # The copy this learner is on: the one an admin action for them acts on.
+                "activity_id": activity.id,
+                "version": version,
                 "name": display_name(user),
                 "email": user.email,
                 "state": progress[uid].state if uid in progress else "not_started",
@@ -611,19 +648,40 @@ def quiz_detail(activity: Activity) -> dict[str, Any]:
                 "marked": marked.get(uid, []),
             }
         )
-    rows.sort(key=lambda r: (str(r["name"]).lower(), r["user_id"]))
-    version = activity.content_node.course_version
+    return rows
+
+
+def quiz_detail(activity: Activity) -> dict[str, Any]:
+    """One quiz's results, across its copies in every live version (see `copies`): one list of
+    learners, each row naming the copy they are on. Asked for by any copy's id, it answers the same,
+    named after the newest copy."""
+    from . import release
+
+    group = copies(activity)
+    newest = group[0]
+    held_copies = [c for c in group if release.held(c)]
+    if held_copies:
+        runs.finalize_expired()  # so the counts below are up to date
+    rows = []
+    for c in group:
+        rows.extend(_copy_learner_rows(c, release.held(c)))
+    rows.sort(key=lambda r: (str(r["name"]).lower(), r["user_id"], -r["version"]))
+    version = newest.content_node.course_version
     return {
-        "id": activity.id,
-        "title": activity.title,
+        "id": newest.id,
+        "title": newest.title,
         "course": _course_title(version),
         "version": version.version,
-        "lesson": _lesson_title(activity),
-        "max_attempts": activity.max_attempts,
+        "versions": sorted({c.content_node.course_version.version for c in group}, reverse=True),
+        "lesson": _lesson_title(newest),
+        "max_attempts": newest.max_attempts,
         "learners": rows,
         **(
-            {"release": release.readiness(activity), "schedule": schedules.describe(activity)}
-            if is_held
+            {
+                "release": release.readiness(held_copies[0]),
+                "schedule": schedules.describe(held_copies[0]),
+            }
+            if held_copies
             else {}
         ),
     }
