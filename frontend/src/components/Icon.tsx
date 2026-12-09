@@ -21,6 +21,28 @@ const PATHS: Record<string, ReactNode> = {
     </>
   ),
   plus: <path d="M8 3v10M3 8h10" />,
+  // --- exam controls ---
+  pause: <path d="M5.75 3.5v9M10.25 3.5v9" />,
+  stop: <rect x="4" y="4" width="8" height="8" rx="1.5" />,
+  unlock: (
+    <>
+      <rect x="3.5" y="7" width="9" height="6.5" rx="1.5" />
+      <path d="M5.5 7V5.25a2.5 2.5 0 0 1 4.9-.7" />
+    </>
+  ),
+  retake: <path d="M13 8a5 5 0 1 1-1.46-3.54M13 2.5v3h-3" />,
+  clockPlus: (
+    <>
+      <path d="M13.2 7.4A5.75 5.75 0 1 0 8.6 13.7" />
+      <path d="M7.5 4.75V8l2 1.3M12.5 10v4.5M10.25 12.25h4.5" />
+    </>
+  ),
+  clockReset: (
+    <>
+      <path d="M2.75 8A5.25 5.25 0 1 0 4.3 4.3" />
+      <path d="M2.5 2.25v2.5H5M8 5.25V8l2 1.25" />
+    </>
+  ),
   bell: (
     <>
       <path d="M3.5 11.5h9l-1.1-1.6V7A3.4 3.4 0 0 0 8 3.6 3.4 3.4 0 0 0 4.6 7v2.9L3.5 11.5z" />

@@ -88,15 +88,15 @@ describe("Live control of an attempt", () => {
     renderAt("/admin/results/quizzes/6");
     await screen.findByRole("region", { name: "Results" });
     const bob = within(learnerRow("Bob B"));
-    for (const label of ["Add time…", "Pause…", "Reset time…", "Stop…"]) {
+    for (const label of ["Add time", "Pause", "Reset time", "Stop"]) {
       expect(bob.getByRole("button", { name: label })).toBeInTheDocument();
     }
-    expect(bob.queryByRole("button", { name: "Resume…" })).toBeNull();
+    expect(bob.queryByRole("button", { name: "Resume" })).toBeNull();
     expect(learnerRow("Pat P")).toHaveTextContent(/Paused since/);
     const pat = within(learnerRow("Pat P"));
-    expect(pat.getByRole("button", { name: "Resume…" })).toBeInTheDocument();
-    expect(pat.queryByRole("button", { name: "Pause…" })).toBeNull();
-    expect(pat.getByRole("button", { name: "Stop…" })).toBeInTheDocument();
+    expect(pat.getByRole("button", { name: "Resume" })).toBeInTheDocument();
+    expect(pat.queryByRole("button", { name: "Pause" })).toBeNull();
+    expect(pat.getByRole("button", { name: "Stop" })).toBeInTheDocument();
     const cy = within(learnerRow("Cy C"));
     expect(
       cy.queryByRole("button", { name: /Pause|Stop|Reset time/ }),
@@ -109,7 +109,7 @@ describe("Live control of an attempt", () => {
     await screen.findByRole("region", { name: "Results" });
     expect(
       within(learnerRow("Bob B")).queryByRole("button", {
-        name: "Reset time…",
+        name: "Reset time",
       }),
     ).toBeNull();
   });
@@ -120,7 +120,7 @@ describe("Live control of an attempt", () => {
       [`POST ${action(12, "pause")}`]: { body: { paused_at: "x" } },
     });
     renderAt("/admin/results/quizzes/6");
-    fireEvent.click(await screen.findByRole("button", { name: "Pause…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
     const dialog = screen.getByRole("alertdialog", {
       name: "Pause Bob B’s attempt?",
     });
@@ -142,7 +142,7 @@ describe("Live control of an attempt", () => {
       [`POST ${action(14, "resume")}`]: { body: { paused_seconds: 300 } },
     });
     renderAt("/admin/results/quizzes/6");
-    fireEvent.click(await screen.findByRole("button", { name: "Resume…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
     const dialog = screen.getByRole("alertdialog", {
       name: "Resume Pat P’s attempt?",
     });
@@ -161,7 +161,7 @@ describe("Live control of an attempt", () => {
       [`POST ${action(12, "reset-time")}`]: { body: { deadline: [null, "x"] } },
     });
     renderAt("/admin/results/quizzes/6");
-    fireEvent.click(await screen.findByRole("button", { name: "Reset time…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reset time" }));
     const dialog = screen.getByRole("alertdialog", {
       name: "Reset Bob B’s time?",
     });
@@ -182,7 +182,7 @@ describe("Live control of an attempt", () => {
       [`POST ${action(12, "withdraw")}`]: { body: { answers_discarded: 3 } },
     });
     renderAt("/admin/results/quizzes/6");
-    fireEvent.click(await screen.findByRole("button", { name: "Stop…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
     let dialog = screen.getByRole("alertdialog", {
       name: "Stop Bob B’s attempt",
     });
@@ -198,7 +198,7 @@ describe("Live control of an attempt", () => {
         "Ended Bob B’s attempt and submitted their saved answers.",
       ),
     ).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "Stop…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
     dialog = screen.getByRole("alertdialog", { name: "Stop Bob B’s attempt" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Withdraw" }));
     expect(
@@ -219,7 +219,7 @@ describe("Live control of an attempt", () => {
       },
     });
     renderAt("/admin/results/quizzes/6");
-    fireEvent.click(await screen.findByRole("button", { name: "Pause…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
     const dialog = screen.getByRole("alertdialog", {
       name: "Pause Bob B’s attempt?",
     });
@@ -264,7 +264,7 @@ describe("Live control of an attempt", () => {
     );
     expect(
       within(learnerRow("Wes W")).getByRole("button", {
-        name: "Let them start…",
+        name: "Let them start",
       }),
     ).toBeInTheDocument();
   });

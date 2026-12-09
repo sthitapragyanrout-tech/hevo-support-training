@@ -1027,8 +1027,8 @@ describe('Quizzes', () => {
     expect(row('Ann Ames')).toHaveTextContent('Marked · results not published yet')
     expect(row('Bob B')).toHaveTextContent(/Taking it now · time ends/)
     expect(row('Cy C')).toHaveTextContent('Not started')
-    expect(within(row('Bob B')).getByRole('button', { name: 'Add time…' })).toBeInTheDocument()
-    expect(within(row('Cy C')).getByRole('button', { name: 'Let them start…' })).toBeInTheDocument()
+    expect(within(row('Bob B')).getByRole('button', { name: 'Add time' })).toBeInTheDocument()
+    expect(within(row('Cy C')).getByRole('button', { name: 'Let them start' })).toBeInTheDocument()
     expect(within(row('Ann Ames')).queryByRole('button')).not.toBeInTheDocument()
     const panel = screen.getByRole('region', { name: 'Results' })
     expect(panel).toHaveTextContent(/Waiting for Bob B to finish \(their time ends/)
@@ -1045,7 +1045,7 @@ describe('Quizzes', () => {
       },
     })
     renderAt('/admin/results/quizzes/6')
-    fireEvent.click(await screen.findByRole('button', { name: 'Add time…' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Add time' }))
     const dialog = screen.getByRole('dialog', { name: 'Give Bob B more time' })
     fireEvent.change(within(dialog).getByLabelText('Extra minutes'), { target: { value: '15' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add time' }))
@@ -1067,7 +1067,7 @@ describe('Quizzes', () => {
       },
     })
     renderAt('/admin/results/quizzes/6')
-    fireEvent.click(await screen.findByRole('button', { name: 'Let them start…' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Let them start' }))
     const dialog = screen.getByRole('dialog', { name: 'Let Cy C start the quiz' })
     fireEvent.change(within(dialog).getByLabelText('They can start until'), {
       target: { value: '2026-12-13T10:00' },
@@ -1096,7 +1096,7 @@ describe('Quizzes', () => {
       },
     })
     renderAt('/admin/results/quizzes/6')
-    fireEvent.click(await screen.findByRole('button', { name: 'Allow a retake…' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow a retake' }))
     const dialog = screen.getByRole('dialog', { name: 'Let Ann Ames retake the quiz' })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Allow' }))
     expect(

@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 
 import { DataTable, type Column } from '../../components/DataTable'
+import type { IconName } from '../../components/Icon'
+import { IconButton } from '../../components/IconButton'
 import { PageState } from '../../components/PageState'
 import { useCan } from '../../lib/capabilities'
 import { CAN } from '../../lib/capabilityKeys'
@@ -123,48 +125,36 @@ export function QuizDetailPage() {
       header: 'Actions',
       render: (l) => {
         const can = examActions(l, timeLimit !== null)
-        const control = (kind: ExamControl, label: string) => (
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => setControlling({ kind, row: l })}
-          >
-            {label}
-          </button>
+        const control = (kind: ExamControl, icon: IconName, label: string) => (
+          <IconButton icon={icon} label={label} onClick={() => setControlling({ kind, row: l })} />
         )
         return (
           <span className={styles.rowActions}>
             {can.unlock && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
+              <IconButton
+                icon="unlock"
+                label="Let them start"
                 onClick={() => setActing({ kind: 'unlock', row: l })}
-              >
-                Let them start…
-              </button>
+              />
             )}
             {can.retake && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
+              <IconButton
+                icon="retake"
+                label="Allow a retake"
                 onClick={() => setActing({ kind: 'retake', row: l })}
-              >
-                Allow a retake…
-              </button>
+              />
             )}
+            {can.pause && control('pause', 'pause', 'Pause')}
+            {can.resume && control('resume', 'play', 'Resume')}
             {can.addTime && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
+              <IconButton
+                icon="clockPlus"
+                label="Add time"
                 onClick={() => setActing({ kind: 'addTime', row: l })}
-              >
-                Add time…
-              </button>
+              />
             )}
-            {can.pause && control('pause', 'Pause…')}
-            {can.resume && control('resume', 'Resume…')}
-            {can.resetTime && control('resetTime', 'Reset time…')}
-            {can.stop && control('stop', 'Stop…')}
+            {can.resetTime && control('resetTime', 'clockReset', 'Reset time')}
+            {can.stop && control('stop', 'stop', 'Stop')}
           </span>
         )
       },
