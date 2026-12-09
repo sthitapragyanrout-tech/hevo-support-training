@@ -104,3 +104,68 @@ describe('Signing in', () => {
     expect(screen.queryByText(/You’ve been signed out/)).not.toBeInTheDocument()
   })
 })
+
+describe('When the sign-in check on load fails', () => {
+  /** The session check fails `failures` times (no network), then answers with a signed-in user;
+   * any other request gets an empty answer. */
+  function flakySession(failures: number) {
+    let calls = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.includes('/auth/session/')) {
+          calls += 1
+          if (calls <= failures) throw new TypeError('Failed to fetch')
+          return {
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            json: async () => ({ authenticated: true, user: user([]) }),
+          }
+        }
+        return { ok: true, status: 200, statusText: 'OK', json: async () => ({}) }
+      }),
+    )
+    return () => calls
+  }
+
+  it('tries again and never shows the sign-in page to someone still signed in', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const calls = flakySession(2)
+      renderAt('/admin/not-a-real-page')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(
+        await screen.findByRole('heading', { name: 'We can’t find that page' }),
+      ).toBeInTheDocument()
+      expect(calls()).toBe(3)
+      expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('says it can’t reach the server while it keeps failing, and offers to try now', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const calls = flakySession(3)
+      renderAt('/admin/not-a-real-page')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(
+        await screen.findByRole('heading', { name: 'Can’t reach the server' }),
+      ).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(calls()).toBe(3)
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+      expect(
+        await screen.findByRole('heading', { name: 'We can’t find that page' }),
+      ).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

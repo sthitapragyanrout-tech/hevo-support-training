@@ -1,14 +1,22 @@
 import type { ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 
+import { PageState } from '../components/PageState'
 import { useAuth } from '../lib/auth'
 
 export const PASSWORD_PATH = '/account/password'
 
 export function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { user, loading, signedOut } = useAuth()
+  const { user, loading, signedOut, unreachable, retryNow } = useAuth()
   const location = useLocation()
 
+  if (unreachable) {
+    return (
+      <PageState kind="error" title="Can’t reach the server" onRetry={retryNow}>
+        This is usually the connection or a short restart. We’ll keep trying by ourselves.
+      </PageState>
+    )
+  }
   if (loading) return <p>Loading…</p>
   if (!user) {
     // The whole place (the lesson and the section on it), so signing in again lands back there.
