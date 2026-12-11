@@ -291,8 +291,9 @@ def rate(rater, review_id: int, marks, comments=None, overall=None, *, now=None)
     review.claimed_at = None
     review.save()
     # Passed or out of tries: the quiz is finished and the lesson settles. Failed with tries
-    # left: it is something to do again, so a lesson that was complete "pending marks" reopens.
-    progress.settle_lesson(learner, progress._lesson_of(activity), reopen=True)
+    # left: the lesson stays open-but-not-complete (provisional), so what follows stays open and
+    # the course can't complete until the quiz is passed or out of tries.
+    progress.settle_lesson(learner, progress._lesson_of(activity))
     events.work_done("quiz", review.pk)
     from apps.progress import release
 

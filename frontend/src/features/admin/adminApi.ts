@@ -310,12 +310,20 @@ export interface QuizExamSchedule {
   set_here: boolean
   course: { opens_at: string | null; closes_at: string | null; time_limit_minutes: number | null }
   updated_at: string | null
+  /** Learners see no sign of the quiz until it is shown (a surprise test). */
+  hidden_until_open?: boolean
+  /** Shown this many hours before it opens (0: when it opens). */
+  show_hours_before?: number
+  /** When it is shown; null while hidden with no opening time. */
+  shown_from?: string | null
 }
 
 export interface QuizExamScheduleInput {
   opens_at: string | null
   closes_at: string | null
   time_limit_minutes: number | null
+  hidden_until_open?: boolean
+  show_hours_before?: number
 }
 
 export interface QuizDetail {

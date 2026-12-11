@@ -208,6 +208,11 @@ class QuizSchedule(models.Model):
     opens_at = models.DateTimeField(null=True, blank=True)
     closes_at = models.DateTimeField(null=True, blank=True)
     time_limit_minutes = models.PositiveIntegerField(null=True, blank=True)
+    # A surprise test: learners don't see the quiz at all (not in the course, not in their
+    # progress) until `show_hours_before` hours before it opens; with no opening time, until an
+    # admin sets one. Someone who has started it, or been let in early, always sees it.
+    hidden_until_open = models.BooleanField(default=False)
+    show_hours_before = models.PositiveSmallIntegerField(default=0)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )

@@ -33,7 +33,7 @@ from apps.activities.registry import get_type, is_completable
 from apps.catalog.models import Activity, ContentNode, CourseVersion
 from apps.enrollment import access
 
-from . import release, schedules, sequencing
+from . import concealed, release, schedules, sequencing
 from .models import ActivityAttempt, ActivityProgress, LessonCompletion
 
 
@@ -99,8 +99,13 @@ class LessonLocked(ProgressError):
 
     status_code = 409
 
-    def __init__(self, blocked_by_title: str, blocked_by_id: int):
-        super().__init__(f"Finish “{blocked_by_title}” first.")
+    def __init__(self, blocked_by_title: str | None, blocked_by_id: int | None):
+        # Behind a quiz hidden until it opens: say only that it opens later, never its name.
+        super().__init__(
+            f"Finish “{blocked_by_title}” first."
+            if blocked_by_title
+            else f"This opens after {concealed.LATER}."
+        )
         self.blocked_by = blocked_by_id
 
 
@@ -109,10 +114,15 @@ class LessonBlocked(ProgressError):
 
     status_code = 409
 
-    def __init__(self, pending: list[int]):
+    def __init__(self, pending: list[int], *, more_later: bool = False):
         n = len(pending)
         noun = "activity" if n == 1 else "activities"
-        super().__init__(f"Finish the {n} required {noun} in this lesson first.")
+        super().__init__(
+            # Only a quiz hidden until it opens is left: no count, nothing to name.
+            "This lesson can’t be completed yet: there is more to come in it."
+            if more_later and not n
+            else f"Finish the {n} required {noun} in this lesson first."
+        )
         self.pending = pending
 
 
@@ -129,9 +139,16 @@ def _activity(activity_id: int, user) -> Activity:
     # A module switched off for this learner is refused exactly like one they aren't on.
     if access.is_node_disabled(user, activity.content_node):
         raise NotFound("That activity isn’t available.")
+    # A quiz hidden until it opens is refused as if it didn't exist (see `concealed`).
+    if activity.activity_type == "mcq" and activity.pk in _concealed(user, activity).activities:
+        raise NotFound("That activity isn’t available.")
     if not is_completable(activity.activity_type, activity.config):
         raise NotCompletable("This kind of activity can’t be completed yet.")
     return activity
+
+
+def _concealed(user, activity: Activity) -> concealed.Hidden:
+    return concealed.for_learner(user, activity.content_node.course_version)
 
 
 def _is_scored(activity: Activity) -> bool:
@@ -209,6 +226,8 @@ def lock_of(user, lesson: ContentNode | None) -> LessonLocked | None:
         lesson.pk
     )
     if state is not None and state.locked and state.blocked_by is not None:
+        if state.blocked_by in concealed.for_learner(user, version).lessons:
+            return LessonLocked(None, None)
         title = next(lesson_.title for lesson_ in lessons if lesson_.id == state.blocked_by)
         return LessonLocked(title, state.blocked_by)
     return None
@@ -835,6 +854,8 @@ def _lesson(node_id: int, user) -> ContentNode:
         raise NotFound("That lesson isn’t available.")
     if access.is_node_disabled(user, node):
         raise NotFound("That lesson isn’t available.")
+    if node.pk in concealed.for_learner(user, node.course_version).lessons:
+        raise NotFound("That lesson isn’t available.")
     return node
 
 
@@ -912,7 +933,10 @@ def complete_lesson(user, node_id: int) -> None:
     _assert_lesson_open(user, lesson)
     pending, awaiting = _unfinished(user, lesson)
     if pending:
-        raise LessonBlocked(pending)
+        hidden = concealed.for_learner(user, lesson.course_version).activities
+        raise LessonBlocked(
+            [a for a in pending if a not in hidden], more_later=any(a in hidden for a in pending)
+        )
     row, created = LessonCompletion.objects.get_or_create(
         user=user,
         node=lesson,
@@ -963,6 +987,11 @@ def course_progress(user, version_id: int) -> dict:
         raise NotFound("That course isn’t available.")
     disabled = access.disabled_module_ids(user, version)
     hidden_lessons, hidden_activities = _hidden_in(version, disabled)
+    # Quizzes hidden until they open (and lessons holding only those) aren't shown either, but
+    # unlike switched-off modules they still count: the order below keeps them.
+    concealed_now = concealed.for_learner(user, version)
+    hidden_lessons |= concealed_now.lessons
+    hidden_activities |= concealed_now.activities
     completions = [
         (node_id, provisional)
         for node_id, provisional in LessonCompletion.objects.filter(
@@ -971,7 +1000,11 @@ def course_progress(user, version_id: int) -> dict:
         if node_id not in hidden_lessons
     ]
     lessons = [node_id for node_id, provisional in completions if not provisional]
-    awaiting = [node_id for node_id, provisional in completions if provisional]
+    provisional_ids = [node_id for node_id, provisional in completions if provisional]
+    # A lesson left open while a quiz in it needs another try (it was marked and not passed, with
+    # tries left) says so; the others are waiting for marks.
+    retake = _needing_retake(user, provisional_ids)
+    awaiting = [node_id for node_id in provisional_ids if node_id not in retake]
     rows = _progress_rows(user, version)
     # A scheduled quiz whose time ran out while nobody was looking is submitted first, so what
     # follows is up to date even if the background job hasn't run yet (no extra query otherwise).
@@ -1011,6 +1044,8 @@ def course_progress(user, version_id: int) -> dict:
     done = {node_id for node_id, _ in completions}
     availability = sequencing.lesson_availability(ordered, done, version.learning_order)
     titles = {lesson.id: lesson.title for lesson in ordered}
+    next_id = sequencing.next_lesson_id(ordered, done, version.learning_order)
+    caught_up = next_id in concealed_now.lessons
     return {
         "completed_lessons": lessons,
         "awaiting_review_lessons": awaiting,
@@ -1021,16 +1056,46 @@ def course_progress(user, version_id: int) -> dict:
         "rated": _without(_rated_summaries(user, version), hidden_activities),
         "can_reset_attempts": bool(settings.ALLOW_ATTEMPT_RESET),
         "learning_order": version.learning_order,
-        # Only the locked lessons, each with what to finish first.
+        # Only the locked lessons, each with what to finish first: nothing named when that is a
+        # hidden quiz's lesson.
         "locked": {
-            lesson_id: {"blocked_by": a.blocked_by, "blocked_by_title": titles[a.blocked_by]}
+            lesson_id: {"blocked_by": None, "blocked_by_title": None}
+            if a.blocked_by in concealed_now.lessons
+            else {"blocked_by": a.blocked_by, "blocked_by_title": titles[a.blocked_by]}
             for lesson_id, a in availability.items()
-            if a.locked and a.blocked_by is not None
+            if a.locked and a.blocked_by is not None and lesson_id not in hidden_lessons
         },
-        "next_lesson_id": sequencing.next_lesson_id(ordered, done, version.learning_order),
+        # What's next is hidden: they have done everything they can for now.
+        "next_lesson_id": None if caught_up else next_id,
+        **({"caught_up": True} if caught_up else {}),
+        **({"retake_lessons": sorted(retake)} if retake else {}),
         # Only when there is something to say, so an ordinary course's payload is unchanged.
         **({"quiz_runs": quiz_runs} if quiz_runs else {}),
     }
+
+
+def _needing_retake(user, lesson_ids: list[int]) -> set[int]:
+    """Of these provisionally complete lessons, those with a quiz to try again: marked, not
+    passed, tries left (rule: a failed try doesn't lock what follows, but the lesson isn't
+    complete until the quiz is passed or out of tries). A held quiz whose result isn't published
+    yet isn't one: the learner doesn't know the result."""
+    if not lesson_ids:
+        return set()
+    out = set()
+    for lesson in ContentNode.objects.filter(pk__in=lesson_ids):
+        pending, _awaiting = _unfinished(user, lesson)
+        for activity in Activity.objects.filter(pk__in=pending, activity_type="mcq"):
+            if not ActivityAttempt.objects.filter(user=user, activity=activity).exists():
+                continue
+            if (
+                release.held(activity)
+                and not ActivityAttempt.objects.filter(
+                    user=user, activity=activity, results_published_at__isnull=False
+                ).exists()
+            ):
+                continue
+            out.add(lesson.pk)
+    return out
 
 
 def _withdrawn(ended) -> bool:

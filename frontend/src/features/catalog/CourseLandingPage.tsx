@@ -35,7 +35,9 @@ export function CourseLandingPage() {
 
   const started = hasStarted(progress)
   const doneCount = lessons.filter((l) => progress.completed.has(l.node.id)).length
-  const allDone = lessons.length > 0 && doneCount === lessons.length
+  // Caught up: everything open is done and what comes next isn't shown yet (not "completed").
+  const caughtUp = progress.caughtUp === true
+  const allDone = lessons.length > 0 && doneCount === lessons.length && !caughtUp
   const minutes = totalMinutes(lessons)
   const serverNext = lessons.find((l) => l.node.id === progress.nextLessonId)
   const target =
@@ -48,9 +50,11 @@ export function CourseLandingPage() {
 
   const statusText = allDone
     ? 'Completed'
-    : started
-      ? `${doneCount} of ${pluralize(lessons.length, 'lesson')} completed`
-      : 'Not started'
+    : caughtUp
+      ? 'All caught up'
+      : started
+        ? `${doneCount} of ${pluralize(lessons.length, 'lesson')} completed`
+        : 'Not started'
   const duration = minutes != null ? `~${formatMinutes(minutes)}` : null
   // One quiet line for small screens (the "At a glance" column is desktop-only).
   const metaLine = [
@@ -97,7 +101,14 @@ export function CourseLandingPage() {
               </div>
             )}
 
-            {target ? (
+            {caughtUp ? (
+              <div className={styles.start}>
+                <p className={styles.startsWith}>
+                  <strong>You’re all caught up.</strong> More of the course opens soon, and it will
+                  appear here. Until then you can revisit any lesson below.
+                </p>
+              </div>
+            ) : target ? (
               <div className={styles.start}>
                 <Link
                   to={`${basePath}/lessons/${target.node.id}`}

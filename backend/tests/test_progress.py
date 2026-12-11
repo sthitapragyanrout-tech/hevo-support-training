@@ -201,8 +201,9 @@ class TestCourseProgress:
     def test_is_a_constant_number_of_queries(self, lc, course, django_assert_max_num_queries):
         post(lc, "activity-complete", course["lesson_own"].id)
         with django_assert_max_num_queries(
-            13
-        ):  # +1 enrollment, +1 switched-off modules, +1 written quizzes awaiting marks
+            14
+        ):  # +1 enrollment, +1 switched-off modules, +1 written quizzes awaiting marks,
+        # +1 scheduled quizzes that might be hidden until they open
             assert lc.get(url("course", course["version"].id)).status_code == 200
 
 

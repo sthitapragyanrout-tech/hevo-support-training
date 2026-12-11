@@ -202,10 +202,14 @@ export interface CourseProgressPayload {
   can_reset_attempts: boolean
   /** `sequential`: lessons unlock in order. `free`: everything is open. */
   learning_order?: 'free' | 'sequential'
-  /** Locked lessons only: what to finish first. */
-  locked?: Record<string, { blocked_by: number; blocked_by_title: string }>
+  /** Locked lessons only: what to finish first (both null when that isn't shown yet). */
+  locked?: Record<string, { blocked_by: number | null; blocked_by_title: string | null }>
   /** The first open, unfinished lesson (required ones first). */
   next_lesson_id?: number | null
+  /** Everything open is done and what comes next isn't shown yet. */
+  caught_up?: boolean
+  /** Lessons left open while a quiz in them needs another try (failed, tries left). */
+  retake_lessons?: number[]
   /** Videos the learner has started: how much of each they've verifiably watched. */
   watch?: Record<string, WatchSummary>
   /** Practice tickets the learner has opened: the one in progress and the last finished. */
@@ -379,6 +383,8 @@ export interface ProgressCourse {
   /** True once they have done anything in the course (opened a lesson, tried a quiz). */
   started: boolean
   next_lesson: { id: number; title: string } | null
+  /** Everything open is done; what comes next isn't shown yet. */
+  caught_up?: boolean
   /** The course's modules in order (switched-off and empty ones left out). */
   modules: ProgressModule[]
   quizzes: ProgressQuiz[]
@@ -444,7 +450,8 @@ export interface ProgressLesson {
   id: number
   title: string
   required: boolean
-  state: 'done' | 'awaiting_review' | 'next' | 'not_started'
+  /** `retake`: open but not complete, a quiz in it needs another try. */
+  state: 'done' | 'retake' | 'awaiting_review' | 'next' | 'not_started'
 }
 
 interface ProgressItem {

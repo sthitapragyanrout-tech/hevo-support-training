@@ -129,6 +129,8 @@ describe("Exam schedule", () => {
           opens_at: new Date("2026-12-20T10:00").toISOString(),
           closes_at: null,
           time_limit_minutes: 45,
+          hidden_until_open: false,
+          show_hours_before: 0,
         },
       }),
     );
@@ -221,5 +223,58 @@ describe("Exam schedule", () => {
     renderAt("/admin/results/quizzes/6");
     const region = await panel();
     expect(within(region).queryByRole("button")).toBeNull();
+  });
+
+  it("hides a quiz from learners until it opens, shown a few hours early", async () => {
+    const calls = mockApi([VIEW, MANAGE], {
+      [`GET ${URL}`]: { body: quiz() },
+      [`PUT ${URL}schedule/`]: {
+        body: { schedule: quiz({ set_here: true }).schedule },
+      },
+    });
+    renderAt("/admin/results/quizzes/6");
+    fireEvent.click(
+      within(await panel()).getByRole("button", { name: "Change times…" }),
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Change the exam schedule",
+    });
+    expect(within(dialog).queryByLabelText("Show it to learners")).toBeNull();
+    fireEvent.click(
+      within(dialog).getByLabelText("Hide from learners until it opens"),
+    );
+    fireEvent.change(within(dialog).getByLabelText("Show it to learners"), {
+      target: { value: "2" },
+    });
+    expect(dialog).toHaveTextContent("can’t start it before it opens");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved. It applies from now.");
+    expect(calls).toContainEqual(
+      expect.objectContaining({
+        method: "PUT",
+        body: expect.objectContaining({
+          hidden_until_open: true,
+          show_hours_before: 2,
+        }),
+      }),
+    );
+  });
+
+  it("says when a hidden quiz is shown, or that it waits for an opening time", async () => {
+    mockApi([VIEW, MANAGE], {
+      [`GET ${URL}`]: {
+        body: quiz({
+          set_here: true,
+          hidden_until_open: true,
+          show_hours_before: 0,
+          shown_from: null,
+          opens_at: null,
+        }),
+      },
+    });
+    renderAt("/admin/results/quizzes/6");
+    expect(await panel()).toHaveTextContent(
+      "Hidden from learners until you set an opening time",
+    );
   });
 });

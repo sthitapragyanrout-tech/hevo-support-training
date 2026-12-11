@@ -97,7 +97,8 @@ export function ProgressPage() {
 function CourseSection({ course }: { course: ProgressCourse }) {
   const base = `/courses/${course.course_id}`
   const lessonLink = (id: number) => `${base}/lessons/${id}`
-  const complete = course.lessons_total > 0 && course.lessons_done === course.lessons_total
+  const complete =
+    course.lessons_total > 0 && course.lessons_done === course.lessons_total && !course.caught_up
   const headingId = `course-${course.version_id}`
   const fresh = course.lessons_total === 0 || !course.started
 
@@ -135,6 +136,8 @@ function CourseSection({ course }: { course: ProgressCourse }) {
         <p className={styles.next}>
           {complete ? (
             'All lessons complete.'
+          ) : course.caught_up ? (
+            'You’re all caught up. More of the course opens soon.'
           ) : course.next_lesson ? (
             <>
               Next: <Link to={lessonLink(course.next_lesson.id)}>{course.next_lesson.title}</Link>

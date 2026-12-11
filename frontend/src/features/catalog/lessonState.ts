@@ -34,7 +34,10 @@ export function moduleMarker(
 /** "Unlocks when you complete X", for a locked lesson (else null). */
 export function unlockHint(lesson: Lesson, progress: Progress): string | null {
   const lock = progress.lockOf(lesson.node.id)
-  return lock && !progress.completed.has(lesson.node.id)
-    ? `Unlocks when you complete “${lock.title}”`
-    : null
+  return lock && !progress.completed.has(lesson.node.id) ? lockHint(lock) : null
+}
+
+/** Why a locked lesson is locked, never naming something not shown yet. */
+export function lockHint(lock: { title: string | null }): string {
+  return lock.title ? `Unlocks when you complete “${lock.title}”` : 'Opens after the work before it'
 }

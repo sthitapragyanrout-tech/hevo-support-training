@@ -22,7 +22,7 @@ from apps.enrollment import access
 from apps.enrollment.models import Enrollment
 from apps.manual_sim.models import SimSubmission
 
-from . import services
+from . import concealed, services
 from .models import ActivityAttempt
 
 
@@ -37,7 +37,7 @@ def learner_summary(user) -> dict[str, Any]:
         .select_related("course", "version__root_node")
         .order_by("-enrolled_at", "-id")
     )
-    return {"courses": [public(_course(user, e)) for e in enrollments]}
+    return {"courses": [public(_course(user, e, learner=True)) for e in enrollments]}
 
 
 # Internal keys a learner never receives: the mentor's score is used to work out the course score
@@ -75,11 +75,19 @@ def _quiz_status(state: str | None, pending: bool, count: int) -> str:
     return "in_progress" if count or state == "started" else "not_started"
 
 
-def _course(user, enrollment: Enrollment) -> dict[str, Any]:
+def _course(user, enrollment: Enrollment, *, learner: bool = False) -> dict[str, Any]:
+    """With `learner`, the learner's own view: quizzes hidden until they open (and lessons holding
+    only those) are left out of every list and count. Without it (staff views, certificates),
+    they count: the course isn't complete without them."""
     version = enrollment.version
     payload = services.course_progress(user, version.pk)
     disabled = access.disabled_module_ids(user, version)
-    ordered = services._lessons_in_order(version, disabled)
+    hidden = concealed.for_learner(user, version) if learner else concealed.NOTHING
+    ordered = [
+        lesson
+        for lesson in services._lessons_in_order(version, disabled)
+        if lesson.id not in hidden.lessons
+    ]
     position = {lesson.id: i for i, lesson in enumerate(ordered)}
     titles = {lesson.id: lesson.title for lesson in ordered}
     completed = set(payload["completed_lessons"])
@@ -95,6 +103,8 @@ def _course(user, enrollment: Enrollment) -> dict[str, Any]:
     placed: list[tuple[Activity, Any]] = []
     for activity in activities:
         lesson = services._lesson_of(activity)
+        if activity.pk in hidden.activities:
+            continue
         if lesson is not None and lesson.pk in position:  # in a module they have
             placed.append((activity, lesson))
     placed.sort(key=lambda pair: (position[pair[1].pk], pair[0].order, pair[0].pk))
@@ -170,6 +180,7 @@ def _course(user, enrollment: Enrollment) -> dict[str, Any]:
     # waiting for marks, failed with a try left, or with results held doesn't complete its lesson.
     touched = {lesson.pk for activity, lesson in placed if activity.pk in payload["activities"]}
     awaiting_lessons = set(payload["awaiting_review_lessons"])
+    retake_lessons = set(payload.get("retake_lessons", []))
     course = {
         "course_id": version.course_id,
         "enrollment_id": enrollment.pk,
@@ -180,8 +191,17 @@ def _course(user, enrollment: Enrollment) -> dict[str, Any]:
         "lessons_awaiting_review": len(payload["awaiting_review_lessons"]),
         "started": bool(completed or awaiting_lessons or touched),
         "next_lesson": {"id": next_id, "title": titles[next_id]} if next_id in titles else None,
+        "caught_up": bool(payload.get("caught_up")),
         "modules": _modules(
-            version, disabled, completed, awaiting_lessons, next_id, titles, touched
+            version,
+            disabled,
+            completed,
+            awaiting_lessons,
+            next_id,
+            titles,
+            touched,
+            skip=hidden.lessons,
+            retake=retake_lessons,
         ),
         "required_lessons_left": required_left,
         "quizzes": quizzes,
@@ -202,6 +222,9 @@ def _modules(
     next_id,
     titles,
     touched: frozenset[int] | set[int] = frozenset(),
+    *,
+    skip: frozenset[int] = frozenset(),
+    retake: set[int] | frozenset[int] = frozenset(),
 ) -> list[dict[str, Any]]:
     """The course's modules in order, each with how many of its lessons are done and every lesson
     with its state. A lesson waiting for marks is not done (as on the course page); switched-off
@@ -213,6 +236,8 @@ def _modules(
         .order_by("order", "id")
         .values_list("parent_id", "id", "title", "is_required")
     ):
+        if lesson_id in skip:
+            continue
         lessons_by_module[module_id].append(lesson_id)
         info[lesson_id] = (title, required)
     out = []
@@ -242,7 +267,7 @@ def _modules(
                         "id": i,
                         "title": info[i][0],
                         "required": info[i][1],
-                        "state": _lesson_state(i, completed, awaiting, next_id),
+                        "state": _lesson_state(i, completed, awaiting, next_id, retake),
                     }
                     for i in lessons
                 ],
@@ -251,9 +276,17 @@ def _modules(
     return out
 
 
-def _lesson_state(lesson_id: int, completed: set[int], awaiting: set[int], next_id) -> str:
+def _lesson_state(
+    lesson_id: int,
+    completed: set[int],
+    awaiting: set[int],
+    next_id,
+    retake: set[int] | frozenset[int] = frozenset(),
+) -> str:
     if lesson_id in completed:
         return "done"
+    if lesson_id in retake:
+        return "retake"
     if lesson_id in awaiting:
         return "awaiting_review"
     return "next" if lesson_id == next_id else "not_started"

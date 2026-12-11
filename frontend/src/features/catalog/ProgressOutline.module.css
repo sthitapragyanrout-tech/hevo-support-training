@@ -278,6 +278,11 @@ details[open] > .summary .chevron {
   border-color: var(--accent);
 }
 
+.dot_retake {
+  border-color: var(--warning, var(--accent));
+  border-style: dashed;
+}
+
 .dot_next {
   color: var(--accent);
   border-color: var(--accent);

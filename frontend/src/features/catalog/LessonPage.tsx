@@ -9,6 +9,7 @@ import { LessonContent } from './LessonContent'
 import { extractOutline, type OutlineItem } from './lesson/outline'
 import { LessonOutline } from './lesson/LessonOutline'
 import styles from './LessonPage.module.css'
+import { lockHint } from './lessonState'
 import { LockedLesson } from './LockedLesson'
 import { ModuleMarker } from './ModuleMarker'
 import {
@@ -75,8 +76,7 @@ export function LessonPage() {
     node.is_required ? 'Required' : 'Optional',
   ].filter(Boolean)
   const startsNewModule = next != null && next.moduleId !== lesson.moduleId
-  const empty =
-    !node.description.trim() && sections.length === 0 && node.activities.length === 0
+  const empty = !node.description.trim() && sections.length === 0 && node.activities.length === 0
 
   const done = progress.completed.has(node.id)
   const awaiting = progress.awaiting.has(node.id)
@@ -92,8 +92,9 @@ export function LessonPage() {
         : null
 
   const lock = done || awaiting ? null : progress.lockOf(node.id)
-  const blocker = lock ? lessons.find((l) => l.node.id === lock.blockedBy) : null
-  const nextLock = next && !progress.completed.has(next.node.id) ? progress.lockOf(next.node.id) : null
+  const blocker = lock?.blockedBy != null ? lessons.find((l) => l.node.id === lock.blockedBy) : null
+  const nextLock =
+    next && !progress.completed.has(next.node.id) ? progress.lockOf(next.node.id) : null
 
   const crumbs = (
     <nav aria-label="Breadcrumb" className={styles.breadcrumb}>
@@ -124,7 +125,11 @@ export function LessonPage() {
           </header>
           <LockedLesson
             basePath={basePath}
-            blockedBy={{ id: lock.blockedBy, title: blocker?.node.title ?? lock.title }}
+            blockedBy={
+              lock.blockedBy != null
+                ? { id: lock.blockedBy, title: blocker?.node.title ?? lock.title ?? '' }
+                : null
+            }
           />
         </article>
       </div>
@@ -189,7 +194,12 @@ export function LessonPage() {
 
         <footer className={styles.footer}>
           <div className={styles.complete}>
-            {awaiting ? (
+            {progress.retake?.has(node.id) ? (
+              <p className={styles.hint}>
+                You can move on. This lesson is complete once you pass the quiz above or use your
+                last try.
+              </p>
+            ) : awaiting ? (
               <p className={styles.hint}>
                 You can move on. This lesson is complete once your mentor passes your work.
               </p>
@@ -230,14 +240,13 @@ export function LessonPage() {
           {next ? (
             <Link to={`${basePath}/lessons/${next.node.id}`} className={styles.upNext}>
               <span className={styles.upNextLabel}>
-                Up next{startsNewModule && ` · Module ${String(next.moduleNumber).padStart(2, '0')}`}
+                Up next
+                {startsNewModule && ` · Module ${String(next.moduleNumber).padStart(2, '0')}`}
                 {nextLock && ' · Locked'}
               </span>
               <span className={styles.upNextTitle}>{next.node.title}</span>
               <span className={styles.upNextSummary}>
-                {nextLock
-                  ? `Unlocks when you complete “${nextLock.title}”.`
-                  : summarize(next.node.description, 170)}
+                {nextLock ? `${lockHint(nextLock)}.` : summarize(next.node.description, 170)}
                 {!nextLock && nextMinutes != null && (
                   <span className={styles.upNextTime}> · {formatMinutes(nextMinutes)}</span>
                 )}

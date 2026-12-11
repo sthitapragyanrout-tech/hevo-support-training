@@ -42,8 +42,13 @@ export interface Progress {
   canResetAttempts: boolean
   /** `sequential`: lessons unlock in order. */
   learningOrder: 'free' | 'sequential'
-  /** What stands between the learner and this lesson, or null if it is open. */
-  lockOf: (lessonId: number) => { blockedBy: number; title: string } | null
+  /** What stands between the learner and this lesson, or null if it is open. A lock with no
+   * lesson named waits on something not shown yet. */
+  lockOf: (lessonId: number) => LessonLock | null
+  /** Everything open is done; what comes next isn't shown yet. */
+  caughtUp?: boolean
+  /** Lessons open but not complete: a quiz in them needs another try. */
+  retake?: Set<number>
   /** The server's idea of what to do next (open, unfinished, required first). */
   nextLessonId: number | null
   /** A plain-language problem from the last action, if any. */
@@ -69,6 +74,11 @@ export interface Progress {
   clearError: () => void
 }
 
+export interface LessonLock {
+  blockedBy: number | null
+  title: string | null
+}
+
 interface Snapshot {
   versionId: number | null
   completed: Set<number>
@@ -81,8 +91,10 @@ interface Snapshot {
   quizRuns: Record<number, QuizRunSummary>
   canReset: boolean
   learningOrder: 'free' | 'sequential'
-  locked: Record<number, { blockedBy: number; title: string }>
+  locked: Record<number, LessonLock>
   nextLessonId: number | null
+  caughtUp: boolean
+  retake: Set<number>
   loaded: boolean
 }
 
@@ -100,6 +112,8 @@ const EMPTY: Snapshot = {
   learningOrder: 'free',
   locked: {},
   nextLessonId: null,
+  caughtUp: false,
+  retake: new Set(),
   loaded: false,
 }
 
@@ -171,6 +185,8 @@ export function useProgress(versionId: number | null, enabled = true): Progress 
         ]),
       ),
       nextLessonId: data.next_lesson_id ?? null,
+      caughtUp: data.caught_up === true,
+      retake: new Set(data.retake_lessons ?? []),
       loaded: true,
     })
   }, [versionId])
@@ -225,6 +241,8 @@ export function useProgress(versionId: number | null, enabled = true): Progress 
       learningOrder: state.learningOrder,
       lockOf: (lessonId) => state.locked[lessonId] ?? null,
       nextLessonId: state.nextLessonId,
+      caughtUp: state.caughtUp,
+      retake: state.retake,
       error,
       clearError: () => setError(null),
       startActivity: (id) =>
