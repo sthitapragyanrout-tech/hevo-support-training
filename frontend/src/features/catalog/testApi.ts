@@ -55,6 +55,8 @@ interface Options {
   learningOrder?: 'free' | 'sequential'
   /** What My progress returns; the course overview reads its certificate from here. */
   summary?: { courses: unknown[] }
+  /** Laid over the course progress reply (e.g. a lock that names nothing, `caught_up`). */
+  progressExtra?: Record<string, unknown>
 }
 
 const USER = {
@@ -154,6 +156,7 @@ export function mockLearnerApi(options: Options = {}) {
           learning_order: order,
           locked: lockOf(7) ? { 7: lockOf(7) } : {},
           next_lesson_id: nextLesson(),
+          ...options.progressExtra,
         })
       }
 

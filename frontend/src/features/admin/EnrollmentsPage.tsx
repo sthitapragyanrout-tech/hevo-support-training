@@ -10,6 +10,8 @@ import { formatWhen } from './format'
 import { GroupDialog } from './GroupDialog'
 import { MentorDialog } from './MentorDialog'
 import { ModulesDialog } from './ModulesDialog'
+import { StartDateDialog } from './StartDateDialog'
+import { formatDay } from '../../lib/scheduleDates'
 import { MoveDialog } from './MoveDialog'
 import { WithdrawDialog } from './WithdrawDialog'
 import { useDebounced, useQuery } from './useQuery'
@@ -19,7 +21,11 @@ import page from './enrollment.module.css'
 type Open =
   | { kind: 'enroll' }
   | { kind: 'bulk' }
-  | { kind: 'mentor' | 'group' | 'modules' | 'withdraw' | 'move'; row: EnrollmentRow }
+  | { kind: 'startDates' }
+  | {
+      kind: 'mentor' | 'group' | 'modules' | 'withdraw' | 'move' | 'startDate'
+      row: EnrollmentRow
+    }
   | null
 
 export function EnrollmentsPage() {
@@ -68,6 +74,7 @@ export function EnrollmentsPage() {
           <strong>{e.user.name}</strong>
           {e.user.name !== e.user.email && <span className={styles.sub}>{e.user.email}</span>}
           <span className={styles.sub}>Enrolled {formatWhen(e.enrolled_at)}</span>
+          {e.starts_on && <span className={styles.sub}>Starts {formatDay(e.starts_on)}</span>}
         </span>
       ),
     },
@@ -128,6 +135,13 @@ export function EnrollmentsPage() {
               >
                 Group
               </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setOpen({ kind: 'startDate', row: e })}
+              >
+                Start date
+              </button>
               {e.modules.total > 1 && (
                 <button
                   type="button"
@@ -171,6 +185,9 @@ export function EnrollmentsPage() {
       hint="Who is on which course, which version they are on, and who mentors them. Learners see only the courses they are enrolled on."
       actions={
         <span className={page.actions}>
+          <button type="button" className="btn" onClick={() => setOpen({ kind: 'startDates' })}>
+            Set start dates
+          </button>
           <button type="button" className="btn" onClick={() => setOpen({ kind: 'bulk' })}>
             Enroll from a list
           </button>
@@ -306,6 +323,12 @@ export function EnrollmentsPage() {
       )}
       {open?.kind === 'modules' && (
         <ModulesDialog row={open.row} onClose={() => setOpen(null)} onDone={done} />
+      )}
+      {open?.kind === 'startDate' && (
+        <StartDateDialog row={open.row} onClose={() => setOpen(null)} onDone={done} />
+      )}
+      {open?.kind === 'startDates' && options.data && (
+        <StartDateDialog options={options.data} onClose={() => setOpen(null)} onDone={done} />
       )}
       {open?.kind === 'withdraw' && (
         <WithdrawDialog row={open.row} onClose={() => setOpen(null)} onDone={done} />

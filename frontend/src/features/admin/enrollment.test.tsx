@@ -995,3 +995,55 @@ describe('programs', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('already a group')
   })
 })
+
+describe('start dates', () => {
+  it('shows a learner’s start date and changes it', async () => {
+    const calls = mockApi(
+      ENROLL,
+      routes([row({ starts_on: '2026-12-07' })], {
+        'POST /api/v1/admin/enrollments/31/start-date/': {
+          enrollments: [row({ starts_on: '2026-12-09' })],
+        },
+      }),
+    )
+    renderAt('/admin/enrollments')
+    expect(await screen.findByText('Starts Mon 7 Dec')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Start date' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('Weeks already open for them stay open')
+    fireEvent.change(within(dialog).getByLabelText('Start date'), {
+      target: { value: '2026-12-09' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(
+      await screen.findByText('Lea Learner starts CX Onboarding on Wed 9 Dec.'),
+    ).toBeInTheDocument()
+    expect(posts(calls, '/31/start-date/')[0].body).toEqual({ starts_on: '2026-12-09' })
+  })
+
+  it('sets one start date for everyone on a course', async () => {
+    const calls = mockApi(
+      ENROLL,
+      routes([row()], {
+        'POST /api/v1/admin/enrollments/start-date/': { enrollments: [row(), row({ id: 32 })] },
+      }),
+    )
+    renderAt('/admin/enrollments')
+    fireEvent.click(await screen.findByRole('button', { name: 'Set start dates' }))
+    const dialog = await screen.findByRole('dialog')
+    const save = within(dialog).getByRole('button', { name: 'Save' })
+    expect(save).toBeDisabled() // nobody chosen yet
+    fireEvent.change(within(dialog).getByLabelText('Course'), { target: { value: '1' } })
+    fireEvent.change(within(dialog).getByLabelText('Start date'), {
+      target: { value: '2026-12-14' },
+    })
+    fireEvent.click(save)
+    expect(
+      await screen.findByText('Start date set to Mon 14 Dec for 2 enrollments.'),
+    ).toBeInTheDocument()
+    expect(posts(calls, '/enrollments/start-date/')[0].body).toEqual({
+      starts_on: '2026-12-14',
+      course_id: 1,
+    })
+  })
+})

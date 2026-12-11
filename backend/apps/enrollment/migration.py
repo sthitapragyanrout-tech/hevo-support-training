@@ -384,6 +384,9 @@ def _execute(
     result["counts"]["modules_new"] = len(new_ids)
     result["counts"]["modules_new_off"] = len(new_off)
     if record:
+        from apps.progress import weeks
+
+        weeks.freeze([enrollment])  # weeks already open for them stay open
         enrollment.version = target
         enrollment.save(update_fields=["version"])
         modules_.write_exclusions(enrollment, off_target)

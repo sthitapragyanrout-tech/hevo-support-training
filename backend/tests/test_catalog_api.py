@@ -142,7 +142,8 @@ class TestCourseTree:
 
         # session + user lookup + version + nodes + activities prefetch
         # +1: which modules are switched off for this learner
-        with django_assert_max_num_queries(7):
+        # +1: which scheduled quizzes might be hidden until they open (none here)
+        with django_assert_max_num_queries(8):
             response = auth_client.get(reverse("catalog_api:course-tree", args=[cv.pk]))
         assert response.status_code == 200
 

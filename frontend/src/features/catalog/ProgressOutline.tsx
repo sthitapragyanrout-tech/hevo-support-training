@@ -17,6 +17,8 @@ export interface OutlineCourse {
   lessons_awaiting_review: number
   /** True once they have done anything in the course. */
   started: boolean
+  /** Everything open is done; what comes next isn't shown yet. */
+  caught_up?: boolean
   modules: ProgressModule[]
 }
 
@@ -41,6 +43,7 @@ const MARKER: Record<ProgressModule['state'], 'complete' | 'current' | 'default'
 
 const LESSON_LABEL: Record<ProgressLesson['state'], string> = {
   done: 'Done',
+  retake: 'Retake needed',
   awaiting_review: 'Waiting for marks',
   next: 'Up next',
   not_started: 'Not started',
@@ -80,7 +83,8 @@ export function ProgressOutline({
         <ul className={styles.courses}>
           {courses.map((c) => {
             const current = c.course_id === selected.course_id
-            const complete = c.lessons_total > 0 && c.lessons_done === c.lessons_total
+            const complete =
+              c.lessons_total > 0 && c.lessons_done === c.lessons_total && !c.caught_up
             const fresh = !c.started
             return (
               <li key={c.course_id}>
@@ -164,10 +168,13 @@ export function ProgressOutline({
                               ) : (
                                 l.title
                               )}
-                              {(l.state === 'awaiting_review' || !l.required) && (
+                              {(l.state === 'awaiting_review' ||
+                                l.state === 'retake' ||
+                                !l.required) && (
                                 <span className={styles.lessonMeta}>
                                   {[
                                     l.state === 'awaiting_review' && 'Waiting for marks',
+                                    l.state === 'retake' && 'Retake needed',
                                     !l.required && 'Optional',
                                   ]
                                     .filter(Boolean)

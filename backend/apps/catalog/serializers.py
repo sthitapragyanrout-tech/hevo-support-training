@@ -97,6 +97,7 @@ def build_course_tree(
     *,
     authoring: bool = False,
     hide_node_ids: frozenset[int] = frozenset(),
+    hide_activity_ids: frozenset[int] = frozenset(),
 ) -> dict:
     """Assemble the nested tree in Python from two queries (all nodes +
     their activities) instead of a recursive serializer, which would issue
@@ -108,7 +109,8 @@ def build_course_tree(
     and each node's `order`/`slug`.
 
     `hide_node_ids` are modules switched off for this learner: they (and everything under them)
-    are left out, so the sidebar, the landing page and the progress figures all agree.
+    are left out, so the sidebar, the landing page and the progress figures all agree. Lessons
+    and quizzes hidden until they open (`progress.concealed`) are left out the same way.
     """
     activity_serializer = AuthoringActivitySerializer if authoring else ActivitySummarySerializer
     nodes = list(
@@ -128,7 +130,9 @@ def build_course_tree(
             "description": node.description,
             "is_required": node.is_required,
             "estimated_minutes": node.estimated_minutes,
-            "activities": activity_serializer(node.activities.all(), many=True).data,
+            "activities": activity_serializer(
+                [a for a in node.activities.all() if a.pk not in hide_activity_ids], many=True
+            ).data,
             "children": [],
         }
         if authoring:

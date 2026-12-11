@@ -209,3 +209,76 @@ describe('Course detail', () => {
     expect(await screen.findByText('Course not found')).toBeInTheDocument()
   })
 })
+
+describe('Weekly schedule', () => {
+  const modules = [
+    { id: 11, title: 'Basics', week: null, placed: false },
+    { id: 12, title: 'Databases', week: null, placed: false },
+  ]
+  const none = {
+    has_schedule: false,
+    days_per_week: 5,
+    modules,
+    preview: { starts_on: '2026-12-09', weeks: [] },
+    updated_at: null,
+    updated_by: null,
+  }
+  const set = {
+    ...none,
+    has_schedule: true,
+    modules: [
+      { id: 11, title: 'Basics', week: 1, placed: true },
+      { id: 12, title: 'Databases', week: 2, placed: true },
+    ],
+    preview: {
+      starts_on: '2026-12-09',
+      weeks: [
+        { number: 1, opens_on: '2026-12-09', ends_on: '2026-12-15' },
+        { number: 2, opens_on: '2026-12-16', ends_on: '2026-12-22' },
+      ],
+    },
+  }
+
+  it('sets one up: a week for each module', async () => {
+    const calls = mockApi([PUBLISH], {
+      'GET /api/v1/admin/courses/1/': { body: DETAIL },
+      'GET /api/v1/admin/courses/1/schedule/': none,
+      'PUT /api/v1/admin/courses/1/schedule/': set,
+    })
+    renderAt('/admin/courses/1')
+    expect(await screen.findByText(/No weekly schedule/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Set up a weekly schedule…' }))
+    fireEvent.change(screen.getByLabelText(/Databases/), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save schedule' }))
+    expect(await screen.findByText('Saved. It applies to every learner now.')).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ weeks: { 11: 1, 12: 2 } })
+    const weeks = screen.getByRole('list', { name: 'Weeks' })
+    expect(weeks).toHaveTextContent('Week 1Opens on their start date · 9–15 Dec')
+    expect(weeks).toHaveTextContent('Week 2Opens Wed 16 Dec · 16–22 Dec')
+  })
+
+  it('shows the server’s reason when a schedule doesn’t fit', async () => {
+    mockApi([PUBLISH], {
+      'GET /api/v1/admin/courses/1/': { body: DETAIL },
+      'GET /api/v1/admin/courses/1/schedule/': none,
+      'PUT /api/v1/admin/courses/1/schedule/': {
+        status: 400,
+        body: { detail: 'The first module must be in Week 1.' },
+      },
+    })
+    renderAt('/admin/courses/1')
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up a weekly schedule…' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save schedule' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('The first module must be in Week 1.')
+  })
+
+  it('is read-only for someone who may only author', async () => {
+    mockApi([AUTHOR], {
+      'GET /api/v1/admin/courses/1/': { body: DETAIL },
+      'GET /api/v1/admin/courses/1/schedule/': set,
+    })
+    renderAt('/admin/courses/1')
+    expect(await screen.findByRole('list', { name: 'Weeks' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change weeks…' })).toBeNull()
+  })
+})

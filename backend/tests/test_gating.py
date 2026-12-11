@@ -105,8 +105,9 @@ class TestWhatIsLocked:
     ):
         lc.get(reverse("progress_api:course", args=[world["version"].id]))  # enrolls (see conftest)
         with django_assert_max_num_queries(
-            13
-        ):  # +1 enrollment, +1 switched-off modules, +1 written quizzes awaiting marks
+            15
+        ):  # +1 enrollment, +1 switched-off modules, +1 written quizzes awaiting marks,
+            # +1 quizzes hidden until they open, +1 is there a weekly schedule
             assert (
                 lc.get(reverse("progress_api:course", args=[world["version"].id])).status_code
                 == 200

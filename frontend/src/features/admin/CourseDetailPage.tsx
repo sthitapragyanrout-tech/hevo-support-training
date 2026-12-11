@@ -10,6 +10,7 @@ import { AdminPage } from './AdminPage'
 import { adminApi, type CourseDetail, type VersionRow } from './adminApi'
 import { formatDateTime } from './format'
 import { useQuery } from './useQuery'
+import { WeeklySchedulePanel } from './WeeklySchedulePanel'
 import styles from './people.module.css'
 
 function columns(): Column<VersionRow>[] {
@@ -60,6 +61,9 @@ function columns(): Column<VersionRow>[] {
 export function CourseDetailPage() {
   const { courseId = '' } = useParams()
   const canAuthor = useCan(CAN.authorContent)
+  const canPublish = useCan(CAN.publishCourse)
+  const canEnroll = useCan(CAN.manageEnrollments)
+  const canSchedule = canPublish || canEnroll
   const { data, loading, error, errorStatus, reload } = useQuery(
     () => adminApi.course(courseId),
     `course-${courseId}`,
@@ -144,6 +148,8 @@ export function CourseDetailPage() {
           empty="No versions."
         />
       </section>
+
+      <WeeklySchedulePanel courseId={data.id} canEdit={canSchedule} />
 
       {data.can_archive && (
         <section className={styles.section} aria-labelledby="availability">

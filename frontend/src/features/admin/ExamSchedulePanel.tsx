@@ -43,6 +43,24 @@ function describeTimes(t: Times): string {
   return parts.join(" · ");
 }
 
+/** "Hidden from learners until 12 Dec, 08:00 IST (2 hours before it opens)", or null. */
+function describeHiding(s: QuizExamSchedule): string | null {
+  if (!s.hidden_until_open) return null;
+  if (!s.shown_from) {
+    return "Hidden from learners until you set an opening time. What comes after it stays locked.";
+  }
+  const when = formatWhen(Date.parse(s.shown_from));
+  const hours = s.show_hours_before ?? 0;
+  const early =
+    hours > 0 ? ` (${plural(hours, "hour", "hours")} before it opens)` : "";
+  return Date.parse(s.shown_from) > Date.now()
+    ? `Hidden from learners until ${when}${early}.`
+    : `Shown to learners since ${when}${early}.`;
+}
+
+/** Choices for "show it to learners": at opening time, or this many hours before. */
+const EARLY_HOURS = [0, 1, 2, 3, 6, 12, 24, 48, 72];
+
 function zoneName(): string {
   const part = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })
     .formatToParts(new Date())
@@ -102,6 +120,7 @@ export function ExamSchedulePanel({
         Exam schedule
       </h2>
       <p>{describeTimes(schedule)}</p>
+      {describeHiding(schedule) && <p>{describeHiding(schedule)}</p>}
       <p className={styles.sub}>
         {schedule.set_here
           ? "Set here. It applies to every learner on every version of the course; the times in the course settings aren’t used."
@@ -189,9 +208,14 @@ function ScheduleDialog({
   const [limit, setLimit] = useState(() =>
     schedule.time_limit_minutes ? String(schedule.time_limit_minutes) : "",
   );
+  const [hidden, setHidden] = useState(() => !!schedule.hidden_until_open);
+  const [early, setEarly] = useState(() => schedule.show_hours_before ?? 0);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [openedAt] = useState(() => Date.now());
+  const earlyChoices = EARLY_HOURS.includes(early)
+    ? EARLY_HOURS
+    : [...EARLY_HOURS, early].sort((a, b) => a - b);
   const zone = zoneName();
 
   const closesIso = fromLocalInput(closes);
@@ -226,7 +250,7 @@ function ScheduleDialog({
       setProblem("The closing time must be after the opening time.");
       return;
     }
-    if (!opensIso && !closesIso && minutes === null) {
+    if (!opensIso && !closesIso && minutes === null && !hidden) {
       setProblem(
         "Set an opening time, a closing time or a time limit. To go back to the course’s times, use that button instead.",
       );
@@ -238,6 +262,8 @@ function ScheduleDialog({
         opens_at: opensIso,
         closes_at: closesIso,
         time_limit_minutes: minutes,
+        hidden_until_open: hidden,
+        show_hours_before: hidden ? early : 0,
       });
       onDone();
     } catch (err) {
@@ -308,6 +334,46 @@ function ScheduleDialog({
           end time. Published results stay published.
         </p>
       </div>
+      <div className={dialogStyles.field}>
+        <label>
+          <input
+            type="checkbox"
+            checked={hidden}
+            onChange={(e) => setHidden(e.target.checked)}
+          />{" "}
+          Hide from learners until it opens
+        </label>
+        <p className={dialogStyles.hint}>
+          Learners see no sign of it: not in the course, not in their progress.
+          Lessons after it stay locked and say only that they open after the
+          work before them. Anyone who has started it keeps seeing it. With no
+          opening time it stays hidden until you set one.
+        </p>
+      </div>
+      {hidden && (
+        <div className={dialogStyles.field}>
+          <label htmlFor={`sched-early-${quizId}`}>Show it to learners</label>
+          <select
+            id={`sched-early-${quizId}`}
+            className="input"
+            value={early}
+            onChange={(e) => setEarly(Number(e.target.value))}
+          >
+            {earlyChoices.map((h) => (
+              <option key={h} value={h}>
+                {h === 0
+                  ? "When it opens"
+                  : `${plural(h, "hour", "hours")} before it opens`}
+              </option>
+            ))}
+          </select>
+          {early > 0 && (
+            <p className={dialogStyles.hint}>
+              They can see it coming but can’t start it before it opens.
+            </p>
+          )}
+        </div>
+      )}
       {hidesReview && (
         <p role="note" className={dialogStyles.hint}>
           {plural(reviewing, "learner can", "learners can")} look back at their

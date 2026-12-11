@@ -101,6 +101,13 @@ class Enrollment(models.Model):
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
     )
     withdrawn_reason = models.CharField(max_length=300, blank=True)
+    # The learner's first day, which their weekly schedule counts from (see
+    # `progress.weeks`). Set to the day they were enrolled; an admin may change it.
+    starts_on = models.DateField(null=True, blank=True)
+    # The modules (their first copies) whose week has opened for them, kept so that a module,
+    # once open, never closes again when the start date, the schedule or the modules switched
+    # off change later.
+    opened_modules = models.JSONField(default=list, blank=True)
 
     class Meta:
         ordering = ["-enrolled_at", "-id"]

@@ -106,6 +106,9 @@ def set_modules(enrollment: Enrollment, enabled: Iterable[int]) -> Change:
     problems = open_ticket_blockers(row, set(after) - before)
     if problems:
         raise Conflict(problems[0])
+    from apps.progress import weeks
+
+    weeks.freeze([row])  # weeks already open for them stay open (see `progress.weeks`)
     write_exclusions(row, after)
     if set(after) != before:
         total = len(modules_of(row.version))

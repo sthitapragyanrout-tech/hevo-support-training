@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { Icon } from '../../components/Icon'
@@ -10,6 +10,8 @@ import { useCourse } from './courseContext'
 import { parseCourseIntro } from './courseIntro'
 import styles from './CourseLandingPage.module.css'
 import { lessonStatus, moduleMarker, unlockHint } from './lessonState'
+import { nextWeek, weekByModule, weekHeading } from './weekText'
+import { formatDay } from '../../lib/scheduleDates'
 import { ModuleSection } from './ModuleSection'
 import {
   firstIncompleteLesson,
@@ -35,7 +37,9 @@ export function CourseLandingPage() {
 
   const started = hasStarted(progress)
   const doneCount = lessons.filter((l) => progress.completed.has(l.node.id)).length
-  const allDone = lessons.length > 0 && doneCount === lessons.length
+  // Caught up: everything open is done and what comes next isn't shown yet (not "completed").
+  const caughtUp = progress.caughtUp === true
+  const allDone = lessons.length > 0 && doneCount === lessons.length && !caughtUp
   const minutes = totalMinutes(lessons)
   const serverNext = lessons.find((l) => l.node.id === progress.nextLessonId)
   const target =
@@ -46,11 +50,24 @@ export function CourseLandingPage() {
   const { lead, outcomes } = parseCourseIntro(root.description)
   const mix = activityMix(lessons)
 
+  // A weekly schedule: what has opened for them so far, and when the next week opens.
+  const plan = progress.schedule ?? null
+  const upcoming = nextWeek(plan)
+  const weekOf = weekByModule(plan)
+  const soFar = lessons.filter((l) => !progress.lockOf(l.node.id)?.opensOn).length
+  const counting = plan && soFar < lessons.length
+
   const statusText = allDone
     ? 'Completed'
-    : started
-      ? `${doneCount} of ${pluralize(lessons.length, 'lesson')} completed`
-      : 'Not started'
+    : caughtUp
+      ? upcoming
+        ? 'All caught up for this week'
+        : 'All caught up'
+      : started
+        ? counting
+          ? `${doneCount} of ${pluralize(soFar, 'lesson')} open so far`
+          : `${doneCount} of ${pluralize(lessons.length, 'lesson')} completed`
+        : 'Not started'
   const duration = minutes != null ? `~${formatMinutes(minutes)}` : null
   // One quiet line for small screens (the "At a glance" column is desktop-only).
   const metaLine = [
@@ -93,11 +110,26 @@ export function CourseLandingPage() {
                 />
                 <span>
                   {doneCount} of {lessons.length}
+                  {counting && ` · ${soFar} open so far`}
                 </span>
               </div>
             )}
 
-            {target ? (
+            {caughtUp && upcoming ? (
+              <div className={styles.start}>
+                <p className={styles.startsWith}>
+                  <strong>You’re all caught up for this week.</strong> Week {upcoming.number} opens{' '}
+                  {formatDay(upcoming.opens_on)}. Until then you can revisit any lesson below.
+                </p>
+              </div>
+            ) : caughtUp ? (
+              <div className={styles.start}>
+                <p className={styles.startsWith}>
+                  <strong>You’re all caught up.</strong> More of the course opens soon, and it will
+                  appear here. Until then you can revisit any lesson below.
+                </p>
+              </div>
+            ) : target ? (
               <div className={styles.start}>
                 <Link
                   to={`${basePath}/lessons/${target.node.id}`}
@@ -223,18 +255,30 @@ export function CourseLandingPage() {
             </p>
           ) : (
             <div>
-              {visible.map(({ module, lessons: shown }) => (
-                <ModuleSection
-                  key={module.node.id}
-                  basePath={basePath}
-                  module={module}
-                  lessons={shown}
-                  statusOf={statusOf}
-                  lockedHintOf={(lesson) => unlockHint(lesson, progress)}
-                  markerState={moduleMarker(module, progress, target?.moduleId ?? null)}
-                  variant="detailed"
-                />
-              ))}
+              {visible.map(({ module, lessons: shown }, i) => {
+                const week = weekOf.get(module.node.id)
+                const before = i > 0 ? weekOf.get(visible[i - 1].module.node.id) : undefined
+                return (
+                  <Fragment key={module.node.id}>
+                    {plan && week && week !== before && (
+                      <h3
+                        className={`${styles.weekHeading} ${week.open ? '' : styles.weekLater}`}
+                      >
+                        {weekHeading(week, plan)}
+                      </h3>
+                    )}
+                    <ModuleSection
+                      basePath={basePath}
+                      module={module}
+                      lessons={shown}
+                      statusOf={statusOf}
+                      lockedHintOf={(lesson) => unlockHint(lesson, progress)}
+                      markerState={moduleMarker(module, progress, target?.moduleId ?? null)}
+                      variant="detailed"
+                    />
+                  </Fragment>
+                )
+              })}
             </div>
           )}
         </section>

@@ -39,6 +39,16 @@ class CourseTreeView(APIView):
 
     def get(self, request: Request, pk: int) -> Response:
         version = get_object_or_404(_my_versions(request.user), pk=pk)
-        # Modules a trainer switched off for this learner are not part of their course.
+        from apps.progress import concealed
+
+        # Modules a trainer switched off for this learner are not part of their course, and a
+        # quiz hidden until it opens isn't shown (with its lesson, if that holds nothing else).
         hidden = access.disabled_module_ids(request.user, version)
-        return Response(build_course_tree(version, hide_node_ids=hidden))
+        later = concealed.for_learner(request.user, version)
+        return Response(
+            build_course_tree(
+                version,
+                hide_node_ids=hidden | later.lessons,
+                hide_activity_ids=later.activities,
+            )
+        )
