@@ -126,7 +126,8 @@ def test_two_module_changes_at_once_end_in_one_of_them_with_no_duplicates(make_r
     ]
     learner = make_role_user(Role.Name.LEARNER, username="lea", email="lea@e.com")
     row, _ = services.enroll(learner, w["course"])
-    first, a, b, c = w["module"], *extra
+    first = w["module"]
+    a, b, c = extra
     choices = [[first.pk], [first.pk, a.pk], [b.pk, c.pk], [first.pk, c.pk]]
 
     results = run_together([lambda ids=ids: modules.set_modules(row, ids) for ids in choices])
