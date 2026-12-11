@@ -203,7 +203,17 @@ export interface CourseProgressPayload {
   /** `sequential`: lessons unlock in order. `free`: everything is open. */
   learning_order?: 'free' | 'sequential'
   /** Locked lessons only: what to finish first (both null when that isn't shown yet). */
-  locked?: Record<string, { blocked_by: number | null; blocked_by_title: string | null }>
+  locked?: Record<
+    string,
+    {
+      blocked_by: number | null
+      blocked_by_title: string | null
+      /** Set when the lesson waits for its week to open (a weekly schedule): that day. */
+      opens_on?: string
+    }
+  >
+  /** The learner's weeks, when the course has a weekly schedule. */
+  schedule?: WeekPlan
   /** The first open, unfinished lesson (required ones first). */
   next_lesson_id?: number | null
   /** Everything open is done and what comes next isn't shown yet. */
@@ -371,6 +381,16 @@ export interface AttemptHistoryRow {
   submitted_at: string
 }
 
+/** A learner's weeks on a course with a weekly schedule, counted from their start date.
+ * Days are calendar days ("2026-12-15"). Weeks whose modules are all switched off for them are
+ * left out, so their numbers run 1, 2, 3… */
+export interface WeekPlan {
+  starts_on: string
+  /** The latest week open to them (null before the first opens). */
+  current: number | null
+  weeks: { number: number; opens_on: string; ends_on: string; open: boolean; modules: number[] }[]
+}
+
 /** One course in the learner's own progress report (facts only: no overall score or rank). */
 export interface ProgressCourse {
   course_id: number
@@ -385,6 +405,9 @@ export interface ProgressCourse {
   next_lesson: { id: number; title: string } | null
   /** Everything open is done; what comes next isn't shown yet. */
   caught_up?: boolean
+  /** With a weekly schedule: their weeks, and how many lessons are open to them so far. */
+  schedule?: WeekPlan
+  lessons_so_far?: number
   /** The course's modules in order (switched-off and empty ones left out). */
   modules: ProgressModule[]
   quizzes: ProgressQuiz[]

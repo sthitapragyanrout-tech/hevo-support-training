@@ -63,6 +63,17 @@ def course_summary(user, enrollment: Enrollment) -> dict[str, Any]:
     return _course(user, enrollment)
 
 
+def _schedule(payload: dict[str, Any], ordered) -> dict[str, Any]:
+    plan = payload.get("schedule")
+    if plan is None:
+        return {}
+    waiting = {lesson for lesson, why in payload["locked"].items() if why.get("opens_on")}
+    return {
+        "schedule": plan,
+        "lessons_so_far": sum(1 for lesson in ordered if lesson.id not in waiting),
+    }
+
+
 def _quiz_status(state: str | None, pending: bool, count: int) -> str:
     if pending:
         return "awaiting_review"
@@ -192,6 +203,8 @@ def _course(user, enrollment: Enrollment, *, learner: bool = False) -> dict[str,
         "started": bool(completed or awaiting_lessons or touched),
         "next_lesson": {"id": next_id, "title": titles[next_id]} if next_id in titles else None,
         "caught_up": bool(payload.get("caught_up")),
+        # A weekly schedule: their weeks, and how many lessons have opened so far.
+        **_schedule(payload, ordered),
         "modules": _modules(
             version,
             disabled,

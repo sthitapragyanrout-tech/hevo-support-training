@@ -121,6 +121,7 @@ def enrollment_rows(rows: list[Enrollment]) -> list[dict[str, Any]]:
             "state": e.state,
             "source": e.source,
             "enrolled_at": e.enrolled_at.isoformat(),
+            "starts_on": e.starts_on.isoformat() if e.starts_on else None,
             "withdrawn_at": e.withdrawn_at.isoformat() if e.withdrawn_at else None,
             "withdrawn_reason": e.withdrawn_reason,
         }
@@ -334,6 +335,7 @@ class EnrollmentListView(_View):
                 f"Choose at most {MAX_PEOPLE} people at a time. Use a list for more."
             )
         mentor = _mentor(body)
+        starts_on = _date(body, "starts_on")
         module_ids = _module_ids(body)
         if module_ids is not None and program is not None:
             raise ConsoleError(
@@ -352,13 +354,20 @@ class EnrollmentListView(_View):
         for uid in dict.fromkeys(ids):
             user = people[uid]
             if program is not None:
-                steps = services.enroll_program(user, program, mentor=mentor, by=request.user)
+                steps = services.enroll_program(
+                    user, program, mentor=mentor, by=request.user, starts_on=starts_on
+                )
                 results.append(_program_result(request, user, program, steps))
             else:
                 assert course is not None
                 try:
                     row, outcome = services.enroll(
-                        user, course, mentor=mentor, modules=module_ids, by=request.user
+                        user,
+                        course,
+                        mentor=mentor,
+                        modules=module_ids,
+                        by=request.user,
+                        starts_on=starts_on,
                     )
                 except (EnrollmentError, SimError) as exc:
                     results.append({"user": _who(user), "outcome": "failed", "detail": exc.message})
@@ -431,6 +440,7 @@ class BulkView(_View):
             modules=_module_ids(body),
             by=request.user,
             apply=apply,
+            starts_on=_date(body, "starts_on"),
         )
         if apply:
             for row in rows:
@@ -532,6 +542,66 @@ class GroupView(_View):
             changes={"from": before or "no group", "to": program.name if program else "no group"},
         )
         return Response(_one(row.pk))
+
+
+MAX_START_CHANGES = 500
+
+
+class StartDateView(_View):
+    """Set the day these learners start, which a weekly schedule counts from:
+    `{"enrollment_ids": [...], "starts_on": "2026-12-08"}`, or everyone active on a course and/or
+    in a group (`course_id`, `program_id`), or one (at `enrollments/<pk>/start-date/`). Weeks
+    already open for them stay open."""
+
+    def post(self, request: Request, pk: int | None = None) -> Response:
+        body = _body(request)
+        starts_on = _date(body, "starts_on")
+        if starts_on is None:
+            raise ConsoleError("Choose the day they start.")
+        ids: Any = [pk] if pk is not None else body.get("enrollment_ids")
+        if pk is None and ids is None:
+            course_id = _int(body, "course_id", required=False)
+            program_id = _int(body, "program_id", required=False)
+            if course_id is None and program_id is None:
+                raise ConsoleError("Choose a course or a group.")
+            matching = Enrollment.objects.filter(state=Enrollment.State.ACTIVE)
+            if course_id is not None:
+                matching = matching.filter(course_id=course_id)
+            if program_id is not None:
+                matching = matching.filter(program_id=program_id)
+            ids = list(matching.values_list("pk", flat=True)[: MAX_START_CHANGES + 1])
+            if not ids:
+                raise ConsoleError("No one active matches that.")
+        if pk is None:
+            if (
+                not isinstance(ids, list)
+                or not ids
+                or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids)
+            ):
+                raise ConsoleError("Choose at least one enrollment.")
+            if len(ids) > MAX_START_CHANGES:
+                raise ConsoleError(f"Choose at most {MAX_START_CHANGES} at a time.")
+        rows = list(_queryset().filter(pk__in=ids, state=Enrollment.State.ACTIVE))
+        if len(rows) != len(set(ids)):
+            raise ConsoleError("Some of those enrollments don’t exist or are withdrawn.", 404)
+        from apps.progress import weeks
+
+        before = {r.pk: r.starts_on for r in rows}
+        weeks.set_start(rows, starts_on)
+        for r in rows:
+            if before[r.pk] != starts_on:
+                audit.record(
+                    request,
+                    "enrollments.start_date",
+                    target_type="enrollment",
+                    target_id=r.pk,
+                    target_label=_label(r),
+                    changes={
+                        "from": before[r.pk].isoformat() if before[r.pk] else None,
+                        "to": starts_on.isoformat(),
+                    },
+                )
+        return Response({"enrollments": enrollment_rows(list(_queryset().filter(pk__in=ids)))})
 
 
 class ModulesView(_View):

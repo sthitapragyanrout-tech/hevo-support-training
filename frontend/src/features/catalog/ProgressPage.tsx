@@ -10,6 +10,8 @@ import styles from './ProgressPage.module.css'
 import { pluralize } from './treeUtils'
 import { NotEnrolled } from './NotEnrolled'
 import { useAsync } from './useAsync'
+import { nextWeek } from './weekText'
+import { formatDay } from '../../lib/scheduleDates'
 
 /** Your own results across the courses you are enrolled on: just the facts the platform records
  * about you. There is deliberately no overall score, pass/fail for a course or ranking here. */
@@ -101,6 +103,10 @@ function CourseSection({ course }: { course: ProgressCourse }) {
     course.lessons_total > 0 && course.lessons_done === course.lessons_total && !course.caught_up
   const headingId = `course-${course.version_id}`
   const fresh = course.lessons_total === 0 || !course.started
+  // A weekly schedule: what has opened so far, and when the next week opens.
+  const upcoming = nextWeek(course.schedule)
+  const soFar = course.lessons_so_far
+  const counting = course.schedule != null && soFar != null && soFar < course.lessons_total
 
   return (
     <section className={styles.course} aria-labelledby={headingId}>
@@ -128,6 +134,7 @@ function CourseSection({ course }: { course: ProgressCourse }) {
             />
             <p className={styles.counts}>
               {course.lessons_done} of {pluralize(course.lessons_total, 'lesson')} complete
+              {counting && ` · ${soFar} open so far`}
               {course.lessons_awaiting_review > 0 &&
                 ` · ${course.lessons_awaiting_review} waiting for marks or a rating`}
             </p>
@@ -136,6 +143,8 @@ function CourseSection({ course }: { course: ProgressCourse }) {
         <p className={styles.next}>
           {complete ? (
             'All lessons complete.'
+          ) : course.caught_up && upcoming ? (
+            `You’re all caught up for this week. Week ${upcoming.number} opens ${formatDay(upcoming.opens_on)}.`
           ) : course.caught_up ? (
             'You’re all caught up. More of the course opens soon.'
           ) : course.next_lesson ? (

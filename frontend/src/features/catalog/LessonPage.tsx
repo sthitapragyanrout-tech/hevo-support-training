@@ -125,6 +125,7 @@ export function LessonPage() {
           </header>
           <LockedLesson
             basePath={basePath}
+            opensOn={lock.opensOn}
             blockedBy={
               lock.blockedBy != null
                 ? { id: lock.blockedBy, title: blocker?.node.title ?? lock.title ?? '' }

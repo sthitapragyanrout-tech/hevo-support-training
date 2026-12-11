@@ -33,7 +33,7 @@ from apps.activities.registry import get_type, is_completable
 from apps.catalog.models import Activity, ContentNode, CourseVersion
 from apps.enrollment import access
 
-from . import concealed, release, schedules, sequencing
+from . import concealed, release, schedules, sequencing, weeks
 from .models import ActivityAttempt, ActivityProgress, LessonCompletion
 
 
@@ -107,6 +107,15 @@ class LessonLocked(ProgressError):
             else f"This opens after {concealed.LATER}."
         )
         self.blocked_by = blocked_by_id
+
+
+class LessonWaiting(LessonLocked):
+    """The lesson's week of the course's weekly schedule hasn't opened for the learner yet."""
+
+    def __init__(self, opens_on):
+        ProgressError.__init__(self, f"This lesson opens on {opens_on:%a %-d %b}.")
+        self.blocked_by = None
+        self.opens_on = opens_on
 
 
 class LessonBlocked(ProgressError):
@@ -214,17 +223,22 @@ def lock_of(user, lesson: ContentNode | None) -> LessonLocked | None:
     if lesson is None:
         return None
     version = lesson.course_version
-    if version.learning_order != sequencing.SEQUENTIAL:
+    disabled = access.disabled_module_ids(user, version)
+    # A weekly schedule: is the lesson's week open for them yet? (Any course, in order or not.)
+    waiting = weeks.waiting_lessons(version, weeks.for_learner(user, version, disabled=disabled))
+    if version.learning_order != sequencing.SEQUENTIAL and lesson.pk not in waiting:
         return None
-    lessons = _lessons_in_order(version, access.disabled_module_ids(user, version))
+    lessons = _lessons_in_order(version, disabled)
     completed = set(
         LessonCompletion.objects.filter(user=user, node__course_version=version).values_list(
             "node_id", flat=True
         )
     )
-    state = sequencing.lesson_availability(lessons, completed, version.learning_order).get(
+    state = sequencing.lesson_availability(lessons, completed, version.learning_order, waiting).get(
         lesson.pk
     )
+    if state is not None and state.locked and state.opens_on is not None:
+        return LessonWaiting(state.opens_on)
     if state is not None and state.locked and state.blocked_by is not None:
         if state.blocked_by in concealed.for_learner(user, version).lessons:
             return LessonLocked(None, None)
@@ -1042,10 +1056,16 @@ def course_progress(user, version_id: int) -> dict:
     ordered = _lessons_in_order(version, disabled)
     # A lesson awaiting a rating has opened what follows it, but isn't complete.
     done = {node_id for node_id, _ in completions}
-    availability = sequencing.lesson_availability(ordered, done, version.learning_order)
+    # A weekly schedule: lessons whose week hasn't opened for them are locked until it does.
+    plan = weeks.for_learner(user, version, disabled=disabled)
+    waiting = weeks.waiting_lessons(version, plan)
+    availability = sequencing.lesson_availability(ordered, done, version.learning_order, waiting)
     titles = {lesson.id: lesson.title for lesson in ordered}
-    next_id = sequencing.next_lesson_id(ordered, done, version.learning_order)
-    caught_up = next_id in concealed_now.lessons
+    next_id = sequencing.next_lesson_id(ordered, done, version.learning_order, waiting)
+    # Caught up: what comes next is hidden, or everything open is done and more opens later.
+    caught_up = next_id in concealed_now.lessons or (
+        next_id is None and any(lesson.id not in done for lesson in ordered if lesson.id in waiting)
+    )
     return {
         "completed_lessons": lessons,
         "awaiting_review_lessons": awaiting,
@@ -1059,19 +1079,31 @@ def course_progress(user, version_id: int) -> dict:
         # Only the locked lessons, each with what to finish first: nothing named when that is a
         # hidden quiz's lesson.
         "locked": {
-            lesson_id: {"blocked_by": None, "blocked_by_title": None}
-            if a.blocked_by in concealed_now.lessons
-            else {"blocked_by": a.blocked_by, "blocked_by_title": titles[a.blocked_by]}
+            lesson_id: _lock_payload(a, titles, concealed_now.lessons)
             for lesson_id, a in availability.items()
-            if a.locked and a.blocked_by is not None and lesson_id not in hidden_lessons
+            if a.locked
+            and (a.blocked_by is not None or a.opens_on is not None)
+            and lesson_id not in hidden_lessons
         },
         # What's next is hidden: they have done everything they can for now.
         "next_lesson_id": None if caught_up else next_id,
         **({"caught_up": True} if caught_up else {}),
         **({"retake_lessons": sorted(retake)} if retake else {}),
+        # The learner's weeks, when the course has a weekly schedule.
+        **({"schedule": plan.payload()} if plan is not None else {}),
         # Only when there is something to say, so an ordinary course's payload is unchanged.
         **({"quiz_runs": quiz_runs} if quiz_runs else {}),
     }
+
+
+def _lock_payload(a: sequencing.Availability, titles, hidden_lessons) -> dict[str, Any]:
+    """Why a locked lesson is locked: its week opens later, or what to finish first (nothing
+    named when that is a hidden quiz's lesson)."""
+    if a.opens_on is not None:
+        return {"blocked_by": None, "blocked_by_title": None, "opens_on": a.opens_on.isoformat()}
+    if a.blocked_by in hidden_lessons:
+        return {"blocked_by": None, "blocked_by_title": None}
+    return {"blocked_by": a.blocked_by, "blocked_by_title": titles[a.blocked_by]}
 
 
 def _needing_retake(user, lesson_ids: list[int]) -> set[int]:

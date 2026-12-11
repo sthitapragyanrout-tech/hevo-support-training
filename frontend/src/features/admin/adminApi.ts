@@ -458,6 +458,16 @@ export interface VersionRow {
   published_by: string | null
 }
 
+export interface CourseSchedule {
+  has_schedule: boolean
+  days_per_week: number
+  modules: { id: number; title: string; week: number | null; placed: boolean }[]
+  /** The weeks' dates for someone starting on `starts_on`. */
+  preview: { starts_on: string; weeks: { number: number; opens_on: string; ends_on: string }[] }
+  updated_at: string | null
+  updated_by: string | null
+}
+
 export interface CourseDetail extends CourseRow {
   versions_history: VersionRow[]
   can_archive: boolean
@@ -877,6 +887,8 @@ export interface EnrollmentRow {
   state: EnrollmentState
   source: string
   enrolled_at: string
+  /** The day they start; a weekly schedule counts their weeks from it. */
+  starts_on: string | null
   withdrawn_at: string | null
   withdrawn_reason: string
 }
@@ -1092,6 +1104,12 @@ export const adminApi = {
   exportUrl: (course?: number | string) => admin('results/export/', { course }),
   courseList: (q: Query) => request<Paged<CourseRow>>(admin('courses/', q)),
   course: (id: number | string) => request<CourseDetail>(admin(`courses/${id}/`)),
+  courseSchedule: (id: number | string, start?: string) =>
+    request<CourseSchedule>(admin(`courses/${id}/schedule/`, { start })),
+  saveCourseSchedule: (id: number | string, weeks: Record<number, number>, start?: string) =>
+    request<CourseSchedule>(admin(`courses/${id}/schedule/`, { start }), send('PUT', { weeks })),
+  clearCourseSchedule: (id: number | string) =>
+    request<CourseSchedule>(admin(`courses/${id}/schedule/`), { method: 'DELETE' }),
   archiveCourse: (id: number) =>
     request<CourseRow>(admin(`courses/${id}/archive/`), { method: 'POST' }),
   restoreCourse: (id: number) =>
@@ -1199,6 +1217,7 @@ export const adminApi = {
     program_id?: number
     mentor_id?: number | null
     module_ids?: number[]
+    starts_on?: string | null
   }) => request<{ results: EnrollResult[] }>(admin('enrollments/'), send('POST', body)),
   bulkEnroll: (body: {
     text: string
@@ -1206,6 +1225,7 @@ export const adminApi = {
     program_id?: number
     mentor_id?: number | null
     module_ids?: number[]
+    starts_on?: string | null
     apply: boolean
   }) => request<BulkReply>(admin('enrollments/bulk/'), send('POST', body)),
   withdraw: (id: number, reason: string) =>
@@ -1216,6 +1236,16 @@ export const adminApi = {
     request<EnrollmentRow>(
       admin(`enrollments/${id}/mentor/`),
       send('POST', { mentor_id: mentorId }),
+    ),
+  setStartDate: (id: number, startsOn: string) =>
+    request<{ enrollments: EnrollmentRow[] }>(
+      admin(`enrollments/${id}/start-date/`),
+      send('POST', { starts_on: startsOn }),
+    ),
+  setStartDates: (body: { starts_on: string; course_id?: number; program_id?: number }) =>
+    request<{ enrollments: EnrollmentRow[] }>(
+      admin('enrollments/start-date/'),
+      send('POST', body),
     ),
   setGroup: (id: number, programId: number | null) =>
     request<EnrollmentRow>(

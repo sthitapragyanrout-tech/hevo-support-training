@@ -13,6 +13,7 @@ import {
   type RatedSummary,
   type SimSummary,
   type WatchSummary,
+  type WeekPlan,
 } from '../../lib/api'
 
 export interface Progress {
@@ -49,6 +50,8 @@ export interface Progress {
   caughtUp?: boolean
   /** Lessons open but not complete: a quiz in them needs another try. */
   retake?: Set<number>
+  /** The learner's weeks, when the course has a weekly schedule. */
+  schedule?: WeekPlan | null
   /** The server's idea of what to do next (open, unfinished, required first). */
   nextLessonId: number | null
   /** A plain-language problem from the last action, if any. */
@@ -77,6 +80,8 @@ export interface Progress {
 export interface LessonLock {
   blockedBy: number | null
   title: string | null
+  /** The day its week opens, when it waits for a weekly schedule ("2026-12-15"). */
+  opensOn?: string | null
 }
 
 interface Snapshot {
@@ -95,6 +100,7 @@ interface Snapshot {
   nextLessonId: number | null
   caughtUp: boolean
   retake: Set<number>
+  schedule: WeekPlan | null
   loaded: boolean
 }
 
@@ -114,6 +120,7 @@ const EMPTY: Snapshot = {
   nextLessonId: null,
   caughtUp: false,
   retake: new Set(),
+  schedule: null,
   loaded: false,
 }
 
@@ -181,12 +188,13 @@ export function useProgress(versionId: number | null, enabled = true): Progress 
       locked: Object.fromEntries(
         Object.entries(data.locked ?? {}).map(([id, l]) => [
           Number(id),
-          { blockedBy: l.blocked_by, title: l.blocked_by_title },
+          { blockedBy: l.blocked_by, title: l.blocked_by_title, opensOn: l.opens_on ?? null },
         ]),
       ),
       nextLessonId: data.next_lesson_id ?? null,
       caughtUp: data.caught_up === true,
       retake: new Set(data.retake_lessons ?? []),
+      schedule: data.schedule ?? null,
       loaded: true,
     })
   }, [versionId])
@@ -243,6 +251,7 @@ export function useProgress(versionId: number | null, enabled = true): Progress 
       nextLessonId: state.nextLessonId,
       caughtUp: state.caughtUp,
       retake: state.retake,
+      schedule: state.schedule,
       error,
       clearError: () => setError(null),
       startActivity: (id) =>

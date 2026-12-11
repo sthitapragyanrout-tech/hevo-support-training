@@ -7,6 +7,7 @@ import { CAN } from '../../lib/capabilityKeys'
 import { ConfirmDialog } from '../studio/ConfirmDialog'
 import { AdminPage } from './AdminPage'
 import { ProgressBar } from '../../components/ProgressBar'
+import { formatDay } from '../../lib/scheduleDates'
 import { OutlineLayout, ProgressOutline } from '../catalog/ProgressOutline'
 import { ProgressScores } from '../catalog/ProgressScores'
 import { RATED_STATUS } from '../catalog/progressLabels'
@@ -485,6 +486,12 @@ function CourseView({
           <p className={styles.sub}>
             Version {course.version}
             {course.group ? ` · Group ${course.group.name}` : ' · No group'}
+            {course.schedule &&
+              ` · Start date ${formatDay(course.schedule.starts_on)} · ${
+                course.schedule.current
+                  ? `week ${course.schedule.current} of ${course.schedule.weeks.length}`
+                  : 'no week open yet'
+              }`}
           </p>
         </div>
         <div className={styles.courseStats}>

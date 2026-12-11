@@ -149,6 +149,16 @@ urlpatterns = [
     path("enrollments/people/", enrollments.PeopleView.as_view(), name="enrollment-people"),
     path("enrollments/bulk/", enrollments.BulkView.as_view(), name="enrollment-bulk"),
     path(
+        "enrollments/start-date/",
+        enrollments.StartDateView.as_view(),
+        name="enrollment-start-dates",
+    ),
+    path(
+        "enrollments/<int:pk>/start-date/",
+        enrollments.StartDateView.as_view(),
+        name="enrollment-start-date",
+    ),
+    path(
         "enrollments/<int:pk>/withdraw/",
         enrollments.WithdrawView.as_view(),
         name="enrollment-withdraw",
@@ -206,6 +216,11 @@ urlpatterns = [
     ),
     path("courses/", courses.CourseListView.as_view(), name="courses"),
     path("courses/<int:course_id>/", courses.CourseDetailView.as_view(), name="course"),
+    path(
+        "courses/<int:course_id>/schedule/",
+        courses.CourseScheduleView.as_view(),
+        name="course-schedule",
+    ),
     path(
         "courses/<int:course_id>/archive/",
         courses.CourseArchiveView.as_view(),

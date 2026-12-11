@@ -99,8 +99,12 @@ def enroll(
     by=None,
     source: str = Enrollment.Source.MANUAL,
     now=None,
+    starts_on=None,
 ) -> tuple[Enrollment, str]:
     """Put `user` on `course`. Returns (the enrollment, ENROLLED | REACTIVATED | ALREADY).
+
+    `starts_on` is the learner's first day, which a weekly schedule counts from (default: the
+    day they are enrolled, in the schedule's time zone).
 
     `modules` are the module ids to give them (None = every module). It sets a new or
     re-activated enrollment; for someone already enrolled it is ignored (use `set_modules`)."""
@@ -110,6 +114,9 @@ def enroll(
     version = enrollable_version(course)
     _check_mentor(user, mentor)
     off = modules_.excluded_ids(version, modules)
+    from apps.progress import weeks
+
+    first_day = starts_on or weeks.local_date(now)
 
     row = Enrollment.objects.select_for_update().filter(user=user, course=course).first()
     if row is None:
@@ -124,6 +131,7 @@ def enroll(
                     source=source,
                     enrolled_at=now,
                     enrolled_by=by,
+                    starts_on=first_day,
                 )
                 modules_.write_exclusions(row, off)
             outcome = ENROLLED
@@ -137,6 +145,7 @@ def enroll(
         row.source = source
         row.enrolled_at = now
         row.enrolled_by = by
+        row.starts_on = first_day
         row.withdrawn_at = None
         row.withdrawn_by = None
         row.withdrawn_reason = ""
@@ -235,7 +244,9 @@ def program_courses(program: Program) -> list[Course]:
     return [i.course for i in program.items.select_related("course").order_by("order", "id")]
 
 
-def enroll_program(user, program: Program, *, mentor=None, by=None, now=None) -> list[CourseResult]:
+def enroll_program(
+    user, program: Program, *, mentor=None, by=None, now=None, starts_on=None
+) -> list[CourseResult]:
     """Enroll `user` on every course in the program that can be enrolled on. A course that
     cannot (no published version, archived) is reported, not an error: the rest go ahead."""
     if program.archived_at is not None:
@@ -251,6 +262,7 @@ def enroll_program(user, program: Program, *, mentor=None, by=None, now=None) ->
                 by=by,
                 source=Enrollment.Source.PROGRAM,
                 now=now,
+                starts_on=starts_on,
             )
             out.append(CourseResult(course, outcome))
         except Conflict as exc:
@@ -344,6 +356,7 @@ def bulk(
     by=None,
     apply: bool = False,
     now=None,
+    starts_on=None,
 ) -> list[Row]:
     """Read the list and say what would happen to each row; with `apply`, do it.
 
@@ -380,7 +393,7 @@ def bulk(
     for row in rows:
         _judge(row, by_email, learner_ids, seen, targets, default_mentor, program)
         if apply and row.actionable:
-            _apply_row(row, targets, program, by, now, modules)
+            _apply_row(row, targets, program, by, now, modules, starts_on)
     return rows
 
 
@@ -447,7 +460,7 @@ def _judge(row, by_email, learner_ids, seen, targets, default_mentor, program) -
         row.status, row.detail = "nothing_to_enroll", row.courses[0]["detail"]
 
 
-def _apply_row(row: Row, targets, program, by, now, modules=None) -> None:
+def _apply_row(row: Row, targets, program, by, now, modules=None, starts_on=None) -> None:
     try:
         with transaction.atomic():
             for course in targets:
@@ -460,6 +473,7 @@ def _apply_row(row: Row, targets, program, by, now, modules=None) -> None:
                     by=by,
                     source=Enrollment.Source.PROGRAM if program else Enrollment.Source.IMPORT,
                     now=now,
+                    starts_on=starts_on,
                 )
                 for entry in row.courses:
                     if entry["id"] == course.pk and entry["state"] in ("enroll", "reactivate"):

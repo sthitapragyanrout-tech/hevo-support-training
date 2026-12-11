@@ -1,4 +1,5 @@
 import type { LessonStatus } from '../../components/StatusIcon'
+import { formatDay } from '../../lib/scheduleDates'
 import { moduleComplete, type Lesson, type Module } from './treeUtils'
 import { hasStarted, type Progress } from './useProgress'
 
@@ -38,6 +39,7 @@ export function unlockHint(lesson: Lesson, progress: Progress): string | null {
 }
 
 /** Why a locked lesson is locked, never naming something not shown yet. */
-export function lockHint(lock: { title: string | null }): string {
+export function lockHint(lock: { title: string | null; opensOn?: string | null }): string {
+  if (lock.opensOn) return `Opens ${formatDay(lock.opensOn)}`
   return lock.title ? `Unlocks when you complete “${lock.title}”` : 'Opens after the work before it'
 }

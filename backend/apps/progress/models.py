@@ -195,6 +195,26 @@ class VideoWatch(models.Model):
         return f"{self.user} · {self.activity} · {self.credited_seconds:.0f}s"
 
 
+class ModuleWeek(models.Model):
+    """Which week of a course's weekly schedule a module opens in, set by an admin on the
+    course's page. Like `QuizSchedule` it lives outside the course version, so it applies to
+    every version at once with no publishing: `module` is the first copy of the module, the one
+    later versions' copies lead back to through `ContentNode.origin` (see `progress.weeks`).
+    A course with no rows has no schedule."""
+
+    module = models.OneToOneField(
+        "catalog.ContentNode", on_delete=models.CASCADE, related_name="schedule_week"
+    )
+    week = models.PositiveSmallIntegerField()
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"Week {self.week} · {self.module}"
+
+
 class QuizSchedule(models.Model):
     """When a scheduled quiz opens and closes, and its time limit, as set by an admin on the
     quiz's results page. It replaces the times in the quiz's settings (which live in the course

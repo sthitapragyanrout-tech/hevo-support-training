@@ -145,6 +145,8 @@ LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
 USE_I18N = True
 USE_TZ = True
+# Weekly course schedules open at midnight in this zone (see `progress.weeks`).
+COURSE_SCHEDULE_TIME_ZONE = env("COURSE_SCHEDULE_TIME_ZONE", default="Asia/Kolkata")
 
 STATIC_URL = "static/"
 STATIC_ROOT = env.path("STATIC_ROOT", default=str(BASE_DIR / "staticfiles"))
