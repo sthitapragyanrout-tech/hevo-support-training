@@ -1,0 +1,99 @@
+/* A live session on the course page: quiet, outlined, with the join link as the one action. */
+.card {
+  margin: var(--sp-3) 0;
+  padding: var(--sp-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md, 10px);
+  background: var(--bg);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-4);
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--fs-15);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.meta {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-13);
+  color: var(--text-muted);
+}
+
+.status {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+}
+
+.live {
+  color: var(--success);
+}
+
+.group {
+  margin-top: var(--sp-3);
+}
+
+.groupTitle {
+  margin: 0 0 var(--sp-1);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.list {
+  margin: 0;
+  padding-left: var(--sp-5);
+  font-size: var(--fs-14);
+}
+
+.video {
+  display: block;
+  width: 100%;
+  max-width: 640px;
+  margin-top: var(--sp-2);
+  border-radius: var(--radius-sm, 6px);
+  background: #000;
+}
+
+.list li + li {
+  margin-top: var(--sp-1);
+}
+
+.list a :global(svg) {
+  margin-left: 4px;
+  vertical-align: -1px;
+}
+
+.description,
+.note {
+  display: block;
+  font-size: var(--fs-13);
+  line-height: 1.45;
+}
+
+.description {
+  color: var(--text-body);
+}
+
+.note {
+  color: var(--text-muted);
+}
+
+.kind {
+  margin-left: var(--sp-2);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--text-muted);
+}

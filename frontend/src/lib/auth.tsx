@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { authApi, onSignedOut, type User } from './api'
 
@@ -7,12 +7,16 @@ interface AuthContextValue {
   loading: boolean
   /** The session ended while the app was open (not a deliberate sign-out). */
   signedOut: boolean
+  /** Whose session that was: only they are taken back to where they were. */
+  endedFor: number | null
+  /** They pressed Log out: the next sign-in starts from the home page. */
+  signedOutOnPurpose: boolean
   /** The sign-in check on load keeps failing (no network, or the server is restarting): we
    * don't know yet whether they are signed in, so the app waits and keeps trying. */
   unreachable: boolean
   /** Check again now instead of waiting for the next try. */
   retryNow: () => void
-  login: (login: string, password: string) => Promise<void>
+  login: (login: string, password: string) => Promise<User>
   logout: () => Promise<void>
   /** Change the signed-in person's own password; updates who they are. */
   changePassword: (current: string, next: string) => Promise<void>
@@ -27,6 +31,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
   const [signedOut, setSignedOut] = useState(false)
+  const [endedFor, setEndedFor] = useState<number | null>(null)
+  const [signedOutOnPurpose, setSignedOutOnPurpose] = useState(false)
+  // Who is signed in, for the session-ended listener (set up once) to read.
+  const current = useRef<User | null>(null)
+  useEffect(() => {
+    current.current = user
+  }, [user])
   const [unreachable, setUnreachable] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const retryNow = () => setAttempt((n) => n + 1)
@@ -36,6 +47,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       onSignedOut(() => {
+        setEndedFor(current.current?.id ?? null)
         setUser(null)
         setSignedOut(true)
       }),
@@ -79,12 +91,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   async function login(loginValue: string, password: string) {
     const res = await authApi.login(loginValue, password)
     setSignedOut(false)
+    setSignedOutOnPurpose(false)
     setUser(res.user)
+    return res.user
   }
 
   async function logout() {
     await authApi.logout()
     setSignedOut(false)
+    setEndedFor(null)
+    setSignedOutOnPurpose(true)
     setUser(null)
   }
 
@@ -98,6 +114,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         loading,
         signedOut,
+        endedFor,
+        signedOutOnPurpose,
         unreachable,
         retryNow,
         login,

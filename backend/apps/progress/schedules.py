@@ -14,15 +14,17 @@ lookup.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 from django.db import transaction
 
+from apps import lockorder
 from apps.activities import quiz
 from apps.catalog.models import Activity
 
-from .models import QuizSchedule
+from . import locks
+from .models import QuizSchedule, QuizVisibility
 
 KEYS = ("opens_at", "closes_at", "time_limit_minutes")
 # "Show it to learners N hours before it opens", for a quiz hidden until it opens: up to a week.
@@ -99,38 +101,24 @@ def effective(activity: Activity) -> quiz.Schedule:
 # --------------------------------------------------------------------- admin
 
 
-def shown_from(found: QuizSchedule) -> datetime | None:
-    """When a quiz hidden until it opens appears to learners (None: not yet known, since it has
-    no opening time)."""
-    if found.opens_at is None:
-        return None
-    return found.opens_at - timedelta(hours=found.show_hours_before)
-
-
-def hidden_now(found: QuizSchedule, now: datetime) -> bool:
-    """Is this quiz hidden from learners at `now`? (Before it is shown; always, with no opening
-    time.) Learners who have started it or been let in are dealt with by the caller."""
-    if not found.hidden_until_open:
-        return False
-    appears = shown_from(found)
-    return appears is None or now < appears
-
-
 def describe(activity: Activity) -> dict[str, Any]:
-    """The schedule an admin sees: the times that apply, the course's own, whether the admin's
-    replace them, and whether the quiz is hidden from learners until it opens."""
+    """The schedule an admin sees: the times that apply, the course's own, and whether the
+    admin's replace them. (Whether learners see the quiz is `visibility.describe`; it is repeated
+    here as `hidden_until_open`, for the schedule panel.)"""
+    from . import visibility
+
     own = quiz.schedule(activity.config)
     found = overrides([activity.pk]).get(activity.pk) if own.any else None
-    hidden = bool(found and found.hidden_until_open)
-    appears = shown_from(found) if found and hidden else None
+    seen = visibility.describe(activity)
+    hidden = seen["mode"] == visibility.Mode.UNTIL_OPEN
     return {
         **(values(found) if found else own.payload()),
         "set_here": found is not None,
         "course": own.payload(),
         "updated_at": _iso(found.updated_at) if found else None,
         "hidden_until_open": hidden,
-        "show_hours_before": found.show_hours_before if found and hidden else 0,
-        "shown_from": _iso(appears),
+        "show_hours_before": seen["show_hours_before"] if hidden else 0,
+        "shown_from": seen["shown_from"] if hidden else None,
     }
 
 
@@ -144,26 +132,10 @@ def _require_scheduled(activity: Activity) -> None:
         )
 
 
-def _hiding(body: dict) -> tuple[bool, int]:
-    """(hidden until it opens, hours before opening to show it) from the request."""
-    from .services import BadAnswers
-
-    hidden = body.get("hidden_until_open") is True
-    hours = body.get("show_hours_before", 0)
-    if hours in ("", None):
-        hours = 0
-    if isinstance(hours, bool) or not isinstance(hours, int) or not 0 <= hours <= MAX_SHOW_HOURS:
-        raise BadAnswers(
-            f"Show it between 0 and {MAX_SHOW_HOURS} hours before it opens, in whole hours."
-        )
-    return hidden, hours if hidden else 0
-
-
 def save(activity: Activity, body: Any, by) -> dict[str, Any]:
     """Set this quiz's schedule (every version). Returns the change, for the audit entry.
     Attempts already under way keep their deadline; the new times apply from the next start.
-    A quiz hidden until it opens may be left without any time while its date isn't known: it
-    stays hidden until one is set."""
+    Who sees the quiz is set apart (`visibility.set_mode`)."""
     from .services import BadAnswers
 
     _require_scheduled(activity)
@@ -172,9 +144,8 @@ def save(activity: Activity, body: Any, by) -> dict[str, Any]:
     problems = quiz.schedule_problems(candidate)
     if problems:
         raise BadAnswers(" ".join(problems))
-    hidden, hours = _hiding(body)
     plan = quiz.schedule(candidate)
-    if not plan.any and not hidden:
+    if not plan.any:
         raise BadAnswers(
             "Set an opening time, a closing time or a time limit. To go back to the course’s "
             "times, clear the schedule instead."
@@ -182,12 +153,17 @@ def save(activity: Activity, body: Any, by) -> dict[str, Any]:
     before = describe(activity)
     root = roots([activity.pk])[activity.pk]
     with transaction.atomic():
+        locks.quiz_exclusive(root)  # learners' attempts in flight finish first, then wait
+        lockorder.take(lockorder.QUIZ_SETTINGS)
         found, _ = QuizSchedule.objects.select_for_update().get_or_create(quiz_id=root)
         found.opens_at = plan.opens_at
         found.closes_at = plan.closes_at
         found.time_limit_minutes = candidate["time_limit_minutes"]
-        found.hidden_until_open = hidden
-        found.show_hours_before = hours
+        # The old columns follow the quiz's visibility (kept for a rollback; see migration 0017).
+        seen = QuizVisibility.objects.filter(quiz_id=root).first()
+        until_open = seen is not None and seen.mode == QuizVisibility.Mode.UNTIL_OPEN
+        found.hidden_until_open = until_open
+        found.show_hours_before = seen.show_hours_before if seen is not None and until_open else 0
         found.updated_by = by
         found.save()
     return {"before": _audited(before), "after": _audited(describe(activity))}
@@ -198,7 +174,9 @@ def clear(activity: Activity) -> dict[str, Any]:
     _require_scheduled(activity)
     before = describe(activity)
     root = roots([activity.pk])[activity.pk]
-    removed, _ = QuizSchedule.objects.filter(quiz_id=root).delete()
+    with transaction.atomic():
+        locks.quiz_exclusive(root)
+        removed, _ = QuizSchedule.objects.filter(quiz_id=root).delete()
     return {
         "before": _audited(before),
         "after": quiz.schedule(activity.config).payload(),

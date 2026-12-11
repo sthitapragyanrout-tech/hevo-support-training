@@ -10,7 +10,9 @@ import { useCourse } from './courseContext'
 import { parseCourseIntro } from './courseIntro'
 import styles from './CourseLandingPage.module.css'
 import { lessonStatus, moduleMarker, unlockHint } from './lessonState'
+import { LiveSessionCard } from './LiveSessionCard'
 import { nextWeek, weekByModule, weekHeading } from './weekText'
+import type { LearnerLiveSession, WeekPlan } from '../../lib/api'
 import { formatDay } from '../../lib/scheduleDates'
 import { ModuleSection } from './ModuleSection'
 import {
@@ -54,6 +56,13 @@ export function CourseLandingPage() {
   const plan = progress.schedule ?? null
   const upcoming = nextWeek(plan)
   const weekOf = weekByModule(plan)
+  const sessions = progress.liveSessions ?? []
+  const afterModule = (id: number) => sessions.filter((x) => x.module_id === id)
+  const inWeek = (n: number) => sessions.filter((x) => x.module_id === null && x.week === n)
+  const loose = sessions.filter((x) => x.module_id === null && x.week === null)
+  // Weeks kept only for live sessions, between module weeks `after` and `before` (exclusive).
+  const sessionWeeks = (after: number, before: number) =>
+    (plan?.weeks ?? []).filter((w) => w.sessions_only && w.number > after && w.number < before)
   const soFar = lessons.filter((l) => !progress.lockOf(l.node.id)?.opensOn).length
   const counting = plan && soFar < lessons.length
 
@@ -258,12 +267,25 @@ export function CourseLandingPage() {
               {visible.map(({ module, lessons: shown }, i) => {
                 const week = weekOf.get(module.node.id)
                 const before = i > 0 ? weekOf.get(visible[i - 1].module.node.id) : undefined
+                const next =
+                  i < visible.length - 1 ? weekOf.get(visible[i + 1].module.node.id) : undefined
+                const lastOfWeek = week !== undefined && week !== next
                 return (
                   <Fragment key={module.node.id}>
+                    {plan &&
+                      !filtering &&
+                      week &&
+                      week !== before &&
+                      sessionWeeks(before?.number ?? 0, week.number).map((w) => (
+                        <SessionWeek
+                          key={`w${w.number}`}
+                          week={w}
+                          plan={plan}
+                          sessions={inWeek(w.number)}
+                        />
+                      ))}
                     {plan && week && week !== before && (
-                      <h3
-                        className={`${styles.weekHeading} ${week.open ? '' : styles.weekLater}`}
-                      >
+                      <h3 className={`${styles.weekHeading} ${week.open ? '' : styles.weekLater}`}>
                         {weekHeading(week, plan)}
                       </h3>
                     )}
@@ -276,13 +298,65 @@ export function CourseLandingPage() {
                       markerState={moduleMarker(module, progress, target?.moduleId ?? null)}
                       variant="detailed"
                     />
+                    {!filtering &&
+                      afterModule(module.node.id).map((x) => (
+                        <LiveSessionCard key={x.id} session={x} />
+                      ))}
+                    {!filtering &&
+                      lastOfWeek &&
+                      inWeek(week.number).map((x) => <LiveSessionCard key={x.id} session={x} />)}
                   </Fragment>
                 )
               })}
+              {plan &&
+                !filtering &&
+                sessionWeeks(
+                  weekOf.get(visible[visible.length - 1].module.node.id)?.number ?? 0,
+                  Infinity,
+                ).map((w) => (
+                  <SessionWeek
+                    key={`w${w.number}`}
+                    week={w}
+                    plan={plan}
+                    sessions={inWeek(w.number)}
+                  />
+                ))}
             </div>
+          )}
+          {!filtering && loose.length > 0 && (
+            <section aria-labelledby="live-heading">
+              <h3 id="live-heading" className={styles.weekHeading}>
+                Live sessions
+              </h3>
+              {loose.map((x) => (
+                <LiveSessionCard key={x.id} session={x} />
+              ))}
+            </section>
           )}
         </section>
       </div>
     </div>
+  )
+}
+
+/** A week of their schedule kept only for live sessions: its heading and its sessions. */
+function SessionWeek({
+  week,
+  plan,
+  sessions,
+}: {
+  week: WeekPlan['weeks'][number]
+  plan: WeekPlan
+  sessions: LearnerLiveSession[]
+}) {
+  return (
+    <>
+      <h3 className={`${styles.weekHeading} ${week.open ? '' : styles.weekLater}`}>
+        {weekHeading(week, plan)}
+      </h3>
+      {sessions.map((x) => (
+        <LiveSessionCard key={x.id} session={x} />
+      ))}
+    </>
   )
 }

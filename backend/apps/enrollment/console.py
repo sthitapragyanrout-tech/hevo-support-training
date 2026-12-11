@@ -7,9 +7,11 @@ parse input, call them, write the audit trail and shape the response.
 from __future__ import annotations
 
 import datetime
+import uuid
 from typing import Any
 
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import Count, Exists, F, OuterRef, Q, Subquery
 from django.db.models.functions import Lower
 from django.shortcuts import get_object_or_404
@@ -24,7 +26,7 @@ from apps.manual_sim import assignments, eligibility
 from apps.manual_sim.errors import SimError
 from apps.manual_sim.models import MentorAssignment
 
-from . import migration, services
+from . import impact, migration, rules, services
 from . import modules as modules_
 from .errors import Conflict, EnrollmentError
 from .models import Enrollment, Program
@@ -151,6 +153,10 @@ class _View(ConsoleView):
     required_action = MANAGE
 
     def handle_exception(self, exc):
+        if isinstance(exc, impact.Stale):
+            return Response(
+                {"detail": exc.message, "preview": exc.preview}, status=status.HTTP_409_CONFLICT
+            )
         if isinstance(exc, EnrollmentError | SimError):
             return Response({"detail": exc.message}, status=exc.status_code)
         return super().handle_exception(exc)
@@ -524,8 +530,153 @@ class MentorView(_View):
         return Response(_one(row.pk))
 
 
+#: The most rows a bulk action takes at once: one page of the list.
+MAX_BULK = 100
+
+
+def new_batch_id() -> str:
+    return uuid.uuid4().hex
+
+
+def _bulk_ids(body: dict[str, Any]) -> list[int]:
+    ids = body.get("enrollment_ids")
+    if (
+        not isinstance(ids, list)
+        or not ids
+        or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids)
+    ):
+        raise ConsoleError("Choose at least one enrollment.")
+    if len(ids) > MAX_BULK:
+        raise ConsoleError(f"Choose at most {MAX_BULK} at a time.")
+    if len(set(ids)) != len(ids):
+        raise ConsoleError("An enrollment is listed twice.")
+    return ids
+
+
+def _locked_active(ids: list[int]) -> list[Enrollment]:
+    """Lock the courses, then the enrollments (each in primary-key order: the one lock order),
+    and refuse unless every one exists and is active. Inside a transaction."""
+    from . import locks
+
+    course_ids = list(
+        Enrollment.objects.filter(pk__in=ids).values_list("course_id", flat=True).distinct()
+    )
+    locks.courses(course_ids)
+    rows = locks.enrollments(ids)
+    if len(rows) != len(ids):
+        raise ConsoleError("Some of those enrollments don’t exist.", 404)
+    gone = [r for r in rows if r.state != Enrollment.State.ACTIVE]
+    if gone:
+        names = ", ".join(_name(r.user) for r in gone)
+        raise ConsoleError(
+            f"Nothing was changed: {names} {'is' if len(gone) == 1 else 'are'} withdrawn.", 409
+        )
+    return rows
+
+
+class BulkMentorView(_View):
+    """One mentor (or none: the shared pool) for several enrollments at once, all or nothing:
+    `{"enrollment_ids": [...], "mentor_id": id | null}`. Each one goes through the same change
+    as one person's (eligibility, clearing, re-routing waiting work)."""
+
+    def post(self, request: Request) -> Response:
+        body = _body(request)
+        ids = _bulk_ids(body)
+        mentor = _mentor(body)
+        batch = new_batch_id()
+        with transaction.atomic():
+            rows = _locked_active(ids)
+            # Everyone's waiting work at once, in the one order (see `lock_open_work`).
+            assignments.lock_open_work([(r.user_id, r.course_id) for r in rows])
+            for row in rows:
+                before = services.mentor_of(row)
+                try:
+                    services.change_mentor(row, mentor, by=request.user)
+                except (EnrollmentError, SimError) as exc:
+                    raise ConsoleError(
+                        f"Nothing was changed. {_name(row.user)}: {exc.message}", exc.status_code
+                    ) from exc
+                audit.record(
+                    request,
+                    "enrollments.mentor",
+                    target_type="enrollment",
+                    target_id=row.pk,
+                    target_label=_label(row),
+                    changes={
+                        "from": _name(before) if before else "shared pool",
+                        "to": _name(mentor) if mentor else "shared pool",
+                        "batch": batch,
+                    },
+                )
+        return Response({"enrollments": enrollment_rows(list(_queryset().filter(pk__in=ids)))})
+
+
+class BulkModulesView(_View):
+    """Module access for several people on one course at once. GET `?ids=1,2,3`: per module,
+    how they stand (on / off / held / not in their version, own settings, groups saying off).
+    POST `{"enrollment_ids": [...], "changes": {module id: "on" | "off"}, "impact_token"?}`:
+    without a token the preview; with it, the change (each person's Always on / Always off on
+    those modules), all or nothing, one audit row per person with a shared batch id."""
+
+    def get(self, request: Request) -> Response:
+        raw = request.query_params.get("ids", "")
+        try:
+            ids = [int(i) for i in raw.split(",") if i.strip()]
+        except ValueError as exc:
+            raise ConsoleError("Choose at least one enrollment.") from exc
+        return Response(impact.bulk_module_states(_bulk_ids({"enrollment_ids": ids})))
+
+    def post(self, request: Request) -> Response:
+        body = _body(request)
+        ids = _bulk_ids(body)
+        batch = new_batch_id()
+        # The change and its audit rows in one transaction: neither is saved without the other.
+        with transaction.atomic():
+            result = impact.change_own_bulk(
+                ids, body.get("changes"), body.get("impact_token"), request.user
+            )
+            if not result["saved"]:
+                return Response({"preview": result["preview"]})
+            for row, changes in result["audit"]:
+                audit.record(
+                    request,
+                    "module.override",
+                    target_type="enrollment",
+                    target_id=row.pk,
+                    target_label=_label(row),
+                    changes={**changes, "batch": batch},
+                )
+        return Response(
+            {
+                "saved": True,
+                "changed": len(result["audit"]),
+                "enrollments": enrollment_rows(list(_queryset().filter(pk__in=ids))),
+            }
+        )
+
+
 class GroupView(_View):
-    """Set or clear the group (program) an enrollment counts under: `{"program_id": id|null}`."""
+    """Set or clear the group (program) an enrollment counts under: `{"program_id": id|null}`.
+    PUT shows what changes first (modules, sessions; own settings kept) and saves with the
+    preview's `impact_token`; POST saves at once (kept for the bulk tools)."""
+
+    def put(self, request: Request, pk: int) -> Response:
+        row = _enrollment(pk)
+        body = _body(request)
+        program_id = _int(body, "program_id", required=False)
+        program = None if program_id is None else get_object_or_404(Program, pk=program_id)
+        result = impact.change_group(row, program, body.get("impact_token"))
+        if not result["saved"]:
+            return Response({"preview": result["preview"]})
+        audit.record(
+            request,
+            "enrollment.group",
+            target_type="enrollment",
+            target_id=row.pk,
+            target_label=_label(row),
+            changes=result["changes"],
+        )
+        return Response({**_one(row.pk), "saved": True})
 
     def post(self, request: Request, pk: int) -> Response:
         row = _enrollment(pk)
@@ -587,20 +738,25 @@ class StartDateView(_View):
         from apps.progress import weeks
 
         before = {r.pk: r.starts_on for r in rows}
-        weeks.set_start(rows, starts_on)
-        for r in rows:
-            if before[r.pk] != starts_on:
-                audit.record(
-                    request,
-                    "enrollments.start_date",
-                    target_type="enrollment",
-                    target_id=r.pk,
-                    target_label=_label(r),
-                    changes={
-                        "from": before[r.pk].isoformat() if before[r.pk] else None,
-                        "to": starts_on.isoformat(),
-                    },
-                )
+        # Several at once share a batch id in their audit rows, so they read as one change.
+        batch = {"batch": new_batch_id()} if pk is None else {}
+        # The change and its audit rows together: neither is saved without the other.
+        with transaction.atomic():
+            weeks.set_start(rows, starts_on)
+            for r in rows:
+                if before[r.pk] != starts_on:
+                    audit.record(
+                        request,
+                        "enrollments.start_date",
+                        target_type="enrollment",
+                        target_id=r.pk,
+                        target_label=_label(r),
+                        changes={
+                            "from": before[r.pk].isoformat() if before[r.pk] else None,
+                            "to": starts_on.isoformat(),
+                            **batch,
+                        },
+                    )
         return Response({"enrollments": enrollment_rows(list(_queryset().filter(pk__in=ids)))})
 
 
@@ -611,22 +767,71 @@ class ModulesView(_View):
     def get(self, request: Request, pk: int) -> Response:
         row = _enrollment(pk)
         off = modules_.excluded_of(row)
+        found = rules.states([row]).get(row.pk, {})
+        mods = modules_.modules_of(row.version)
+        root_of = rules.roots(m.pk for m in mods)
+        own = dict(
+            row.module_overrides.values_list("module_id", "available")  # type: ignore[attr-defined]
+        )
+        group = (
+            dict(
+                row.program.module_settings.filter(  # type: ignore[union-attr]
+                    module_id__in=set(root_of.values())
+                ).values_list("module_id", "available")
+            )
+            if row.program_id
+            else {}
+        )
+
+        def say(value: bool | None) -> str | None:
+            return None if value is None else ("on" if value else "off")
+
         return Response(
             {
                 "active": row.state == Enrollment.State.ACTIVE,
+                "group": row.program.name if row.program else None,
                 "modules": [
-                    {"id": m.pk, "title": m.title, "enabled": m.pk not in off}
-                    for m in modules_.modules_of(row.version)
+                    {
+                        "id": m.pk,
+                        "title": m.title,
+                        "enabled": m.pk not in off,
+                        # The group's setting (on with none), the intern's own (null: follows
+                        # the group), and what they get now (held: until their ticket ends).
+                        "group_says": say(group.get(root_of[m.pk], True)),
+                        "own": say(own.get(root_of[m.pk])),
+                        "state": found.get(m.pk, "off" if m.pk in off else "on"),
+                    }
+                    for m in mods
                 ],
             }
         )
+
+    def put(self, request: Request, pk: int) -> Response:
+        """`{"overrides": {module id: "on" | "off"}, "impact_token"?}`: the intern's own settings,
+        exactly; a module left out follows the group. Without a token: the preview."""
+        row = _enrollment(pk)
+        body = _body(request)
+        result = impact.change_own(
+            row, body.get("overrides"), body.get("impact_token"), request.user
+        )
+        if not result["saved"]:
+            return Response({"preview": result["preview"]})
+        audit.record(
+            request,
+            "module.override",
+            target_type="enrollment",
+            target_id=row.pk,
+            target_label=_label(row),
+            changes=result["changes"],
+        )
+        return Response({**_one(row.pk), "saved": True})
 
     def post(self, request: Request, pk: int) -> Response:
         row = _enrollment(pk)
         ids = _module_ids(_body(request))
         if ids is None:
             raise ConsoleError("Choose the modules to give them.")
-        change = modules_.set_modules(row, ids)
+        change = modules_.set_modules(row, ids, by=request.user)
         if change.before_off != change.after_off:
             audit.record(
                 request,
@@ -867,3 +1072,61 @@ class ProgramCatchUpView(_View):
             changes=counts,
         )
         return Response({**counts, "program": _program(program)})
+
+
+class CourseGroupModulesView(_View):
+    """A group's modules on a course. GET: every module with whether it is on for the group (and
+    every linked group's settings); PUT `{"off_module_ids": [...], "impact_token"?}`: exactly the
+    modules off for the group. Without a token, the preview. Interns' own settings stay."""
+
+    def get(self, request: Request, course_id: int, program_id: int | None = None) -> Response:
+        course = get_object_or_404(Course, pk=course_id)
+        known = impact.course_modules(course)
+        linked = list(
+            Program.objects.filter(items__course=course, archived_at__isnull=True).order_by("name")
+        )
+        with_settings = list(
+            Program.objects.filter(module_settings__module_id__in=set(known))
+            .exclude(pk__in=[p.pk for p in linked])
+            .distinct()
+            .order_by("name")
+        )
+        groups = []
+        for program in [*linked, *with_settings]:
+            settings = impact.group_settings(course, program)
+            groups.append(
+                {
+                    "id": program.pk,
+                    "name": program.name,
+                    "linked": program in linked,
+                    "off_module_ids": [known[r].pk for r in known if settings.get(r) is False],
+                    "people": Enrollment.objects.filter(
+                        course=course, program=program, state=Enrollment.State.ACTIVE
+                    ).count(),
+                }
+            )
+        return Response(
+            {
+                "modules": [{"id": n.pk, "title": n.title} for n in known.values()],
+                "groups": groups,
+            }
+        )
+
+    def put(self, request: Request, course_id: int, program_id: int | None = None) -> Response:
+        course = get_object_or_404(Course, pk=course_id)
+        program = get_object_or_404(Program, pk=program_id)
+        body = _body(request)
+        result = impact.change_group_modules(
+            course, program, body.get("off_module_ids"), body.get("impact_token"), request.user
+        )
+        if not result["saved"]:
+            return Response({"preview": result["preview"]})
+        audit.record(
+            request,
+            "module.group_settings",
+            target_type="course",
+            target_id=course.pk,
+            target_label=course.title,
+            changes=result["changes"],
+        )
+        return Response({"saved": True, "preview": result["preview"]})

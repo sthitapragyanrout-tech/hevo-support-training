@@ -129,8 +129,6 @@ describe("Exam schedule", () => {
           opens_at: new Date("2026-12-20T10:00").toISOString(),
           closes_at: null,
           time_limit_minutes: 45,
-          hidden_until_open: false,
-          show_hours_before: 0,
         },
       }),
     );
@@ -224,57 +222,127 @@ describe("Exam schedule", () => {
     const region = await panel();
     expect(within(region).queryByRole("button")).toBeNull();
   });
+});
 
-  it("hides a quiz from learners until it opens, shown a few hours early", async () => {
+const visibilityPanel = () =>
+  screen.findByRole("region", { name: "Visibility" });
+
+function withVisibility(
+  visibility: Record<string, unknown>,
+  learners?: Record<string, unknown>[],
+) {
+  const body = quiz();
+  return {
+    ...body,
+    learners: learners ?? body.learners,
+    visibility: {
+      mode: "shown",
+      show_hours_before: 0,
+      shown_from: null,
+      has_opening_time: true,
+      ...visibility,
+    },
+  };
+}
+
+describe("Quiz visibility", () => {
+  it("hides a quiz until it opens, shown a few hours early", async () => {
     const calls = mockApi([VIEW, MANAGE], {
-      [`GET ${URL}`]: { body: quiz() },
-      [`PUT ${URL}schedule/`]: {
-        body: { schedule: quiz({ set_here: true }).schedule },
+      [`GET ${URL}`]: { body: withVisibility({}) },
+      [`PUT ${URL}visibility/`]: {
+        body: { visibility: withVisibility({ mode: "until_open" }).visibility },
       },
     });
     renderAt("/admin/results/quizzes/6");
-    fireEvent.click(
-      within(await panel()).getByRole("button", { name: "Change times…" }),
-    );
-    const dialog = screen.getByRole("dialog", {
-      name: "Change the exam schedule",
-    });
-    expect(within(dialog).queryByLabelText("Show it to learners")).toBeNull();
-    fireEvent.click(
-      within(dialog).getByLabelText("Hide from learners until it opens"),
-    );
-    fireEvent.change(within(dialog).getByLabelText("Show it to learners"), {
+    const region = await visibilityPanel();
+    expect(region).toHaveTextContent("Shown to learners.");
+    expect(within(region).queryByLabelText("Show it to learners")).toBeNull();
+    fireEvent.click(within(region).getByLabelText("Hide until it opens"));
+    fireEvent.change(within(region).getByLabelText("Show it to learners"), {
       target: { value: "2" },
     });
-    expect(dialog).toHaveTextContent("can’t start it before it opens");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await screen.findByText("Saved. It applies from now.");
+    fireEvent.click(within(region).getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved. It applies to every learner now.");
     expect(calls).toContainEqual(
       expect.objectContaining({
         method: "PUT",
-        body: expect.objectContaining({
-          hidden_until_open: true,
-          show_hours_before: 2,
-        }),
+        path: `${URL}visibility/`,
+        body: { mode: "until_open", show_hours_before: 2 },
       }),
     );
   });
 
-  it("says when a hidden quiz is shown, or that it waits for an opening time", async () => {
-    mockApi([VIEW, MANAGE], {
-      [`GET ${URL}`]: {
-        body: quiz({
-          set_here: true,
-          hidden_until_open: true,
-          show_hours_before: 0,
-          shown_from: null,
-          opens_at: null,
-        }),
+  it("asks first when hiding it pauses attempts under way", async () => {
+    const running = {
+      user_id: 12,
+      name: "Bo B",
+      email: "bo@example.com",
+      state: "started",
+      attempts: 0,
+      best_score: null,
+      last_score: null,
+      last_attempt_at: null,
+      release_status: "in_progress",
+      run: {
+        started_at: "2026-12-12T05:00:00Z",
+        deadline: null,
+        paused_at: null,
+      },
+    };
+    const calls = mockApi([VIEW, MANAGE], {
+      [`GET ${URL}`]: { body: withVisibility({}, [running]) },
+      [`PUT ${URL}visibility/`]: {
+        body: { visibility: withVisibility({ mode: "manual" }).visibility },
       },
     });
     renderAt("/admin/results/quizzes/6");
-    expect(await panel()).toHaveTextContent(
-      "Hidden from learners until you set an opening time",
+    const region = await visibilityPanel();
+    fireEvent.click(within(region).getByLabelText("Hide until I show it"));
+    fireEvent.click(within(region).getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Hide this quiz?",
+    });
+    expect(dialog).toHaveTextContent("1 learner is taking it now");
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hide it" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual(
+        expect.objectContaining({
+          body: { mode: "manual", show_hours_before: 0 },
+        }),
+      ),
     );
+  });
+
+  it("can't hide a quiz until it opens without an opening time", async () => {
+    mockApi([VIEW, MANAGE], {
+      [`GET ${URL}`]: { body: withVisibility({ has_opening_time: false }) },
+    });
+    renderAt("/admin/results/quizzes/6");
+    const region = await visibilityPanel();
+    expect(within(region).getByLabelText("Hide until it opens")).toBeDisabled();
+    expect(region).toHaveTextContent("Needs an opening time");
+  });
+
+  it("says when a hidden quiz waits for an opening time", async () => {
+    mockApi([VIEW, MANAGE], {
+      [`GET ${URL}`]: {
+        body: withVisibility({ mode: "until_open", has_opening_time: false }),
+      },
+    });
+    renderAt("/admin/results/quizzes/6");
+    expect(await visibilityPanel()).toHaveTextContent(
+      "Hidden from learners until it has an opening time",
+    );
+  });
+
+  it("only describes it to someone who can't run exams", async () => {
+    mockApi([VIEW], {
+      [`GET ${URL}`]: { body: withVisibility({ mode: "manual" }) },
+    });
+    renderAt("/admin/results/quizzes/6");
+    const region = await visibilityPanel();
+    expect(region).toHaveTextContent("Hidden from learners.");
+    expect(within(region).queryByRole("button", { name: "Save" })).toBeNull();
   });
 });

@@ -277,3 +277,145 @@
   display: inline-flex;
   gap: var(--sp-2);
 }
+
+/* Change previews (ImpactPreview) */
+.subhead {
+  margin: 0;
+  font-size: var(--fs-14, 14px);
+  font-weight: 600;
+}
+
+.list {
+  margin: var(--sp-1) 0 0;
+  padding-left: var(--sp-5);
+  font-size: var(--fs-13);
+}
+
+.list li + li {
+  margin-top: var(--sp-1);
+}
+
+.moduleChoices {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: var(--sp-2) var(--sp-3);
+  align-items: center;
+  font-size: var(--fs-13);
+}
+
+/* A row of text fields and a button (adding a link or a recording). */
+.addRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+  margin-top: var(--sp-3);
+}
+
+.addRow input:not([type="file"]) {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+/* A section heading with its controls on the same line. */
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-4);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.head h2 {
+  margin: 0;
+}
+
+/* Manage: one button per row with every action behind it. */
+.menu {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.menuItem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-14);
+  text-align: left;
+  cursor: pointer;
+}
+
+.menuItem:hover,
+.menuItem:focus-visible {
+  background: var(--surface-2);
+}
+
+.menuHint {
+  font-size: var(--fs-13);
+  color: var(--text-muted);
+}
+
+.danger strong {
+  color: var(--danger);
+}
+
+/* Row selection and what can be done to the ticked rows. */
+.selectAll {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-14);
+}
+
+.bulkBar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  font-size: var(--fs-14);
+}
+
+.bulkBar > strong {
+  margin-right: var(--sp-2);
+}
+
+.check {
+  width: 18px;
+  height: 18px;
+}
+
+@media (hover: none) {
+  .check {
+    width: 24px;
+    height: 24px;
+  }
+}
+
+/* Two date fields side by side (each takes half), stacking on a narrow screen. */
+.dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+}
+
+.dates > label {
+  flex: 1 1 12rem;
+  min-width: 0;
+}

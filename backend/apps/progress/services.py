@@ -20,6 +20,8 @@ translate to HTTP.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 
@@ -28,12 +30,14 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from apps import lockorder
 from apps.activities import quiz, video
 from apps.activities.registry import get_type, is_completable
 from apps.catalog.models import Activity, ContentNode, CourseVersion
 from apps.enrollment import access
 
 from . import concealed, release, schedules, sequencing, weeks
+from . import locks as locks_
 from .models import ActivityAttempt, ActivityProgress, LessonCompletion
 
 
@@ -88,6 +92,40 @@ class NotDue(ProgressError):
             "deadline": deadline.isoformat(),
             "server_now": now.isoformat(),
         }
+
+
+def refuse_if_held(user, node: ContentNode) -> None:
+    """A learner's write in a module their group switched off while they had a practice ticket
+    open in it: the module stays theirs to read until that ticket ends, but nothing new is
+    recorded in it (`enrollment.rules`). Refused like a module that is off."""
+    from apps.enrollment import rules
+
+    if rules.is_node_held(user, node):
+        raise NotFound("That activity isn’t available.")
+
+
+class QuizLocked(ProgressError):
+    """An admin hid this quiz; the learner, who has attempted it, still sees it and their results
+    but can't start, carry on with, save, submit or reset an attempt until it is shown again.
+    Said neutrally: the learner isn't told it was hidden."""
+
+    status_code = 409
+
+    def __init__(self):
+        super().__init__("This quiz is paused. You can come back to it later.")
+        self.extra = {"quiz_paused": True}
+
+
+def refuse_if_hidden(user, activity: Activity) -> None:
+    """A learner's write to their attempt at this quiz, checked under the quiz's shared lock
+    (`locks.learner_quiz`) so an admin hiding it can't slip in between the check and the write."""
+    if activity.activity_type != "mcq":
+        return
+    hidden = concealed.for_learner(user, activity.content_node.course_version)
+    if activity.pk in hidden.activities:
+        raise NotFound("That activity isn’t available.")
+    if activity.pk in hidden.locked:
+        raise QuizLocked()
 
 
 class ResetNotAllowed(ProgressError):
@@ -172,6 +210,7 @@ def _is_tracked(activity: Activity) -> bool:
 
 def _self_attested(activity_id: int, user) -> Activity:
     activity = _activity(activity_id, user)
+    refuse_if_held(user, activity.content_node)
     if _is_scored(activity):
         raise NotCompletable("This activity is completed by passing it.")
     # A Drive video can't be measured, so the learner confirms it, like a reading.
@@ -202,11 +241,16 @@ def _lessons_in_order(
 ) -> list[sequencing.LessonRef]:
     """The course's lessons, modules in order and lessons within them. Lessons in a module
     switched off for this learner are left out, so the order never waits on one they can't open."""
-    nodes = ContentNode.objects.filter(course_version=version, kind=ContentNode.Kind.TOPIC)
-    if disabled_modules:
-        nodes = nodes.exclude(parent_id__in=disabled_modules)
-    nodes = nodes.order_by("parent__order", "parent_id", "order", "id")
-    return [sequencing.LessonRef(n.id, n.title, n.is_required) for n in nodes]
+    from . import batch
+
+    def load() -> list[sequencing.LessonRef]:
+        nodes = ContentNode.objects.filter(course_version=version, kind=ContentNode.Kind.TOPIC)
+        if disabled_modules:
+            nodes = nodes.exclude(parent_id__in=disabled_modules)
+        nodes = nodes.order_by("parent__order", "parent_id", "order", "id")
+        return [sequencing.LessonRef(n.id, n.title, n.is_required) for n in nodes]
+
+    return list(batch.shared("lessons_in_order", (version.pk, frozenset(disabled_modules)), load))
 
 
 def _assert_lesson_open(user, lesson: ContentNode | None) -> None:
@@ -258,17 +302,23 @@ def start_activity(user, activity_id: int, *, attempt: bool = False) -> str:
     """Mark the activity started. With `attempt`, the learner is beginning a quiz attempt: note
     when, and whether the quiz is in exam mode, so that setting holds until they submit. (A
     scheduled quiz's attempt goes through `start_run` instead.)"""
+    from . import locks
+
     activity = _activity(activity_id, user)
+    refuse_if_held(user, activity.content_node)
     _assert_lesson_open(user, _lesson_of(activity))
-    now = timezone.now()
-    row, _ = ActivityProgress.objects.get_or_create(
-        user=user, activity=activity, defaults={"started_at": now}
-    )
-    if attempt and activity.activity_type == "mcq":
-        row.run_started_at = now
-        row.run_exam_mode = quiz.exam_mode(activity.config)
-        row.save(update_fields=["run_started_at", "run_exam_mode"])
-    return row.state
+    with transaction.atomic():
+        locks.learner_quiz(activity)
+        refuse_if_hidden(user, activity)
+        now = timezone.now()
+        row, _ = ActivityProgress.objects.get_or_create(
+            user=user, activity=activity, defaults={"started_at": now}
+        )
+        if attempt and activity.activity_type == "mcq":
+            row.run_started_at = now
+            row.run_exam_mode = quiz.exam_mode(activity.config)
+            row.save(update_fields=["run_started_at", "run_exam_mode"])
+        return row.state
 
 
 def start_attempt(user, activity_id: int) -> dict:
@@ -277,6 +327,7 @@ def start_attempt(user, activity_id: int) -> dict:
     from . import runs
 
     activity = _activity(activity_id, user)
+    refuse_if_held(user, activity.content_node)
     if activity.activity_type == "mcq" and quiz.is_scheduled(activity.config):
         _assert_lesson_open(user, _lesson_of(activity))
         return {"state": ActivityProgress.State.STARTED, "run": runs.start(user, activity)}
@@ -287,6 +338,7 @@ def resume_run(user, activity_id: int) -> dict:
     from . import runs
 
     activity = _scheduled(activity_id, user)
+    refuse_if_held(user, activity.content_node)
     return runs.resume(user, activity)
 
 
@@ -294,6 +346,7 @@ def autosave_run(user, activity_id: int, answers, session) -> dict:
     from . import runs
 
     activity = _scheduled(activity_id, user)
+    refuse_if_held(user, activity.content_node)
     return runs.autosave(user, activity, answers, session)
 
 
@@ -369,6 +422,10 @@ def lock_attempts(
     `extra_try`: an admin's unlock of a scheduled quiz, which allows one more attempt past the
     limit. `held`: a scheduled quiz, whose refusals mustn't say whether it was passed."""
     now = timezone.now()
+    from . import locks
+
+    locks.learner_quiz(activity)  # the lock order: the quiz, then the row
+    lockorder.take(lockorder.PROGRESS)
     row, _ = ActivityProgress.objects.select_for_update().get_or_create(
         user=user, activity=activity, defaults={"started_at": now}
     )
@@ -511,6 +568,7 @@ def submit_attempt(user, activity_id: int, raw_answers, session=None, *, auto=Fa
     skip a number. A pass completes the activity (permanently). `session` is the
     browser's exam-mode report (see `exam_integrity`); nothing about it is returned."""
     activity = _activity(activity_id, user)
+    refuse_if_held(user, activity.content_node)
     _assert_lesson_open(user, _lesson_of(activity))
     descriptor = get_type(activity.activity_type)
     if descriptor is None or descriptor.score is None or descriptor.review is None:
@@ -527,6 +585,7 @@ def submit_attempt(user, activity_id: int, raw_answers, session=None, *, auto=Fa
         ).exists()
     )
     row, taken, limit = lock_attempts(user, activity, extra_try=running, held=scheduled)
+    refuse_if_hidden(user, activity)  # under the quiz lock lock_attempts took
     if scheduled:
         # A scheduled quiz: only an attempt that was started may be submitted, partial answers
         # are allowed, and a late submit is finalised from the last autosave (see `runs`).
@@ -799,16 +858,24 @@ def reset_attempts(user, activity_id: int) -> None:
     if not settings.ALLOW_ATTEMPT_RESET:
         raise ResetNotAllowed("Resetting attempts isn’t available here.")
     activity = _activity(activity_id, user)
+    refuse_if_held(user, activity.content_node)
     if not _is_scored(activity):
         raise NotCompletable("This activity has no attempts to reset.")
     if _awaiting_marks(user, activity):
         raise ResetNotAllowed("Your written answers are being marked, so this can’t be reset now.")
+    from . import locks
+
+    locks.learner_quiz(activity)
+    refuse_if_hidden(user, activity)
     _wipe_attempts(user, activity)
 
 
 def _wipe_attempts(user, activity: Activity) -> dict:
     """Delete one learner's tries at one activity, and everything that rested
     on them. Returns what was removed (for the audit trail)."""
+    from . import locks
+
+    locks.learner_quiz(activity)
     previous = ActivityProgress.objects.filter(user=user, activity=activity).first()
     if activity.activity_type == "bot_sim":
         # A practice ticket still in progress is part of what is being reset.
@@ -944,6 +1011,7 @@ def pending_activities(user, lesson: ContentNode) -> list[int]:
 @transaction.atomic
 def complete_lesson(user, node_id: int) -> None:
     lesson = _lesson(node_id, user)
+    refuse_if_held(user, lesson)
     _assert_lesson_open(user, lesson)
     pending, awaiting = _unfinished(user, lesson)
     if pending:
@@ -983,6 +1051,7 @@ def settle_lesson(user, lesson: ContentNode | None, *, reopen: bool = False) -> 
 
 def uncomplete_lesson(user, node_id: int) -> None:
     lesson = _lesson(node_id, user)
+    refuse_if_held(user, lesson)
     LessonCompletion.objects.filter(user=user, node=lesson).delete()
 
 
@@ -991,109 +1060,317 @@ def uncomplete_lesson(user, node_id: int) -> None:
 
 def course_progress(user, version_id: int) -> dict:
     """{"completed_lessons": [node ids], "activities": {activity id: state}}."""
-    from . import runs
+    from . import batch, runs
 
     try:
-        version = CourseVersion.objects.select_related("course").get(pk=version_id)
+        version = batch.shared(
+            "version",
+            version_id,
+            lambda: CourseVersion.objects.select_related("course").get(pk=version_id),
+        )
     except CourseVersion.DoesNotExist as exc:
         raise NotFound("That course doesn’t exist.") from exc
-    if not access.can_use(user, version):
+    # In a batch (the Dashboard) everyone is actively enrolled on the version they are read on.
+    many = batch.current()
+    enrolled = many is not None and many.enrollment(user.pk, version.pk) is not None
+    if not enrolled and not access.can_use(user, version):
         raise NotFound("That course isn’t available.")
-    disabled = access.disabled_module_ids(user, version)
-    hidden_lessons, hidden_activities = _hidden_in(version, disabled)
-    # Quizzes hidden until they open (and lessons holding only those) aren't shown either, but
-    # unlike switched-off modules they still count: the order below keeps them.
-    concealed_now = concealed.for_learner(user, version)
-    hidden_lessons |= concealed_now.lessons
-    hidden_activities |= concealed_now.activities
-    completions = [
-        (node_id, provisional)
-        for node_id, provisional in LessonCompletion.objects.filter(
-            user=user, node__course_version=version
-        ).values_list("node_id", "provisional")
-        if node_id not in hidden_lessons
-    ]
-    lessons = [node_id for node_id, provisional in completions if not provisional]
-    provisional_ids = [node_id for node_id, provisional in completions if provisional]
-    # A lesson left open while a quiz in it needs another try (it was marked and not passed, with
-    # tries left) says so; the others are waiting for marks.
-    retake = _needing_retake(user, provisional_ids)
-    awaiting = [node_id for node_id in provisional_ids if node_id not in retake]
-    rows = _progress_rows(user, version)
-    # A scheduled quiz whose time ran out while nobody was looking is submitted first, so what
-    # follows is up to date even if the background job hasn't run yet (no extra query otherwise).
-    now = timezone.now()
-    if any(
-        r[3] is not None and r[2] is not None and r[5] is None and now > r[3] + runs.GRACE
-        for r in rows
-    ):
-        runs.finalize_expired(user=user, now=now)
+    with locks_.visibility_snapshot(version):
+        disabled = access.disabled_module_ids(user, version)
+        hidden_lessons, hidden_activities = _hidden_in(version, disabled)
+        # Quizzes hidden until they open (and lessons holding only those) aren't shown either, but
+        # unlike switched-off modules they still count: the order below keeps them.
+        concealed_now = concealed.for_learner(user, version)
+        hidden_lessons |= concealed_now.lessons
+        hidden_activities |= concealed_now.activities
+        done_rows = batch.preloaded("completions", (user.pk, version.pk))
+        if done_rows is batch.MISSING:
+            done_rows = LessonCompletion.objects.filter(
+                user=user, node__course_version=version
+            ).values_list("node_id", "provisional")
+        completions = [
+            (node_id, provisional)
+            for node_id, provisional in done_rows
+            if node_id not in hidden_lessons
+        ]
+        lessons = [node_id for node_id, provisional in completions if not provisional]
+        provisional_ids = [node_id for node_id, provisional in completions if provisional]
+        # A lesson left open while a quiz in it needs another try (it was marked and not passed,
+        # with tries left) says so; the others are waiting for marks.
+        with batch.fallback("retake") if provisional_ids else nullcontext():
+            retake = _needing_retake(user, provisional_ids)
+        awaiting = [node_id for node_id in provisional_ids if node_id not in retake]
         rows = _progress_rows(user, version)
-    attempts = _without(_attempt_summaries(user, version), hidden_activities)
-    activities = {
-        # A held quiz's finished state would say passed or not: show only that it was submitted.
-        activity_id: release.mask_state(state)
-        if attempts.get(activity_id, {}).get("held")
-        else state
-        for activity_id, state, *_ in rows
-        if activity_id not in hidden_activities
-    }
-    # Scheduled quizzes: an attempt in progress (its deadline) and any unlock, so the page can
-    # offer Continue and say until when they may start. Never the answers or questions.
-    # An attempt an admin withdrew is said so until the learner starts again.
-    quiz_runs = {
-        activity_id: {
-            "in_progress": started is not None,
-            "deadline": deadline.isoformat() if started is not None and deadline else None,
-            "unlocked_until": unlocked.isoformat() if unlocked else None,
-            "paused": started is not None and paused_at is not None,
-            "withdrawn": started is None and _withdrawn(ended),
+        # A scheduled quiz whose time ran out while nobody was looking is submitted first, so
+        # what follows is up to date even if the background job hasn't run yet (no extra query
+        # otherwise).
+        now = timezone.now()
+        if any(
+            r[3] is not None and r[2] is not None and r[5] is None and now > r[3] + runs.GRACE
+            for r in rows
+        ):
+            with batch.fallback("expired_attempt"):
+                runs.finalize_expired(user=user, now=now)
+                rows = _progress_rows(user, version, fresh=True)
+        attempts = _without(_attempt_summaries(user, version), hidden_activities)
+        activities = {
+            # A held quiz's finished state would say passed or not: show only that it was submitted.
+            activity_id: release.mask_state(state)
+            if attempts.get(activity_id, {}).get("held")
+            else state
+            for activity_id, state, *_ in rows
+            if activity_id not in hidden_activities
         }
-        for activity_id, _state, started, deadline, unlocked, paused_at, ended in rows
-        if (started is not None or unlocked is not None or _withdrawn(ended))
-        and activity_id not in hidden_activities
-    }
-    ordered = _lessons_in_order(version, disabled)
-    # A lesson awaiting a rating has opened what follows it, but isn't complete.
-    done = {node_id for node_id, _ in completions}
-    # A weekly schedule: lessons whose week hasn't opened for them are locked until it does.
-    plan = weeks.for_learner(user, version, disabled=disabled)
-    waiting = weeks.waiting_lessons(version, plan)
-    availability = sequencing.lesson_availability(ordered, done, version.learning_order, waiting)
-    titles = {lesson.id: lesson.title for lesson in ordered}
-    next_id = sequencing.next_lesson_id(ordered, done, version.learning_order, waiting)
-    # Caught up: what comes next is hidden, or everything open is done and more opens later.
-    caught_up = next_id in concealed_now.lessons or (
-        next_id is None and any(lesson.id not in done for lesson in ordered if lesson.id in waiting)
+        # Scheduled quizzes: an attempt in progress (its deadline) and any unlock, so the page can
+        # offer Continue and say until when they may start. Never the answers or questions.
+        # An attempt an admin withdrew is said so until the learner starts again.
+        quiz_runs = {
+            activity_id: {
+                "in_progress": started is not None,
+                "deadline": deadline.isoformat() if started is not None and deadline else None,
+                "unlocked_until": unlocked.isoformat() if unlocked else None,
+                "paused": started is not None and paused_at is not None,
+                "withdrawn": started is None and _withdrawn(ended),
+            }
+            for activity_id, _state, started, deadline, unlocked, paused_at, ended in rows
+            if (started is not None or unlocked is not None or _withdrawn(ended))
+            and activity_id not in hidden_activities
+        }
+        ordered = _lessons_in_order(version, disabled)
+        # A lesson awaiting a rating has opened what follows it, but isn't complete.
+        done = {node_id for node_id, _ in completions}
+        # Live sessions they see (one query when the course has none); they also keep weeks.
+        from apps.live import access as live_access
+
+        sessions = live_access.visible_for(user, version)
+        spots = [(x.pk, x.module_id, x.starts_at) for x in sessions]
+        # A weekly schedule: lessons whose week hasn't opened for them are locked until it does.
+        plan = weeks.for_learner(user, version, disabled=disabled, sessions=spots)
+        waiting = weeks.waiting_lessons(version, plan)
+        availability = sequencing.lesson_availability(
+            ordered, done, version.learning_order, waiting
+        )
+        titles = {lesson.id: lesson.title for lesson in ordered}
+        next_id = sequencing.next_lesson_id(ordered, done, version.learning_order, waiting)
+        # Caught up: what comes next is hidden, or everything open is done and more opens later.
+        caught_up = next_id in concealed_now.lessons or (
+            next_id is None
+            and any(lesson.id not in done for lesson in ordered if lesson.id in waiting)
+        )
+        return {
+            "completed_lessons": lessons,
+            "awaiting_review_lessons": awaiting,
+            "activities": activities,
+            "attempts": attempts,
+            "watch": _without(_watch_summaries(user, version), hidden_activities),
+            "sim": _without(_sim_summaries(user, version), hidden_activities),
+            "rated": _without(_rated_summaries(user, version), hidden_activities),
+            "can_reset_attempts": bool(settings.ALLOW_ATTEMPT_RESET),
+            "learning_order": version.learning_order,
+            # Only the locked lessons, each with what to finish first: nothing named when that is a
+            # hidden quiz's lesson.
+            "locked": {
+                lesson_id: _lock_payload(a, titles, concealed_now.lessons)
+                for lesson_id, a in availability.items()
+                if a.locked
+                and (a.blocked_by is not None or a.opens_on is not None)
+                and lesson_id not in hidden_lessons
+            },
+            # What's next is hidden: they have done everything they can for now.
+            "next_lesson_id": None if caught_up else next_id,
+            **({"caught_up": True} if caught_up else {}),
+            **({"retake_lessons": sorted(retake)} if retake else {}),
+            # The learner's weeks, when the course has a weekly schedule.
+            **({"schedule": plan.payload()} if plan is not None else {}),
+            # Live sessions, each with where it goes on the course page.
+            **(
+                {
+                    "live_sessions": _live_sessions(
+                        version,
+                        sessions,
+                        plan,
+                        disabled,
+                        now,
+                        _session_links(
+                            user,
+                            version,
+                            sessions,
+                            hidden_activities=hidden_activities,
+                            hidden_lessons=hidden_lessons,
+                            availability=availability,
+                            done=done,
+                            titles=titles,
+                            concealed_now=concealed_now,
+                            rows=rows,
+                            now=now,
+                        ),
+                    )
+                }
+                if sessions
+                else {}
+            ),
+            # Only when there is something to say, so an ordinary course's payload is unchanged.
+            **({"quiz_runs": quiz_runs} if quiz_runs else {}),
+        }
+
+
+def _live_sessions(version, sessions, plan, disabled, now, links=None) -> list[dict[str, Any]]:
+    """The learner's sessions, each placed: after its module (`module_id`, when they have that
+    module), in a week of their schedule (`week`), or neither (the separate list). `links`: the
+    activity links under After that they can see (`_session_links`), put in their places."""
+    from apps.live import shape as live_shape
+
+    if plan is not None:
+        placed = {s: (m, w) for s, m, w in plan.placed}
+    else:
+        from . import batch
+
+        all_modules = batch.shared(
+            "module_ids",
+            version.pk,
+            lambda: list(
+                ContentNode.objects.filter(
+                    course_version=version, kind=ContentNode.Kind.SEGMENT
+                ).values_list("pk", flat=True)
+            ),
+        )
+        modules = [pk for pk in all_modules if pk not in disabled]
+        by_root = {root: m for m, root in weeks.node_roots(modules).items()}
+        placed = {x.pk: (by_root.get(x.module_id), None) for x in sessions}
+    out = []
+    for x in sessions:
+        module, week = placed.get(x.pk, (None, None))
+        shaped = live_shape.for_learner(x, now)
+        if links:
+            shaped["after"] = _with_links(x, shaped["after"], links)
+        out.append({**shaped, "module_id": module, "week": week})
+    return out
+
+
+def _with_links(session, after: list[dict[str, Any]], links: dict[int, dict[str, Any]]):
+    """The After list in the admin's order, with the activity links they can see in place."""
+    shaped = {item["id"]: item for item in after}
+    out = []
+    for m in sorted(session.materials.all(), key=lambda m: (m.order, m.pk)):
+        if m.when != "after":
+            continue
+        item = links.get(m.pk) if m.kind == "activity" else shaped.get(m.pk)
+        if item is not None:
+            out.append(item)
+    return out
+
+
+def _session_links(
+    user,
+    version,
+    sessions,
+    *,
+    hidden_activities,
+    hidden_lessons,
+    availability,
+    done,
+    titles,
+    concealed_now,
+    rows,
+    now,
+) -> dict[int, dict[str, Any]]:
+    """{material id: the link as this learner sees it} for the sessions' quiz and mentor-rated
+    links. A link stores the activity's first copy; the learner is linked to the copy in their
+    own version, and the link is left out when their version has none, or when the activity or
+    its lesson is hidden from them (module off, quiz hidden). Otherwise it says where they stand,
+    with the course page's own rules (nothing is decided here that the course page doesn't):
+    `open`, `read_only` (module held by a practice ticket), `locked` (the lesson isn't open yet:
+    `lock` says why, as on the course page), `results_only` (a quiz paused after they tried it),
+    `not_open` / `closed` (a scheduled quiz's window). The activity's own pages still decide."""
+    wanted = {m.activity_id for x in sessions for m in x.materials.all() if m.kind == "activity"}
+    if not wanted:
+        return {}
+    from apps.activities import quiz
+    from apps.enrollment import rules
+    from apps.enrollment.models import GroupModuleSetting
+    from apps.live.services import LINKABLE_TYPES
+
+    from . import batch, schedules
+
+    # The same for everyone on the version: loaded once on the Dashboard (`batch.shared`).
+    mine = batch.shared(
+        "session_link_activities",
+        version.pk,
+        lambda: list(
+            Activity.objects.filter(
+                content_node__course_version=version, activity_type__in=LINKABLE_TYPES
+            ).select_related("content_node__parent")
+        ),
     )
-    return {
-        "completed_lessons": lessons,
-        "awaiting_review_lessons": awaiting,
-        "activities": activities,
-        "attempts": attempts,
-        "watch": _without(_watch_summaries(user, version), hidden_activities),
-        "sim": _without(_sim_summaries(user, version), hidden_activities),
-        "rated": _without(_rated_summaries(user, version), hidden_activities),
-        "can_reset_attempts": bool(settings.ALLOW_ATTEMPT_RESET),
-        "learning_order": version.learning_order,
-        # Only the locked lessons, each with what to finish first: nothing named when that is a
-        # hidden quiz's lesson.
-        "locked": {
-            lesson_id: _lock_payload(a, titles, concealed_now.lessons)
-            for lesson_id, a in availability.items()
-            if a.locked
-            and (a.blocked_by is not None or a.opens_on is not None)
-            and lesson_id not in hidden_lessons
-        },
-        # What's next is hidden: they have done everything they can for now.
-        "next_lesson_id": None if caught_up else next_id,
-        **({"caught_up": True} if caught_up else {}),
-        **({"retake_lessons": sorted(retake)} if retake else {}),
-        # The learner's weeks, when the course has a weekly schedule.
-        **({"schedule": plan.payload()} if plan is not None else {}),
-        # Only when there is something to say, so an ordinary course's payload is unchanged.
-        **({"quiz_runs": quiz_runs} if quiz_runs else {}),
-    }
+    root_of = batch.shared(
+        "session_link_roots", version.pk, lambda: schedules.roots([a.pk for a in mine])
+    )
+    configs = batch.shared(
+        "session_link_configs",
+        version.pk,
+        lambda: schedules.effective_configs(
+            {a.pk: a.config for a in mine if a.activity_type == "mcq"}
+        ),
+    )
+    by_root = {root_of[a.pk]: a for a in mine if root_of[a.pk] in wanted}
+    # Held modules exist only where a group switches a module off on this course (one check per
+    # course); only then is it worked out for this learner (counted on the Dashboard).
+    held: frozenset[int] = frozenset()
+    if by_root and batch.shared(
+        "group_switch_offs",
+        version.course_id,
+        lambda: GroupModuleSetting.objects.filter(
+            available=False, module__course_version__course_id=version.course_id
+        ).exists(),
+    ):
+        with batch.fallback("session_links_held"):
+            held = rules.held_module_ids(user, version)
+    runs = {r[0]: (r[2], r[4]) for r in rows}  # activity: (attempt started, unlocked until)
+    out: dict[int, dict[str, Any]] = {}
+    for x in sessions:
+        for m in x.materials.all():
+            if m.kind != "activity":
+                continue
+            a = by_root.get(m.activity_id)
+            if a is None or a.pk in hidden_activities:
+                continue  # not in their version, or hidden from them
+            node = a.content_node
+            sub = node.kind == ContentNode.Kind.SUBTOPIC
+            lesson_id = node.parent_id if sub else node.pk
+            module_id = node.parent.parent_id if sub and node.parent else node.parent_id
+            if lesson_id in hidden_lessons:
+                continue
+            item: dict[str, Any] = {
+                "id": m.pk,
+                "kind": "activity",
+                "when": "after",
+                "title": m.title,
+                "activity_id": a.pk,
+                "activity_type": a.activity_type,
+                "lesson_id": lesson_id,
+                "state": "open",
+            }
+            gate = availability.get(lesson_id)
+            if module_id in held:
+                item["state"] = "read_only"
+            elif gate is not None and gate.locked and lesson_id not in done:
+                item["state"] = "locked"
+                item["lock"] = _lock_payload(gate, titles, concealed_now.lessons)
+            elif a.pk in concealed_now.locked:
+                item["state"] = "results_only"
+            elif a.activity_type == "mcq" and quiz.is_scheduled(configs[a.pk]):
+                started, unlocked = runs.get(a.pk, (None, None))
+                plan = quiz.schedule(configs[a.pk])
+                if started is not None or (unlocked is not None and unlocked > now):
+                    pass
+                elif plan.opens_at is not None and now < plan.opens_at:
+                    item["state"] = "not_open"
+                    item["opens_at"] = plan.opens_at.isoformat()
+                elif plan.closes_at is not None and now >= plan.closes_at:
+                    item["state"] = "closed"
+                    item["closes_at"] = plan.closes_at.isoformat()
+            out[m.pk] = item
+    return out
 
 
 def _lock_payload(a: sequencing.Availability, titles, hidden_lessons) -> dict[str, Any]:
@@ -1134,9 +1411,14 @@ def _withdrawn(ended) -> bool:
     return isinstance(ended, dict) and ended.get("how") == "withdrawn"
 
 
-def _progress_rows(user, version: CourseVersion) -> list[tuple]:
+def _progress_rows(user, version: CourseVersion, *, fresh: bool = False) -> list[tuple]:
     """(activity id, state, run started, run deadline, unlocked until, run paused at, how the
     last run ended) — one query."""
+    from . import batch
+
+    found = batch.MISSING if fresh else batch.preloaded("progress_rows", (user.pk, version.pk))
+    if found is not batch.MISSING:
+        return list(found)
     return list(
         ActivityProgress.objects.filter(
             user=user, activity__content_node__course_version=version
@@ -1157,6 +1439,15 @@ def _hidden_in(version: CourseVersion, disabled: frozenset[int]) -> tuple[set[in
     look up (no queries) for the usual learner with every module on."""
     if not disabled:
         return set(), set()
+    from . import batch
+
+    lessons, activities = batch.shared(
+        "hidden_in", (version.pk, disabled), lambda: _hidden_in_now(version, disabled)
+    )
+    return set(lessons), set(activities)
+
+
+def _hidden_in_now(version: CourseVersion, disabled: frozenset[int]) -> tuple[set[int], set[int]]:
     lessons = set(
         ContentNode.objects.filter(
             course_version=version, kind=ContentNode.Kind.TOPIC, parent_id__in=disabled
@@ -1179,13 +1470,17 @@ def _sim_summaries(user, version: CourseVersion) -> dict[int, dict]:
     for practice tickets the learner has opened (one query)."""
     from apps.bot_sim.models import SimSession
 
-    rows = (
-        SimSession.objects.filter(
-            user=user, preview=False, activity__content_node__course_version=version
+    from . import batch
+
+    rows = batch.preloaded("sim_sessions", (user.pk, version.pk))
+    if rows is batch.MISSING:
+        rows = (
+            SimSession.objects.filter(
+                user=user, preview=False, activity__content_node__course_version=version
+            )
+            .order_by("started_at", "id")
+            .values_list("activity_id", "id", "state", "abandon_reason")
         )
-        .order_by("started_at", "id")
-        .values_list("activity_id", "id", "state", "abandon_reason")
-    )
     out: dict[int, dict] = {}
     for activity_id, session_id, state, reason in rows:
         entry = out.setdefault(activity_id, {"live": None, "last_finished": None, "skips_used": 0})
@@ -1197,9 +1492,15 @@ def _sim_summaries(user, version: CourseVersion) -> dict[int, dict]:
             entry["last_finished"] = session_id
     if out:  # how they are doing across the tickets they have finished
         scores: dict[int, list[float]] = {}
-        for activity_id, score in ActivityAttempt.objects.filter(
-            user=user, activity_id__in=out.keys()
-        ).values_list("activity_id", "score"):
+        tried = batch.preloaded("attempts", (user.pk, version.pk))
+        tried_rows: Any
+        if tried is batch.MISSING:
+            tried_rows = ActivityAttempt.objects.filter(
+                user=user, activity_id__in=out.keys()
+            ).values_list("activity_id", "score")
+        else:
+            tried_rows = [(r[0], r[1]) for r in tried if r[0] in out]
+        for activity_id, score in tried_rows:
             scores.setdefault(activity_id, []).append(score)
         for activity_id, entry in out.items():
             mine = scores.get(activity_id)
@@ -1217,11 +1518,14 @@ def _rated_summaries(user, version: CourseVersion) -> dict[int, dict]:
 
 def _watch_summaries(user, version: CourseVersion) -> dict[int, dict]:
     """{activity id: {watched_fraction, position}} for videos the learner has started."""
+    from . import batch
     from .models import VideoWatch
 
-    rows = VideoWatch.objects.filter(
-        user=user, activity__content_node__course_version=version
-    ).values_list("activity_id", "credited_seconds", "duration", "last_position")
+    rows = batch.preloaded("watch", (user.pk, version.pk))
+    if rows is batch.MISSING:
+        rows = VideoWatch.objects.filter(
+            user=user, activity__content_node__course_version=version
+        ).values_list("activity_id", "credited_seconds", "duration", "last_position")
     return {
         activity_id: {
             "watched_fraction": round(min(credited / duration, 1.0), 4) if duration else 0.0,
@@ -1233,20 +1537,30 @@ def _watch_summaries(user, version: CourseVersion) -> dict[int, dict]:
 
 def _attempt_summaries(user, version: CourseVersion) -> dict[int, dict]:
     """{activity id: {count, best_score, last_score, attempts_left}} — one query."""
-    rows = ActivityAttempt.objects.filter(
-        user=user, activity__content_node__course_version=version
-    ).values_list(
-        "activity_id",
-        "score",
-        "activity__max_attempts",
-        "activity__activity_type",
-        "activity__config",
-        "results_published_at",
-    )
+    from . import batch
+
+    pre = batch.preloaded("attempts", (user.pk, version.pk))
+    if pre is batch.MISSING:
+        rows = list(
+            ActivityAttempt.objects.filter(
+                user=user, activity__content_node__course_version=version
+            )
+            .order_by("activity_id", "number")
+            .values_list(
+                "activity_id",
+                "score",
+                "activity__max_attempts",
+                "activity__activity_type",
+                "activity__config",
+                "results_published_at",
+            )
+        )
+    else:  # already in (activity, number) order
+        rows = [r[:6] for r in pre]
     summaries: dict[int, dict] = {}
     held: dict[int, Any] = {}  # scheduled quizzes: activity id -> config
     published: dict[int, bool] = {}  # their latest attempt's publication
-    for activity_id, score, limit, kind, config, at in rows.order_by("activity_id", "number"):
+    for activity_id, score, limit, kind, config, at in rows:
         entry = summaries.setdefault(
             activity_id,
             {"count": 0, "best_score": 0.0, "last_score": 0.0, "limit": limit},
@@ -1261,11 +1575,13 @@ def _attempt_summaries(user, version: CourseVersion) -> dict[int, dict]:
     # has no score yet, so it never counts toward best/last.
     from apps.manual_sim.models import QuizReview
 
-    waiting_rows = QuizReview.objects.filter(
-        user=user,
-        activity__content_node__course_version=version,
-        state=QuizReview.State.SUBMITTED,
-    ).values_list("activity_id", "activity__max_attempts", "activity__config")
+    waiting_rows = batch.preloaded("reviews_waiting", (user.pk, version.pk))
+    if waiting_rows is batch.MISSING:
+        waiting_rows = QuizReview.objects.filter(
+            user=user,
+            activity__content_node__course_version=version,
+            state=QuizReview.State.SUBMITTED,
+        ).values_list("activity_id", "activity__max_attempts", "activity__config")
     waiting = {}
     for activity_id, limit, config in waiting_rows:
         waiting[activity_id] = limit
@@ -1276,7 +1592,10 @@ def _attempt_summaries(user, version: CourseVersion) -> dict[int, dict]:
             held[activity_id] = config
             published[activity_id] = False  # still being marked
     # Their schedule as it applies now (an admin may have moved the closing time).
-    held = schedules.effective_configs(held)
+    if held:
+        held = batch.shared(
+            "effective_configs", frozenset(held), lambda: schedules.effective_configs(held)
+        )
     out = {}
     for activity_id, e in summaries.items():
         taken = e["count"] + (1 if activity_id in waiting else 0)
@@ -1294,6 +1613,13 @@ def _attempt_summaries(user, version: CourseVersion) -> dict[int, dict]:
                 best_score=None,
                 last_score=None,
                 held=True,
-                stage=release.stage(False, release.settled(activity_id, held[activity_id])),
+                stage=release.stage(
+                    False,
+                    batch.shared(
+                        "settled",
+                        activity_id,
+                        partial(release.settled, activity_id, held[activity_id]),
+                    ),
+                ),
             )
     return out

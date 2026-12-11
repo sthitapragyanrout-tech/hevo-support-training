@@ -128,11 +128,13 @@ class Enrollment(models.Model):
 
 
 class ModuleExclusion(models.Model):
-    """One module (a `segment` of the pinned version) switched **off** for one enrollment.
+    """One module (a `segment` of the pinned version) that is **off** for one enrollment right
+    now: the result of the rules (`rules.py`: the intern's own override, else their group's
+    setting, else on), kept up to date by `rules.refresh` whenever a rule, a group or a version
+    changes. Never written by hand.
 
-    Stored as exclusions so that "everything on" is simply no rows, and a module added by a
-    later version is on unless someone says otherwise. Rows only ever point at modules of the
-    enrollment's own pinned version (`services.set_modules` and the version move keep it so).
+    Kept as rows so the reports can filter in SQL, and so rolling back to before the rules
+    leaves every intern with exactly the modules they have now.
     """
 
     enrollment = models.ForeignKey(
@@ -147,6 +149,53 @@ class ModuleExclusion(models.Model):
 
     def __str__(self) -> str:
         return f"{self.enrollment}: {self.node} off"
+
+
+class GroupModuleSetting(models.Model):
+    """A module switched on or off for everyone in a group (a `Program`) on a course.
+
+    Keyed by the module's first copy (`ContentNode.origin` followed back), so it holds across
+    course versions. No row: on. An intern's own `ModuleOverride` wins over it."""
+
+    program = models.ForeignKey(Program, on_delete=models.PROTECT, related_name="module_settings")
+    module = models.ForeignKey("catalog.ContentNode", on_delete=models.CASCADE, related_name="+")
+    available = models.BooleanField()
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["program", "module"], name="uniq_group_module")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.program}: {self.module} {'on' if self.available else 'off'}"
+
+
+class ModuleOverride(models.Model):
+    """One intern's own setting for a module ("always on" or "always off"), whatever their group
+    says. Keyed by the module's first copy. No row: they follow their group. A change to the
+    group's setting never touches it; deleting it ("reset") puts them back on the group's."""
+
+    enrollment = models.ForeignKey(
+        Enrollment, on_delete=models.CASCADE, related_name="module_overrides"
+    )
+    module = models.ForeignKey("catalog.ContentNode", on_delete=models.CASCADE, related_name="+")
+    available = models.BooleanField()
+    set_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    set_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["enrollment", "module"], name="uniq_module_override")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.enrollment}: {self.module} always {'on' if self.available else 'off'}"
 
 
 class VersionMove(models.Model):

@@ -21,9 +21,11 @@ export function LoginPage() {
     setError(null)
     setSubmitting(true)
     try {
-      await auth.login(login, password)
-      const redirectTo = (location.state as { from?: string } | null)?.from ?? '/'
-      navigate(redirectTo, { replace: true })
+      const me = await auth.login(login, password)
+      const back = location.state as { from?: string; fromUser?: number | null } | null
+      // Back to where they were, unless someone else's session had ended there.
+      const samePerson = back?.fromUser == null || back.fromUser === me.id
+      navigate(back?.from && samePerson ? back.from : '/', { replace: true })
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Something went wrong.')
     } finally {

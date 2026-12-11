@@ -13,4 +13,5 @@ export const CAN = {
   rateSimulations: 'manual_sim.rate_submissions',
   manageReviews: 'manual_sim.manage_reviews',
   manageEnrollments: 'enrollment.manage_enrollments',
+  manageSessions: 'live.manage_sessions',
 } as const

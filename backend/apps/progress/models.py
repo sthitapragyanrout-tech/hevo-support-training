@@ -47,6 +47,15 @@ class ActivityProgress(models.Model):
     # An admin paused the attempt in progress at this time: the clock is stopped and the learner
     # can't answer until it is resumed (which moves the deadline on by the time paused).
     run_paused_at = models.DateTimeField(null=True, blank=True)
+    # Why it is paused: an admin paused this learner's attempt, or the quiz was hidden from
+    # learners (`QuizVisibility.Mode.MANUAL`), which pauses every attempt in progress. Showing the
+    # quiz again resumes only the attempts the hiding paused.
+    run_pause_reason = models.CharField(
+        max_length=8,
+        blank=True,
+        default="",
+        choices=[("", "Not paused"), ("admin", "Paused by an admin"), ("hidden", "Quiz hidden")],
+    )
     # How the last attempt ended, so the learner's screen (and a later visit) can say so:
     # {"how": "submitted" | "time_up" | "ended" | "withdrawn", "at"}. Cleared on the next start.
     run_last_end = models.JSONField(null=True, blank=True)
@@ -213,6 +222,38 @@ class ModuleWeek(models.Model):
 
     def __str__(self) -> str:
         return f"Week {self.week} · {self.module}"
+
+
+class QuizVisibility(models.Model):
+    """Whether learners see a quiz (every version of it: `quiz` is its first copy, as for
+    `QuizSchedule`). No row: shown. See `progress.visibility` and `progress.concealed`.
+
+    * `until_open`: a surprise test. Hidden until `show_hours_before` hours before it opens (its
+      opening time as it stands now, from the schedule or the quiz's settings); with no opening
+      time, until one is set. A learner who has opened it, been let in early or attempted it
+      sees it all along.
+    * `manual`: hidden by an admin until they show it. A learner who has attempted it still sees
+      it and their results, but can't start, carry on with or submit an attempt; attempts in
+      progress are paused (`ActivityProgress.run_pause_reason`). Everyone else sees nothing.
+    """
+
+    class Mode(models.TextChoices):
+        SHOWN = "shown", "Shown"
+        UNTIL_OPEN = "until_open", "Hidden until it opens"
+        MANUAL = "manual", "Hidden by an admin"
+
+    quiz = models.OneToOneField(
+        "catalog.Activity", on_delete=models.CASCADE, related_name="visibility"
+    )
+    mode = models.CharField(max_length=12, choices=Mode.choices, default=Mode.SHOWN)
+    show_hours_before = models.PositiveSmallIntegerField(default=0)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"{self.get_mode_display()} · {self.quiz}"
 
 
 class QuizSchedule(models.Model):

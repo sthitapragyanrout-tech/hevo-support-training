@@ -72,6 +72,11 @@ def disabled_module_ids(user, version: CourseVersion) -> frozenset[int]:
     """
     if user is None or not getattr(user, "is_authenticated", False):
         return frozenset()
+    from apps.progress import batch
+
+    found = batch.preloaded("exclusions", (user.pk, version.pk))
+    if found is not batch.MISSING:
+        return found
     return frozenset(
         ModuleExclusion.objects.filter(
             enrollment__user=user,

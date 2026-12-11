@@ -143,3 +143,36 @@ class TestEnforcementSwitch:
     def test_the_voluntary_screen_works_either_way(self, client, ann, settings):
         client.force_login(ann)
         assert change(client).status_code == 200
+
+
+class TestLockout:
+    """Too many wrong current passwords lock the person out for a while; the page says so,
+    instead of calling the right password wrong."""
+
+    @pytest.fixture(autouse=True)
+    def axes_on(self, settings):
+        settings.AXES_ENABLED = True
+
+    def test_after_too_many_wrong_tries_even_the_right_one_says_locked_out(self, client, ann):
+        client.force_login(ann)
+        for _ in range(4):
+            assert change(client, current="wrong-one").status_code == 400
+        # The fifth wrong one is what locks it.
+        assert change(client, current="wrong-one").status_code == 429
+        response = change(client)
+        assert response.status_code == 429
+        assert response.json() == {
+            "detail": (
+                "Too many wrong attempts. Try again in 15 minutes, "
+                "or ask an admin to unlock your account."
+            ),
+            "locked_out": True,
+        }
+        ann.refresh_from_db()
+        assert ann.check_password(OLD)
+
+    def test_a_few_wrong_tries_still_say_it_isnt_right(self, client, ann):
+        client.force_login(ann)
+        response = change(client, current="wrong-one")
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Your current password isn’t right."

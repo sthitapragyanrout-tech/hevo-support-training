@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { Icon } from '../../components/Icon'
 import { ModuleMarker } from '../catalog/ModuleMarker'
@@ -16,6 +16,10 @@ interface Props {
   onAddModule: (title: string) => Promise<void>
   onAddLesson: (moduleId: number, title: string) => Promise<void>
   onReorder: (parentId: number, ids: number[]) => void
+  /** Add between items: `after` is the sibling to follow, null for first. */
+  onInsert: (parentId: number, after: number | null, title: string) => Promise<void>
+  /** The item just inserted: focus moves to it. */
+  focusId?: number | null
 }
 
 /** A lesson's state at a glance: a quiet tick when it's ready, an amber ring
@@ -43,8 +47,27 @@ export function OutlineTree({
   onAddModule,
   onAddLesson,
   onReorder,
+  onInsert,
+  focusId,
 }: Props) {
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set())
+  const nav = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (focusId == null) return
+    nav.current?.querySelector<HTMLElement>(`[data-node-id="${focusId}"]`)?.focus()
+  }, [focusId])
+
+  /** "+ Insert … here" between items, in the tab order, only while the draft is editable. */
+  const insertPoint = (parentId: number, after: number | null, what: string, where: string) =>
+    editable && (
+      <InlineAdd
+        insert
+        label={`Insert ${what} here`}
+        ariaLabel={`Insert a ${what} ${where}`}
+        placeholder={what === 'module' ? 'Module title' : 'Lesson title'}
+        onAdd={(title) => onInsert(parentId, after, title)}
+      />
+    )
   const toggle = (id: number) =>
     setCollapsed((prev) => {
       const next = new Set(prev)
@@ -54,12 +77,14 @@ export function OutlineTree({
     })
 
   return (
-    <nav className={styles.tree} aria-label="Course outline">
+    <nav ref={nav} className={styles.tree} aria-label="Course outline">
       {root.children.length === 0 && (
         <p className={styles.empty}>
           Start with your first module — a big topic like “Product fundamentals”.
         </p>
       )}
+
+      {root.children.length > 0 && insertPoint(root.id, null, 'module', 'at the start')}
 
       <SortableList
         items={root.children}
@@ -85,6 +110,7 @@ export function OutlineTree({
                 <button
                   type="button"
                   className={styles.name}
+                  data-node-id={module.id}
                   aria-current={selectedId === module.id ? 'page' : undefined}
                   onClick={() => onSelect(module.id)}
                 >
@@ -97,28 +123,35 @@ export function OutlineTree({
 
               {open && (
                 <div className={styles.lessons}>
+                  {module.children.length > 0 &&
+                    insertPoint(module.id, null, 'lesson', `at the start of ${module.title}`)}
                   <SortableList
                     items={module.children}
                     disabled={!editable}
                     handleLabel={(l) => `lesson ${l.title}`}
                     onReorder={(ids) => onReorder(module.id, ids)}
                   >
-                    {(lesson) => (
-                      <div
-                        className={`${styles.row} ${styles.lessonRow} ${
-                          selectedId === lesson.id ? styles.selected : ''
-                        }`}
-                      >
-                        <LessonMark issues={lessonIssues(lesson).length} />
-                        <button
-                          type="button"
-                          className={styles.name}
-                          aria-current={selectedId === lesson.id ? 'page' : undefined}
-                          onClick={() => onSelect(lesson.id)}
+                    {(lesson, lessonIndex) => (
+                      <>
+                        <div
+                          className={`${styles.row} ${styles.lessonRow} ${
+                            selectedId === lesson.id ? styles.selected : ''
+                          }`}
                         >
-                          {lesson.title}
-                        </button>
-                      </div>
+                          <LessonMark issues={lessonIssues(lesson).length} />
+                          <button
+                            type="button"
+                            className={styles.name}
+                            data-node-id={lesson.id}
+                            aria-current={selectedId === lesson.id ? 'page' : undefined}
+                            onClick={() => onSelect(lesson.id)}
+                          >
+                            {lesson.title}
+                          </button>
+                        </div>
+                        {lessonIndex < module.children.length - 1 &&
+                          insertPoint(module.id, lesson.id, 'lesson', `after ${lesson.title}`)}
+                      </>
                     )}
                   </SortableList>
                   <div className={styles.add}>
@@ -131,6 +164,8 @@ export function OutlineTree({
                   </div>
                 </div>
               )}
+              {index < root.children.length - 1 &&
+                insertPoint(root.id, module.id, 'module', `after ${module.title}`)}
             </div>
           )
         }}

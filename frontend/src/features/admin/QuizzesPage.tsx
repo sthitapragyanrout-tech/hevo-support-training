@@ -17,6 +17,8 @@ const COLUMNS: Column<QuizRow>[] = [
         <strong>{q.title}</strong>
         <span className={styles.sub}>
           {q.course} · {q.lesson}
+          {q.visibility === 'manual' && ' · Hidden from learners'}
+          {q.visibility === 'until_open' && ' · Hidden until it opens'}
         </span>
       </span>
     ),

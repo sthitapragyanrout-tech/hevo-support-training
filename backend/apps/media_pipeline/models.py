@@ -53,7 +53,12 @@ class MediaAsset(models.Model):
     error = models.CharField(max_length=255, blank=True)
     retryable = models.BooleanField(default=False)
 
+    # Every claim adds one, and nothing ever lowers it, so a claim's number is unique: a worker
+    # holding an old claim can't write over a newer one (its `attempts=` guard no longer matches).
     attempts = models.PositiveSmallIntegerField(default=0)
+    # When to give up. Null: after `MEDIA_MAX_ATTEMPTS`. Retry raises it instead of resetting
+    # `attempts`, which would hand out claim numbers again.
+    max_attempts = models.PositiveSmallIntegerField(null=True, blank=True)
     enqueued_at = models.DateTimeField(null=True, blank=True)
     claimed_at = models.DateTimeField(null=True, blank=True)
     lease_expires_at = models.DateTimeField(null=True, blank=True)
@@ -68,3 +73,7 @@ class MediaAsset(models.Model):
 
     def __str__(self) -> str:
         return f"{self.original_name} ({self.status})"
+
+    @property
+    def attempt_limit(self) -> int:
+        return self.max_attempts or settings.MEDIA_MAX_ATTEMPTS

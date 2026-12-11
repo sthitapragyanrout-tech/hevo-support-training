@@ -27,6 +27,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from apps import lockorder
 from apps.activities import manual_sim as cfg
 from apps.catalog.models import Activity
 from apps.notifications import events
@@ -71,6 +72,7 @@ def _lock_case(user, activity: Activity, now) -> SimCase:
             "due_basis": SimCase.DueBasis.INITIAL,
         },
     )
+    lockorder.take(lockorder.SIM_CASE)
     return SimCase.objects.select_for_update().get(pk=case.pk)
 
 
@@ -83,11 +85,16 @@ def _submission(submission_id: int, *, lock: bool = False) -> SimSubmission:
         "case__user", "case__activity__content_node__course_version__course", "claimed_by"
     )
     if lock:
+        lockorder.take(lockorder.SIM_CASE)
         qs = qs.select_for_update(of=("self",))
     try:
         return qs.get(pk=submission_id)
     except SimSubmission.DoesNotExist as exc:
         raise NotFound("That submission doesn’t exist.") from exc
+
+
+#: For `case_summary`: the caller has looked, and the learner has no progress row.
+NO_PROGRESS: Any = object()
 
 
 def _progress_state(user, activity: Activity) -> str | None:
@@ -111,6 +118,8 @@ def case_summary(case: SimCase, *, now=None, state: str | None = None) -> dict[s
     rated = [s for s in live if s.state == S.RATED]
     if state is None:
         state = _progress_state(case.user, case.activity)
+    elif state is NO_PROGRESS:  # the caller knows there is no progress row
+        state = None
     if case.is_closed:
         status = case.closed_reason  # "waived" | "not_passed"
     elif state == ActivityProgress.State.COMPLETED:
@@ -145,6 +154,7 @@ def open_case(user, activity_id: int, *, now=None) -> SimCase:
     """The learner opens the activity: their deadline starts (once). Safe to repeat."""
     now = now or _now()
     activity = _activity(activity_id, user)
+    progress.refuse_if_held(user, activity.content_node)
     progress._assert_lesson_open(user, progress._lesson_of(activity))
     with transaction.atomic():
         ActivityProgress.objects.get_or_create(
@@ -195,6 +205,7 @@ def submit(user, activity_id: int, answer: Any, links: Any = None, uploads=(), *
 
 def _submit(user, activity_id, answer, links, uploads, now) -> SimSubmission:
     activity = _activity(activity_id, user)
+    progress.refuse_if_held(user, activity.content_node)
     progress._assert_lesson_open(user, progress._lesson_of(activity))
     config = activity.config
     if not isinstance(answer, str) or not answer.strip():
@@ -445,6 +456,7 @@ def rate(rater, submission_id: int, scores, feedback=None, comment=None, *, now=
     """Give the rating. Final: it is written once and never edited. Returns the submission."""
     now = now or _now()
     # Same lock order as submitting and closing: the case first, then the submission.
+    lockorder.take(lockorder.SIM_CASE)
     case = SimCase.objects.select_for_update().get(pk=_submission(submission_id).case_id)
     sub = _submission(submission_id, lock=True)
     _require_access(rater, sub, now)
@@ -472,6 +484,7 @@ def rate(rater, submission_id: int, scores, feedback=None, comment=None, *, now=
             order=order,
         )
 
+    lockorder.take(lockorder.PROGRESS)
     row, _ = ActivityProgress.objects.select_for_update().get_or_create(
         user=learner, activity=activity, defaults={"started_at": now}
     )
@@ -537,6 +550,7 @@ def _manager(actor) -> None:
 
 def _case(case_id: int) -> SimCase:
     try:
+        lockorder.take(lockorder.SIM_CASE)
         return (
             SimCase.objects.select_for_update().select_related("user", "activity").get(pk=case_id)
         )
@@ -575,6 +589,7 @@ def _finish(actor, case_id: int, reason: Any, closed: str, now) -> SimCase:
         raise Conflict("This case is already closed.")
     if _progress_state(case.user, case.activity) == ActivityProgress.State.COMPLETED:
         raise Conflict("They’ve already passed this one.")
+    lockorder.take(lockorder.SIM_CASE)
     for waiting in case.submissions.select_for_update().filter(state=S.SUBMITTED):
         _withdraw(waiting, "closed")  # a rating can't arrive after the case is closed
         events.work_done("sim", waiting.pk)
@@ -583,6 +598,7 @@ def _finish(actor, case_id: int, reason: Any, closed: str, now) -> SimCase:
     case.closed_reason = closed
     case.close_note = note
     case.save(update_fields=["closed_at", "closed_by", "closed_reason", "close_note"])
+    lockorder.take(lockorder.PROGRESS)
     row, _ = ActivityProgress.objects.select_for_update().get_or_create(
         user=case.user, activity=case.activity, defaults={"started_at": now}
     )
@@ -627,6 +643,7 @@ def reopen(actor, case_id: int, reason: Any, *, now=None) -> SimCase:
     case.due_at = _deadline(now, days)
     case.due_basis = SimCase.DueBasis.EXTENDED
     case.save()
+    lockorder.take(lockorder.PROGRESS)
     row = (
         ActivityProgress.objects.select_for_update()
         .filter(user=case.user, activity=case.activity)

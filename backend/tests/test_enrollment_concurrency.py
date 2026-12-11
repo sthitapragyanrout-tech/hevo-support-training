@@ -9,7 +9,7 @@ from django.db import IntegrityError, connection
 from apps.accounts.models import Role
 from apps.catalog import services as catalog
 from apps.catalog.models import Activity, ContentNode
-from apps.enrollment import migration, modules, services
+from apps.enrollment import migration, modules, rules, services
 from apps.enrollment.errors import EnrollmentError
 from apps.enrollment.models import Enrollment, VersionMove
 from apps.manual_sim import services as rated
@@ -172,3 +172,172 @@ def test_sweeps_running_at_once_raise_each_reminder_exactly_once(make_role_user)
     # And one digest per manager, however many sweeps ran together.
     managers = Notification.objects.filter(kind="overdue_digest")
     assert managers.count() == managers.values("user").distinct().count() > 0
+
+
+@pytest.mark.parametrize("round_", range(3))
+def test_a_bulk_mentor_change_and_a_withdrawal_at_once_are_one_after_the_other(
+    make_role_user, round_
+):
+    from apps.manual_sim import assignments
+    from apps.manual_sim.models import MentorAssignment
+
+    w = course_with(make_role_user, title=f"Bulk {round_}")
+    mentor = make_role_user(Role.Name.MENTOR, username=f"mia{round_}", email=f"mia{round_}@e.com")
+    trainer = make_role_user(Role.Name.TRAINER, username=f"tom{round_}", email=f"t{round_}@e.com")
+    rows = [
+        services.enroll(
+            make_role_user(
+                Role.Name.LEARNER, username=f"l{round_}{i}", email=f"l{round_}{i}@e.com"
+            ),
+            w["course"],
+        )[0]
+        for i in range(4)
+    ]
+    ids = [r.pk for r in rows]
+    from django.test import Client
+
+    def bulk():
+        client = Client()
+        client.force_login(trainer)
+        reply = client.post(
+            "/api/v1/admin/enrollments/bulk/mentor/",
+            {"enrollment_ids": ids, "mentor_id": mentor.pk},
+            content_type="application/json",
+        )
+        return reply.status_code
+
+    results = run_together([bulk, lambda: services.withdraw(rows[2], "Left")])
+    assert [kind for kind, _ in results] == ["ok", "ok"], results
+    status = results[0][1]
+    assigned = MentorAssignment.objects.filter(course=w["course"]).count()
+    if status == 200:  # the bulk change went first: everyone got the mentor, then one left
+        assert assigned in (3, 4)  # withdrawing may clear the leaver's mentor
+        assert all(assignments.mentor_for(r.user, r.course) == mentor for r in rows if r != rows[2])
+    else:  # the withdrawal went first: the bulk change saw it and saved nothing
+        assert status == 409 and assigned == 0
+
+
+def _bulk_world(make_role_user, round_):
+    from apps.enrollment.models import Program, ProgramCourse
+
+    w = course_with(make_role_user, title=f"BM {round_}")
+    program = Program.objects.create(name=f"G{round_}")
+    ProgramCourse.objects.create(program=program, course=w["course"], order=0)
+    rows = [
+        services.enroll(
+            make_role_user(
+                Role.Name.LEARNER, username=f"m{round_}{i}", email=f"m{round_}{i}@e.com"
+            ),
+            w["course"],
+        )[0]
+        for i in range(3)
+    ]
+    Enrollment.objects.filter(pk__in=[r.pk for r in rows]).update(program=program)
+    for r in rows:
+        r.refresh_from_db()
+    return w, program, rows
+
+
+@pytest.mark.parametrize("round_", range(3))
+def test_bulk_modules_and_a_one_person_change_at_once_one_wins_the_other_is_stale(
+    make_role_user, round_
+):
+    from apps.enrollment import impact
+    from apps.enrollment.models import ModuleOverride
+
+    w, _, rows = _bulk_world(make_role_user, round_)
+    m = str(w["module"].pk)
+    ids = [r.pk for r in rows]
+    bulk_token = impact.change_own_bulk(ids, {m: "off"}, None, None)["preview"]["impact_token"]
+    own_token = impact.change_own(rows[0], {m: "on"}, None, None)["preview"]["impact_token"]
+
+    results = run_together(
+        [
+            lambda: impact.change_own_bulk(ids, {m: "off"}, bulk_token, None),
+            lambda: impact.change_own(rows[0], {m: "on"}, own_token, None),
+        ]
+    )
+    kinds = [k for k, _ in results]
+    assert sorted(kinds) == ["ok", "refused"], results
+    assert all(isinstance(e, impact.Stale) for k, e in results if k == "refused")
+    first_row = ModuleOverride.objects.get(enrollment=rows[0], module=w["module"]).available
+    if kinds[0] == "ok":  # the bulk change went first: Always off for everyone
+        assert first_row is False
+        assert ModuleOverride.objects.filter(module=w["module"], available=False).count() == 3
+    else:  # the one-person change went first: the bulk change saved nothing
+        assert first_row is True and ModuleOverride.objects.count() == 1
+
+
+@pytest.mark.parametrize("round_", range(3))
+def test_bulk_modules_and_a_group_change_at_once_one_wins_the_other_is_stale(
+    make_role_user, round_
+):
+    from apps.enrollment import impact
+    from apps.enrollment.models import GroupModuleSetting, ModuleOverride
+
+    w, program, rows = _bulk_world(make_role_user, round_)
+    m = w["module"].pk
+    ids = [r.pk for r in rows]
+    bulk_token = impact.change_own_bulk(ids, {str(m): "on"}, None, None)["preview"]["impact_token"]
+    group_token = impact.change_group_modules(w["course"], program, [m], None, None)["preview"][
+        "impact_token"
+    ]
+
+    results = run_together(
+        [
+            lambda: impact.change_own_bulk(ids, {str(m): "on"}, bulk_token, None),
+            lambda: impact.change_group_modules(w["course"], program, [m], group_token, None),
+        ]
+    )
+    kinds = [k for k, _ in results]
+    assert "crashed" not in kinds, results
+    assert kinds.count("ok") >= 1
+    # Whatever the order, the own Always on settings (if saved) win over the group's off.
+    if kinds[0] == "ok":
+        assert ModuleOverride.objects.filter(module_id=m, available=True).count() == 3
+        assert all(
+            rules.states([r])[r.pk][m] == "on" for r in Enrollment.objects.filter(pk__in=ids)
+        )
+    else:
+        assert not ModuleOverride.objects.exists()
+        assert GroupModuleSetting.objects.filter(program=program, module_id=m).exists()
+
+
+@pytest.mark.parametrize("round_", range(3))
+def test_bulk_switching_a_module_off_and_a_ticket_start_never_leave_a_ticket_in_an_off_module(
+    make_role_user, round_
+):
+    from apps.bot_sim import services as sims
+    from apps.bot_sim.errors import SimError as BotSimError
+    from apps.bot_sim.models import SimSession
+    from apps.enrollment import impact
+    from apps.enrollment.models import ModuleOverride
+    from tests.sim_helpers import approved_scenarios, sim_course
+
+    w = sim_course(make_role_user)
+    approved_scenarios(3)
+    learner = make_role_user(Role.Name.LEARNER, username=f"t{round_}", email=f"t{round_}@e.com")
+    other = make_role_user(Role.Name.LEARNER, username=f"u{round_}", email=f"u{round_}@e.com")
+    rows = [services.enroll(learner, w["course"])[0], services.enroll(other, w["course"])[0]]
+    module = w["activity"].content_node.parent
+    ids = [r.pk for r in rows]
+    token = impact.change_own_bulk(ids, {str(module.pk): "off"}, None, None)["preview"][
+        "impact_token"
+    ]
+
+    def start():
+        try:
+            return sims.start(learner, w["activity"].pk)
+        except BotSimError as exc:  # refused because the module is off: not a crash
+            return ("refused", exc)
+
+    results = run_together(
+        [lambda: impact.change_own_bulk(ids, {str(module.pk): "off"}, token, None), start]
+    )
+    assert "crashed" not in [k for k, _ in results], results
+    open_ticket = SimSession.objects.filter(
+        user=learner, state__in=[SimSession.State.OPEN, SimSession.State.FINISHING]
+    ).exists()
+    switched_off = ModuleOverride.objects.filter(module=module, available=False).exists()
+    assert not (open_ticket and switched_off)
+    assert open_ticket or switched_off  # one of the two happened

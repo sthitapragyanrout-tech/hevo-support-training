@@ -5,6 +5,13 @@ import { mockApi, page, renderAt, type Call } from './testHelpers'
 
 afterEach(() => vi.unstubAllGlobals())
 
+/** Every action on a row sits behind its Manage button. */
+async function manage(action: string, scope: HTMLElement = document.body) {
+  fireEvent.click(await within(scope).findByRole('button', { name: /^Manage / }))
+  const panel = await screen.findByRole('dialog', { name: /^Manage / })
+  fireEvent.click(within(panel).getByRole('button', { name: new RegExp(`^${action}`) }))
+}
+
 const ENROLL = ['enrollment.manage_enrollments']
 const OPTIONS = {
   courses: [
@@ -88,8 +95,11 @@ describe('the list', () => {
     const ola = screen.getByText('Ola Other').closest('tr')!
     expect(ola).toHaveTextContent('newest is 3')
     expect(ola).toHaveTextContent('Shared pool')
-    expect(within(ola).getByRole('button', { name: 'Move to newest' })).toBeInTheDocument()
-    expect(within(lea).queryByRole('button', { name: 'Move to newest' })).not.toBeInTheDocument()
+    fireEvent.click(within(ola).getByRole('button', { name: /^Manage / }))
+    expect(screen.getByRole('button', { name: /^Move to newest/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(within(lea).getByRole('button', { name: /^Manage / }))
+    expect(screen.queryByRole('button', { name: /^Move to newest/ })).not.toBeInTheDocument()
   })
 
   it('filters by course, group, status and older version', async () => {
@@ -342,7 +352,7 @@ describe('one row', () => {
       routes([row()], { 'POST /api/v1/admin/enrollments/31/mentor/': row() }),
     )
     renderAt('/admin/enrollments')
-    fireEvent.click(await screen.findByRole('button', { name: 'Mentor' }))
+    await manage('Mentor')
     const dialog = await screen.findByRole('dialog')
     fireEvent.change(within(dialog).getByLabelText('Mentor'), {
       target: { value: '9' },
@@ -354,24 +364,39 @@ describe('one row', () => {
     expect(posts(calls, '/31/mentor/')[0].body).toEqual({ mentor_id: 9 })
   })
 
-  it('puts the enrollment in a group that includes its course, or in none', async () => {
-    const calls = mockApi(
-      ENROLL,
-      {
-        ...routes([row()], {
-          'POST /api/v1/admin/enrollments/31/group/': row(),
-        }),
-        'GET /api/v1/admin/enrollments/options/': {
-          ...OPTIONS,
-          programs: [
-            { id: 5, name: 'L1', course_ids: [1, 2] },
-            { id: 6, name: 'Billing only', course_ids: [2] },
-          ],
+  it('puts the enrollment in a group, after showing what changes', async () => {
+    const calls = mockApi(ENROLL, {
+      ...routes([row()], {
+        'PUT /api/v1/admin/enrollments/31/group/': {
+          preview: {
+            impact_token: 'tok',
+            from: null,
+            to: 'L1',
+            losing: [
+              {
+                enrollment_id: 31,
+                name: 'Lea Learner',
+                email: 'lea@example.com',
+                modules: ['Advanced SQL'],
+                work: null,
+              },
+            ],
+            gaining: [],
+            held: [],
+            own_settings: [],
+          },
         },
+      }),
+      'GET /api/v1/admin/enrollments/options/': {
+        ...OPTIONS,
+        programs: [
+          { id: 5, name: 'L1', course_ids: [1, 2] },
+          { id: 6, name: 'Billing only', course_ids: [2] },
+        ],
       },
-    )
+    })
     renderAt('/admin/enrollments')
-    fireEvent.click(await screen.findByRole('button', { name: 'Group' }))
+    await manage('Group')
     const dialog = await screen.findByRole('dialog')
     const select = within(dialog).getByLabelText('Group')
     expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
@@ -379,9 +404,15 @@ describe('one row', () => {
       'L1',
     ])
     fireEvent.change(select, { target: { value: '5' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Review changes' }))
+    expect(await within(dialog).findByText(/Advanced SQL/)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
     expect(await screen.findByText('Lea Learner is in L1 for CX Onboarding.')).toBeInTheDocument()
-    expect(posts(calls, '/31/group/')[0].body).toEqual({ program_id: 5 })
+    const puts = calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/31/group/'))
+    expect(puts.map((c) => c.body)).toEqual([
+      { program_id: 5 },
+      { program_id: 5, impact_token: 'tok' },
+    ])
   })
 
   it('withdraws with a reason, after explaining what it does', async () => {
@@ -394,7 +425,7 @@ describe('one row', () => {
       }),
     )
     renderAt('/admin/enrollments')
-    fireEvent.click(await screen.findByRole('button', { name: 'Withdraw' }))
+    await manage('Withdraw')
     const dialog = await screen.findByRole('alertdialog')
     expect(dialog).toHaveTextContent('Everything they did is kept')
     fireEvent.change(within(dialog).getByLabelText('Reason'), {
@@ -420,7 +451,7 @@ describe('one row', () => {
       }),
     )
     renderAt('/admin/enrollments')
-    fireEvent.click(await screen.findByRole('button', { name: 'Withdraw' }))
+    await manage('Withdraw')
     const dialog = await screen.findByRole('alertdialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Withdraw' }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('already withdrawn')
@@ -593,41 +624,60 @@ describe('choosing modules', () => {
     expect(screen.getByText('Ola Other').closest('tr')).not.toHaveTextContent('modules')
   })
 
-  it('changes a learner’s modules from the row', async () => {
+  it('changes a learner’s modules from the row, after showing what changes', async () => {
     const calls = mockApi(
       ENROLL,
       routes([row({ modules: { enabled: 2, total: 3 } })], {
         'GET /api/v1/admin/enrollments/31/modules/': {
           active: true,
+          group: 'L1',
           modules: [
-            { id: 101, title: 'Basics', enabled: true },
-            { id: 102, title: 'Pipelines', enabled: false },
-            { id: 103, title: 'Escalations', enabled: true },
+            { id: 101, title: 'Basics', enabled: true, group_says: 'on', own: null, state: 'on' },
+            { id: 102, title: 'Pipelines', enabled: false, group_says: 'off', own: null, state: 'off' },
+            { id: 103, title: 'Escalations', enabled: true, group_says: 'on', own: 'on', state: 'on' },
           ],
         },
-        'POST /api/v1/admin/enrollments/31/modules/': row({
-          modules: { enabled: 3, total: 3 },
-        }),
+        'PUT /api/v1/admin/enrollments/31/modules/': {
+          preview: {
+            impact_token: 'tok',
+            modules: [
+              {
+                id: 102,
+                title: 'Pipelines',
+                group_says: 'off',
+                own_before: null,
+                own_after: 'on',
+                before: 'off',
+                after: 'on',
+              },
+            ],
+            work_lost: null,
+          },
+        },
       }),
     )
     renderAt('/admin/enrollments')
     const r = (await screen.findByText('Lea Learner')).closest('tr')!
-    fireEvent.click(within(r).getByRole('button', { name: 'Modules' }))
+    await manage('Modules', r)
     const dialog = await screen.findByRole('dialog')
-    const save = await within(dialog).findByRole('button', { name: 'Save' })
-    expect(save).toBeDisabled() // nothing changed yet
-    expect(within(dialog).getByRole('checkbox', { name: 'Pipelines' })).not.toBeChecked()
-    expect(dialog).toHaveTextContent('kept and not counted')
+    const review = await within(dialog).findByRole('button', { name: 'Review changes' })
+    expect(review).toBeDisabled() // nothing changed yet
+    expect(within(dialog).getByLabelText('Pipelines')).toHaveValue('group')
+    expect(within(dialog).getByLabelText('Escalations')).toHaveValue('on')
+    expect(dialog).toHaveTextContent('Own setting (matches group)')
 
-    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Pipelines' }))
-    expect(save).toBeEnabled()
-    fireEvent.click(save)
+    fireEvent.change(within(dialog).getByLabelText('Pipelines'), { target: { value: 'on' } })
+    fireEvent.click(review)
+    expect(await within(dialog).findByText(/Off → On/)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
     expect(
-      await screen.findByText('Lea Learner now has 3 of 3 modules of CX Onboarding.'),
+      await screen.findByText('Lea Learner’s modules on CX Onboarding are saved.'),
     ).toBeInTheDocument()
-    expect(posts(calls, '/31/modules/')[0].body).toEqual({
-      module_ids: [101, 102, 103],
-    })
+    const puts = calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/31/modules/'))
+    expect(puts.map((c) => c.body)).toEqual([
+      { overrides: { 102: 'on', 103: 'on' } },
+      { overrides: { 102: 'on', 103: 'on' }, impact_token: 'tok' },
+    ])
   })
 
   it('shows a refusal from the server and keeps the dialog open', async () => {
@@ -637,11 +687,11 @@ describe('choosing modules', () => {
         'GET /api/v1/admin/enrollments/31/modules/': {
           active: true,
           modules: [
-            { id: 101, title: 'Basics', enabled: true },
-            { id: 102, title: 'Pipelines', enabled: true },
+            { id: 101, title: 'Basics', enabled: true, group_says: 'on', own: null, state: 'on' },
+            { id: 102, title: 'Pipelines', enabled: true, group_says: 'on', own: null, state: 'on' },
           ],
         },
-        'POST /api/v1/admin/enrollments/31/modules/': {
+        'PUT /api/v1/admin/enrollments/31/modules/': {
           status: 409,
           body: {
             detail: 'They have a practice ticket in progress in a module you are switching off.',
@@ -650,14 +700,12 @@ describe('choosing modules', () => {
       }),
     )
     renderAt('/admin/enrollments')
-    fireEvent.click(
-      within((await screen.findByText('Lea Learner')).closest('tr')!).getByRole('button', {
-        name: 'Modules',
-      }),
-    )
+    await manage('Modules', (await screen.findByText('Lea Learner')).closest('tr')!)
     const dialog = await screen.findByRole('dialog')
-    fireEvent.click(await within(dialog).findByRole('checkbox', { name: 'Pipelines' }))
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    fireEvent.change(await within(dialog).findByLabelText('Pipelines'), {
+      target: { value: 'off' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Review changes' }))
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('practice ticket')
   })
 })
@@ -745,7 +793,7 @@ describe('moving to the newest version', () => {
       }),
     )
     renderAt('/admin/enrollments')
-    fireEvent.click(await screen.findByRole('button', { name: 'Move to newest' }))
+    await manage('Move to newest')
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByText(/This is exactly what will happen/)).toBeInTheDocument()
     expect(dialog).toHaveTextContent('2 results carried over')
@@ -800,7 +848,7 @@ describe('moving to the newest version', () => {
       }),
     )
     renderAt('/admin/enrollments')
-    fireEvent.click(await screen.findByRole('button', { name: 'Move to newest' }))
+    await manage('Move to newest')
     const dialog = await screen.findByRole('dialog')
     const give = await within(dialog).findByRole('checkbox', {
       name: 'Give them Reporting',
@@ -840,7 +888,7 @@ describe('moving to the newest version', () => {
       }),
     )
     renderAt('/admin/enrollments')
-    fireEvent.click(await screen.findByRole('button', { name: 'Move to newest' }))
+    await manage('Move to newest')
     const dialog = await screen.findByRole('dialog')
     await within(dialog).findByText(/This is exactly what will happen/)
     expect(within(dialog).queryByRole('heading', { name: 'Modules' })).not.toBeInTheDocument()
@@ -861,7 +909,7 @@ describe('moving to the newest version', () => {
       }),
     )
     renderAt('/admin/enrollments')
-    fireEvent.click(await screen.findByRole('button', { name: 'Move to newest' }))
+    await manage('Move to newest')
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByText(/practice ticket in progress/)).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Move to version 2' })).toBeDisabled()
@@ -881,7 +929,7 @@ describe('moving to the newest version', () => {
       }),
     )
     renderAt('/admin/enrollments')
-    fireEvent.click(await screen.findByRole('button', { name: 'Move to newest' }))
+    await manage('Move to newest')
     const dialog = await screen.findByRole('dialog')
     fireEvent.click(await within(dialog).findByRole('button', { name: 'Move to version 2' }))
     expect(await within(dialog).findByText(/newer version was published/)).toBeInTheDocument()
@@ -1008,7 +1056,7 @@ describe('start dates', () => {
     )
     renderAt('/admin/enrollments')
     expect(await screen.findByText('Starts Mon 7 Dec')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Start date' }))
+    await manage('Start date')
     const dialog = await screen.findByRole('dialog')
     expect(dialog).toHaveTextContent('Weeks already open for them stay open')
     fireEvent.change(within(dialog).getByLabelText('Start date'), {
@@ -1045,5 +1093,51 @@ describe('start dates', () => {
       starts_on: '2026-12-14',
       course_id: 1,
     })
+  })
+})
+
+describe('live sessions for one person', () => {
+  it('switches a session off just for them', async () => {
+    const calls = mockApi(
+      ENROLL,
+      routes([row()], {
+        'GET /api/v1/admin/enrollments/31/sessions/': {
+          sessions: [
+            {
+              id: 7,
+              title: 'Kick-off',
+              starts_at: '2026-12-14T10:00:00Z',
+              ends_at: '2026-12-14T11:00:00Z',
+              in_group: true,
+              switched_off: false,
+              available: true,
+            },
+            {
+              id: 8,
+              title: 'L2 workshop',
+              starts_at: '2026-12-15T10:00:00Z',
+              ends_at: '2026-12-15T11:00:00Z',
+              in_group: false,
+              switched_off: false,
+              available: false,
+            },
+          ],
+        },
+        'POST /api/v1/admin/enrollments/31/sessions/': { sessions: [] },
+      }),
+    )
+    renderAt('/admin/enrollments')
+    const r = (await screen.findByText('Lea Learner')).closest('tr')!
+    await manage('Sessions', r)
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText(/not for their group/)).toBeInTheDocument()
+    const save = within(dialog).getByRole('button', { name: 'Save' })
+    expect(save).toBeDisabled()
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /Kick-off/ }))
+    fireEvent.click(save)
+    expect(
+      await screen.findByText('Saved Lea Learner’s live sessions on CX Onboarding.'),
+    ).toBeInTheDocument()
+    expect(posts(calls, '/31/sessions/')[0].body).toEqual({ off_session_ids: [7] })
   })
 })

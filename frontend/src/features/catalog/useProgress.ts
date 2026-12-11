@@ -13,6 +13,7 @@ import {
   type RatedSummary,
   type SimSummary,
   type WatchSummary,
+  type LearnerLiveSession,
   type WeekPlan,
 } from '../../lib/api'
 
@@ -52,6 +53,8 @@ export interface Progress {
   retake?: Set<number>
   /** The learner's weeks, when the course has a weekly schedule. */
   schedule?: WeekPlan | null
+  /** Live sessions they see, each placed (module, week, or neither). */
+  liveSessions?: LearnerLiveSession[]
   /** The server's idea of what to do next (open, unfinished, required first). */
   nextLessonId: number | null
   /** A plain-language problem from the last action, if any. */
@@ -101,6 +104,7 @@ interface Snapshot {
   caughtUp: boolean
   retake: Set<number>
   schedule: WeekPlan | null
+  liveSessions: LearnerLiveSession[]
   loaded: boolean
 }
 
@@ -121,6 +125,7 @@ const EMPTY: Snapshot = {
   caughtUp: false,
   retake: new Set(),
   schedule: null,
+  liveSessions: [],
   loaded: false,
 }
 
@@ -195,6 +200,7 @@ export function useProgress(versionId: number | null, enabled = true): Progress 
       caughtUp: data.caught_up === true,
       retake: new Set(data.retake_lessons ?? []),
       schedule: data.schedule ?? null,
+      liveSessions: data.live_sessions ?? [],
       loaded: true,
     })
   }, [versionId])
@@ -252,6 +258,7 @@ export function useProgress(versionId: number | null, enabled = true): Progress 
       caughtUp: state.caughtUp,
       retake: state.retake,
       schedule: state.schedule,
+      liveSessions: state.liveSessions,
       error,
       clearError: () => setError(null),
       startActivity: (id) =>

@@ -26,6 +26,7 @@ class TestCapabilities:
             "manual_sim.rate_submissions",
             "manual_sim.manage_reviews",
             "enrollment.manage_enrollments",
+            "live.manage_sessions",
         ]
         assert "catalog.publish_courseversion" not in caps
 
@@ -63,9 +64,13 @@ class TestAdminLocksNonDraftVersions:
         assert model_admin.has_change_permission(request, published_node) is False
         assert model_admin.has_delete_permission(request, published_node) is False
 
-    def test_superuser_keeps_emergency_access(self, django_user_model, published_node, rf):
+    def test_a_superuser_can_only_look_too(self, django_user_model, published_node, rf):
+        # Course content is read-only in the Django Admin for everyone (D1): emergency fixes
+        # are made in Studio on a new draft. See test_admin_content_readonly.
         root = django_user_model.objects.create_superuser("root", "root@example.com", "x")
         request = rf.get("/")
         request.user = root
         model_admin = ContentNodeAdmin(ContentNode, dj_admin.site)
-        assert model_admin.has_change_permission(request, published_node) is True
+        assert model_admin.has_view_permission(request, published_node) is True
+        assert model_admin.has_change_permission(request, published_node) is False
+        assert model_admin.has_delete_permission(request, published_node) is False

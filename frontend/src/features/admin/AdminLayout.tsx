@@ -19,6 +19,7 @@ export function AdminLayout() {
   const canCourses = useCanAny([CAN.authorContent, CAN.publishCourse])
   const canReview = useCanAny([CAN.rateSimulations, CAN.manageReviews])
   const canEnroll = useCan(CAN.manageEnrollments)
+  const canSessions = useCan(CAN.manageSessions)
 
   const groups: { title: string; items: Item[] }[] = [
     {
@@ -37,6 +38,7 @@ export function AdminLayout() {
       items: [
         { to: '/admin/courses', label: 'Courses', allowed: canCourses },
         { to: '/admin/practice', label: 'Practice scenarios', allowed: canCourses },
+        { to: '/admin/live', label: 'Live sessions', allowed: canSessions },
       ],
     },
     {
@@ -93,11 +95,13 @@ export function AdminIndex() {
   const canRoles = useCan(CAN.manageRoles)
   const canReview = useCanAny([CAN.rateSimulations, CAN.manageReviews])
   const canEnroll = useCan(CAN.manageEnrollments)
+  const canSessions = useCan(CAN.manageSessions)
   if (canResults) return <Navigate to="/admin/results/dashboard" replace />
   if (canUsers) return <Navigate to="/admin/users" replace />
   if (canRoles) return <Navigate to="/admin/roles" replace />
   if (canAudit) return <Navigate to="/admin/audit" replace />
   if (canReview) return <Navigate to="/admin/ratings" replace />
   if (canEnroll) return <Navigate to="/admin/enrollments" replace />
+  if (canSessions) return <Navigate to="/admin/live" replace />
   return null
 }

@@ -30,6 +30,7 @@ export function CurriculumTab() {
   const navigate = useNavigate()
   const narrow = useMediaQuery('(max-width: 899px)')
   const [error, setError] = useState<string | null>(null)
+  const [focusId, setFocusId] = useState<number | null>(null) // the item just inserted
   const root = course.tree?.root
   if (!root) return null
 
@@ -50,6 +51,14 @@ export function CurriculumTab() {
     const node = await studioApi.addNode(course.id, parentId, title)
     await refresh()
     navigate(`${base}/${node.id}`)
+  }
+
+  // An insert closes its field, so focus moves to the new item in the outline.
+  async function insert(parentId: number, after: number | null, title: string) {
+    const node = await studioApi.addNode(course.id, parentId, title, after)
+    await refresh()
+    navigate(`${base}/${node.id}`)
+    setFocusId(node.id)
   }
 
   async function reorder(parentId: number, ids: number[]) {
@@ -73,6 +82,8 @@ export function CurriculumTab() {
       onAddModule={(title) => add(root.id, title)}
       onAddLesson={(moduleId, title) => add(moduleId, title)}
       onReorder={(parentId, ids) => void reorder(parentId, ids)}
+      onInsert={insert}
+      focusId={focusId}
     />
   )
 

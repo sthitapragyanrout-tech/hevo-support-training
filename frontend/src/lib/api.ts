@@ -214,6 +214,8 @@ export interface CourseProgressPayload {
   >
   /** The learner's weeks, when the course has a weekly schedule. */
   schedule?: WeekPlan
+  /** Live sessions they see (absent when there are none). Never counted in progress. */
+  live_sessions?: LearnerLiveSession[]
   /** The first open, unfinished lesson (required ones first). */
   next_lesson_id?: number | null
   /** Everything open is done and what comes next isn't shown yet. */
@@ -249,6 +251,8 @@ export interface QuizRunState {
   state: 'running' | 'paused' | 'none'
   deadline: string | null
   paused_at: string | null
+  /** Why it is paused: an admin paused it, or the quiz was hidden (the screen says it neutrally). */
+  paused_reason?: 'admin' | 'hidden' | null
   server_now: string
   last_end: { how: RunEnd; at: string } | null
 }
@@ -388,7 +392,71 @@ export interface WeekPlan {
   starts_on: string
   /** The latest week open to them (null before the first opens). */
   current: number | null
-  weeks: { number: number; opens_on: string; ends_on: string; open: boolean; modules: number[] }[]
+  weeks: {
+    number: number
+    opens_on: string
+    ends_on: string
+    open: boolean
+    modules: number[]
+    /** The course's own week number (theirs skip weeks with nothing for them). */
+    course_week?: number
+    /** Kept only for live sessions: no modules for them in it. */
+    sessions_only?: boolean
+    /** Live sessions placed in this week. */
+    sessions?: number[]
+  }[]
+}
+
+/** A link or recording before or after a live session, or (after) one of the course's own
+ * quizzes or mentor-rated activities. */
+export interface LiveMaterial {
+  id: number
+  kind: 'link' | 'video' | 'activity'
+  title: string
+  when: 'before' | 'after'
+  url?: string
+  /** An external link's line of explanation. */
+  description?: string
+  media_asset?: number
+  video_url?: string
+  poster_url?: string | null
+  duration_seconds?: number | null
+  /** An activity link: the learner's own copy, its lesson, and where they stand with it. */
+  activity_id?: number
+  activity_type?: 'mcq' | 'manual_sim'
+  lesson_id?: number
+  state?: SessionLinkState
+  /** Why its lesson isn't open yet (as on the course page). */
+  lock?: { blocked_by: number | null; blocked_by_title: string | null; opens_on: string | null }
+  opens_at?: string
+  closes_at?: string
+}
+
+/** Where a learner stands with a quiz or activity linked under a session's After. */
+export type SessionLinkState =
+  | 'open'
+  | 'locked'
+  | 'read_only'
+  | 'results_only'
+  | 'not_open'
+  | 'closed'
+
+/** A live session the learner sees, and where it goes on the course page. */
+export interface LearnerLiveSession {
+  id: number
+  title: string
+  starts_at: string
+  ends_at: string
+  status: 'upcoming' | 'in_progress' | 'ended'
+  trainer: { id: number | null; name: string } | null
+  /** Only until the session ends. */
+  join_url: string | null
+  before: LiveMaterial[]
+  after: LiveMaterial[]
+  /** Shown after this module (they have it). */
+  module_id: number | null
+  /** Else in this week of their schedule; neither: the separate list. */
+  week: number | null
 }
 
 /** One course in the learner's own progress report (facts only: no overall score or rank). */

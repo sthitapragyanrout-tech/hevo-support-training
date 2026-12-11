@@ -380,7 +380,7 @@ def _sha256(path: Path) -> str:
 
 def _release(asset: MediaAsset, attempt: int, message: str) -> str:
     """A problem that may pass: queue it again, until the attempts run out."""
-    if attempt >= settings.MEDIA_MAX_ATTEMPTS:
+    if attempt >= asset.attempt_limit:
         return _fail(asset, attempt, message, retryable=True)
     changed = MediaAsset.objects.filter(
         pk=asset.pk, status=MediaAsset.Status.PROCESSING, attempts=attempt
@@ -448,7 +448,7 @@ def recover_stuck_assets() -> dict[str, int]:
     for asset in MediaAsset.objects.filter(
         status=MediaAsset.Status.PROCESSING, lease_expires_at__lt=now
     ):
-        if asset.attempts >= settings.MEDIA_MAX_ATTEMPTS:
+        if asset.attempts >= asset.attempt_limit:
             if _fail(asset, asset.attempts, GIVE_UP, retryable=True) == "failed":
                 counts["failed"] += 1
         elif MediaAsset.objects.filter(
@@ -465,7 +465,7 @@ def recover_stuck_assets() -> dict[str, int]:
     for asset in MediaAsset.objects.filter(status=MediaAsset.Status.UPLOADED).filter(
         Q(enqueued_at__isnull=True) | Q(enqueued_at__lt=stale)
     ):
-        if asset.attempts >= settings.MEDIA_MAX_ATTEMPTS:
+        if asset.attempts >= asset.attempt_limit:
             failed = _fail(
                 asset,
                 asset.attempts,
@@ -512,6 +512,17 @@ def _clear_debris(now) -> int:
             if now.timestamp() - part.stat().st_mtime > 3600:
                 _discard(part)
                 cleared += 1
+        # A whole original with no row: its upload's transaction never committed (a crash between
+        # writing the file and committing). Old enough that no upload can still be in flight, and
+        # the row is checked right before each removal.
+        for path in originals.iterdir():
+            if path.suffix == ".part" or not path.is_file():
+                continue
+            if now.timestamp() - path.stat().st_mtime <= 3600:
+                continue
+            if not original_has_row(f"{ORIGINALS}/{path.name}"):
+                _discard(path)
+                cleared += 1
     return cleared
 
 
@@ -525,9 +536,32 @@ def retry_asset(asset: MediaAsset) -> MediaAsset:
             original_exists = False
     if asset.status != MediaAsset.Status.FAILED or not asset.retryable or not original_exists:
         raise MediaError("This video can’t be retried. Please upload it again.", status_code=409)
-    MediaAsset.objects.filter(pk=asset.pk, status=MediaAsset.Status.FAILED).update(
-        status=MediaAsset.Status.UPLOADED, attempts=0, error="", retryable=False, enqueued_at=None
+    # `attempts` is kept (claim numbers stay unique); the limit moves up instead.
+    changed = MediaAsset.objects.filter(
+        pk=asset.pk, status=MediaAsset.Status.FAILED, retryable=True
+    ).update(
+        status=MediaAsset.Status.UPLOADED,
+        max_attempts=F("attempts") + settings.MEDIA_MAX_ATTEMPTS,
+        error="",
+        retryable=False,
+        enqueued_at=None,
     )
-    transaction.on_commit(lambda: enqueue(asset.pk))
+    if changed:  # two Retry presses at once queue it once
+        transaction.on_commit(lambda: enqueue(asset.pk), robust=True)
     asset.refresh_from_db()
     return asset
+
+
+def original_has_row(relative: str) -> bool:
+    """Whether a stored original belongs to an asset; one that doesn't is debris."""
+    return MediaAsset.objects.filter(original_path=relative).exists()
+
+
+def discard_unclaimed(relative: str) -> None:
+    """After an upload's transaction failed: remove its file unless a row (committed by now, or
+    by someone else) points at it."""
+    if relative and not original_has_row(relative):
+        try:
+            _discard(resolve(relative, under=ORIGINALS))
+        except ValueError:
+            pass

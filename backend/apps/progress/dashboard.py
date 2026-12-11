@@ -9,14 +9,19 @@ refuses to build more than `MAX_ROWS` at once rather than slowing to a crawl.
 
 from __future__ import annotations
 
+import logging
+import time
 from typing import Any
 
+from django.db import transaction
 from django.db.models import Q
 
 from apps.enrollment import access
 from apps.enrollment.models import Enrollment
 
-from . import reporting, summary
+from . import batch, locks, reporting, summary
+
+log = logging.getLogger(__name__)
 
 MAX_ROWS = 1000
 
@@ -117,18 +122,48 @@ def rows(
     no_group: bool = False,
     certified: str = "",
     ordering: str = "name",
+    report: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     qs = enrollments(search=search, course_id=course_id, group_id=group_id, no_group=no_group)
     found = list(qs[: MAX_ROWS + 1])
     if len(found) > MAX_ROWS:
         raise TooMany()
     latest = reporting.last_activity_for(list({e.user_id for e in found}))
-    out = [row(e, summary.course_summary(e.user, e), latest.get(e.user_id)) for e in found]
+    out = [
+        row(e, course, latest.get(e.user_id))
+        for e, course in zip(found, summaries(found, report=report), strict=True)
+    ]
     if certified == "yes":
         out = [r for r in out if r["certificate"]]
     elif certified == "no":
         out = [r for r in out if not r["certificate"]]
     return order(out, ordering)
+
+
+def summaries(found: list[Enrollment], *, report: dict[str, Any] | None = None) -> list[dict]:
+    """`summary.course_summary` of each enrollment, worked out together (see `progress.batch`):
+    the same answers as one at a time, with a fixed number of queries rather than ~30 each."""
+    if not found:
+        return []
+    started = time.perf_counter()
+    settled = batch.settle_expired(found)
+    many = batch.load(found)
+    loaded = time.perf_counter()
+    versions = {e.version_id: e.version for e in found}
+    with transaction.atomic(), locks.visibility_snapshots(versions.values()), many.computing():
+        out = [summary.course_summary(e.user, e) for e in found]
+    stats = {
+        **many.report(),
+        "rows": len(found),
+        "settled_first": settled,
+        "load_ms": round((loaded - started) * 1000, 1),
+        "compute_ms": round((time.perf_counter() - loaded) * 1000, 1),
+    }
+    if report is not None:
+        report.update(stats)
+    if many.fallbacks or many.unexpected:
+        log.info("dashboard batch: %s", stats)
+    return out
 
 
 def order(out: list[dict[str, Any]], ordering: str) -> list[dict[str, Any]]:

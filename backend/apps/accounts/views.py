@@ -100,7 +100,23 @@ class ChangePasswordView(APIView):
         user = request.user
         assert isinstance(user, User)  # IsAuthenticated: never anonymous
 
-        if authenticate(request, username=user.username, password=current) is None:
+        checked = authenticate(request, username=user.username, password=current)
+        # Too many wrong tries locks this person out for a while (django-axes): even the right
+        # password is refused then, so say that rather than "isn't right".
+        if getattr(request, "axes_locked_out", False):
+            minutes = signin.lockout_minutes()
+            return Response(
+                {
+                    "detail": (
+                        "Too many wrong attempts. Try again in "
+                        f"{minutes} minute{'s' if minutes != 1 else ''}, "
+                        "or ask an admin to unlock your account."
+                    ),
+                    "locked_out": True,
+                },
+                status=signin.LOCKOUT_STATUS,
+            )
+        if checked is None:
             return Response(
                 {"detail": "Your current password isn’t right."}, status=status.HTTP_400_BAD_REQUEST
             )

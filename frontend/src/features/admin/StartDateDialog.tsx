@@ -6,15 +6,21 @@ import { adminApi, type EnrollOptions, type EnrollmentRow } from './adminApi'
 import styles from './people.module.css'
 import page from './enrollment.module.css'
 
+interface Common {
+  onClose: () => void
+  onDone: (m: string) => void
+}
 type Props =
-  | { row: EnrollmentRow; options?: undefined; onClose: () => void; onDone: (m: string) => void }
-  | { row?: undefined; options: EnrollOptions; onClose: () => void; onDone: (m: string) => void }
+  | (Common & { row: EnrollmentRow; options?: undefined; rows?: undefined })
+  | (Common & { row?: undefined; options: EnrollOptions; rows?: undefined })
+  | (Common & { row?: undefined; options?: undefined; rows: EnrollmentRow[] })
 
 const WHAT_HAPPENS =
   'A course with a weekly schedule opens its weeks counting from this day. Weeks already open for them stay open, and nothing they’ve done changes.'
 
-/** The day a learner starts, or everyone on a course and/or in a group. */
-export function StartDateDialog({ row, options, onClose, onDone }: Props) {
+/** The day a learner starts, the ticked learners start, or everyone on a course and/or in a
+ * group. */
+export function StartDateDialog({ row, options, rows, onClose, onDone }: Props) {
   const [day, setDay] = useState(row?.starts_on ?? todayIso())
   const [course, setCourse] = useState('')
   const [group, setGroup] = useState('')
@@ -28,6 +34,9 @@ export function StartDateDialog({ row, options, onClose, onDone }: Props) {
       if (row) {
         await adminApi.setStartDate(row.id, day)
         onDone(`${row.user.name} starts ${row.course.title} on ${formatDay(day)}.`)
+      } else if (rows) {
+        await adminApi.setStartDates({ starts_on: day, enrollment_ids: rows.map((r) => r.id) })
+        onDone(`Start date set to ${formatDay(day)} for ${people(rows.length)}.`)
       } else {
         const reply = await adminApi.setStartDates({
           starts_on: day,
@@ -45,7 +54,13 @@ export function StartDateDialog({ row, options, onClose, onDone }: Props) {
 
   return (
     <Dialog
-      title={row ? `Start date for ${row.user.name}` : 'Set a start date for several learners'}
+      title={
+        row
+          ? `Start date for ${row.user.name}`
+          : rows
+            ? `Start date for ${people(rows.length)}`
+            : 'Set a start date for several learners'
+      }
       onClose={onClose}
       actions={
         <>
@@ -55,7 +70,7 @@ export function StartDateDialog({ row, options, onClose, onDone }: Props) {
           <button
             type="button"
             className="btn btn-primary"
-            disabled={busy || !day || (!row && !course && !group)}
+            disabled={busy || !day || (!!options && !course && !group)}
             onClick={() => void save()}
           >
             {busy ? 'Saving…' : 'Save'}
@@ -69,6 +84,8 @@ export function StartDateDialog({ row, options, onClose, onDone }: Props) {
             <>
               On <strong>{row.course.title}</strong>.{' '}
             </>
+          ) : rows ? (
+            `The ${people(rows.length)} you ticked, on ${courses(rows)}. Each counts from this day on their own course. `
           ) : (
             'Everyone active on the course, in the group, or both. '
           )}
@@ -117,4 +134,13 @@ export function StartDateDialog({ row, options, onClose, onDone }: Props) {
       </div>
     </Dialog>
   )
+}
+
+function people(n: number) {
+  return n === 1 ? '1 person' : `${n} people`
+}
+
+function courses(rows: EnrollmentRow[]) {
+  const titles = [...new Set(rows.map((r) => r.course.title))]
+  return titles.length === 1 ? titles[0] : `${titles.length} courses`
 }

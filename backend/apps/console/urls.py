@@ -3,6 +3,7 @@ from django.urls import path
 from apps.bot_sim import console as practice
 from apps.certification import views as certificates
 from apps.enrollment import console as enrollments
+from apps.live import console as live
 from apps.manual_sim import console as ratings
 from apps.manual_sim import quiz_console as quiz_reviews
 
@@ -56,6 +57,11 @@ urlpatterns = [
         "results/quizzes/<int:activity_id>/schedule/",
         results.QuizScheduleView.as_view(),
         name="quiz-schedule",
+    ),
+    path(
+        "results/quizzes/<int:activity_id>/visibility/",
+        results.QuizVisibilityView.as_view(),
+        name="quiz-visibility",
     ),
     path("results/export/", results.ResultsExportView.as_view(), name="results-export"),
     # Practice tickets: the scenario bank and transcripts
@@ -149,6 +155,16 @@ urlpatterns = [
     path("enrollments/people/", enrollments.PeopleView.as_view(), name="enrollment-people"),
     path("enrollments/bulk/", enrollments.BulkView.as_view(), name="enrollment-bulk"),
     path(
+        "enrollments/bulk/modules/",
+        enrollments.BulkModulesView.as_view(),
+        name="enrollment-bulk-modules",
+    ),
+    path(
+        "enrollments/bulk/mentor/",
+        enrollments.BulkMentorView.as_view(),
+        name="enrollment-bulk-mentor",
+    ),
+    path(
         "enrollments/start-date/",
         enrollments.StartDateView.as_view(),
         name="enrollment-start-dates",
@@ -172,6 +188,16 @@ urlpatterns = [
         "enrollments/<int:pk>/mentor/", enrollments.MentorView.as_view(), name="enrollment-mentor"
     ),
     path("enrollments/<int:pk>/group/", enrollments.GroupView.as_view(), name="enrollment-group"),
+    path(
+        "courses/<int:course_id>/groups/modules/",
+        enrollments.CourseGroupModulesView.as_view(),
+        name="course-group-modules",
+    ),
+    path(
+        "courses/<int:course_id>/groups/<int:program_id>/modules/",
+        enrollments.CourseGroupModulesView.as_view(),
+        name="course-group-module-settings",
+    ),
     path(
         "enrollments/<int:pk>/modules/",
         enrollments.ModulesView.as_view(),
@@ -247,6 +273,50 @@ urlpatterns = [
         name="role-permissions",
     ),
     path("signins/", signins.SignInListView.as_view(), name="signins"),
+    # Live sessions
+    path("live/options/", live.OptionsView.as_view(), name="live-options"),
+    path("live/sessions/", live.SessionsView.as_view(), name="live-sessions"),
+    path("live/sessions/<int:pk>/", live.SessionDetailView.as_view(), name="live-session"),
+    path(
+        "live/sessions/<int:pk>/groups/",
+        live.SessionGroupsView.as_view(),
+        name="live-session-groups",
+    ),
+    path(
+        "live/sessions/<int:pk>/materials/",
+        live.MaterialsView.as_view(),
+        name="live-materials",
+    ),
+    path(
+        "live/sessions/<int:pk>/linkable/",
+        live.LinkableView.as_view(),
+        name="live-linkable",
+    ),
+    path(
+        "live/sessions/<int:pk>/materials/order/",
+        live.MaterialOrderView.as_view(),
+        name="live-materials-order",
+    ),
+    path(
+        "live/sessions/<int:pk>/materials/<int:material_id>/",
+        live.MaterialDetailView.as_view(),
+        name="live-material",
+    ),
+    path(
+        "live/sessions/<int:pk>/recordings/",
+        live.RecordingUploadView.as_view(),
+        name="live-recordings",
+    ),
+    path(
+        "live/sessions/<int:pk>/recordings/<int:material_id>/retry/",
+        live.RecordingRetryView.as_view(),
+        name="live-recording-retry",
+    ),
+    path(
+        "enrollments/<int:pk>/sessions/",
+        live.EnrollmentSessionsView.as_view(),
+        name="enrollment-sessions",
+    ),
     # Audit log
     path("audit/", audit_views.AuditListView.as_view(), name="audit"),
     path("audit/actions/", audit_views.AuditActionsView.as_view(), name="audit-actions"),

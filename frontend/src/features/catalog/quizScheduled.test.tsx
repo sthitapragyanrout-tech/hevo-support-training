@@ -516,3 +516,16 @@ describe('Held results', () => {
     expect(screen.queryByText(/%/)).not.toBeInTheDocument()
   })
 })
+
+describe('A quiz an admin hid, for a learner who attempted it', () => {
+  it('shows as before, with no label and nothing to start', async () => {
+    mockLearnerApi({
+      quizConfig: { questions: [], locked_by_admin: true, question_count: 2, pass_threshold: 0.7 },
+    })
+    renderAt('/courses/1/lessons/3')
+    await screen.findByText('Sources quiz')
+    expect(within(row()).getByText(/2 questions/)).toBeInTheDocument()
+    expect(within(row()).queryByRole('button', { name: /Start quiz|Try again/ })).toBeNull()
+    expect(document.body.textContent).not.toMatch(/hidden/i)
+  })
+})

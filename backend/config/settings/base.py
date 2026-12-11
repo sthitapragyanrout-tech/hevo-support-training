@@ -61,6 +61,7 @@ INSTALLED_APPS = [
     "apps.enrollment",
     "apps.notifications",
     "apps.certification",
+    "apps.live",
 ]
 
 MIDDLEWARE = [
@@ -70,6 +71,8 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    # Permissions are read once per request (see apps.accounts.rbac).
+    "apps.accounts.rbac.PermissionCacheMiddleware",
     # An active person's session keeps going (see apps.accounts.signin).
     "apps.accounts.signin.KeepSignedInMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",

@@ -24,6 +24,7 @@ from typing import Any
 from django.db import transaction
 from django.utils import timezone
 
+from apps import lockorder
 from apps.activities import manual_sim as cfg
 from apps.activities import quiz
 from apps.catalog.models import Activity
@@ -53,6 +54,7 @@ def _review(review_id: int, *, lock: bool = False) -> QuizReview:
         "claimed_by",
     )
     if lock:
+        lockorder.take(lockorder.QUIZ_REVIEW)
         qs = qs.select_for_update(of=("self",))
     try:
         return qs.get(pk=review_id)
@@ -247,6 +249,7 @@ def rate(rater, review_id: int, marks, comments=None, overall=None, *, now=None)
     needed = quiz.required_points(possible, quiz.pass_threshold(config))
     passed = possible > 0 and earned >= needed
 
+    lockorder.take(lockorder.PROGRESS)
     row, _ = ActivityProgress.objects.select_for_update().get_or_create(
         user=learner, activity=activity, defaults={"started_at": now}
     )

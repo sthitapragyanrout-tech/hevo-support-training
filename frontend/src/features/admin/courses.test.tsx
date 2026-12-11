@@ -282,3 +282,61 @@ describe('Weekly schedule', () => {
     expect(screen.queryByRole('button', { name: 'Change weeks…' })).toBeNull()
   })
 })
+
+describe('Modules by group', () => {
+  const ENROLL = 'enrollment.manage_enrollments'
+  const GRID = {
+    modules: [
+      { id: 11, title: 'Basics' },
+      { id: 12, title: 'Advanced SQL' },
+    ],
+    groups: [
+      { id: 5, name: 'L1', linked: true, off_module_ids: [], people: 2 },
+      { id: 7, name: 'Old', linked: false, off_module_ids: [12], people: 0 },
+    ],
+  }
+  const preview = (token: string) => ({
+    impact_token: token,
+    losing: [
+      {
+        enrollment_id: 1,
+        name: 'Ann',
+        email: 'ann@example.com',
+        modules: ['Advanced SQL'],
+        work: { lessons_done: 3, lessons_total: 5, quiz_attempts: 1, tickets_finished: 0, videos_watched: 0 },
+      },
+    ],
+    gaining: [],
+    held: [],
+    keep_own_setting: 1,
+  })
+
+  it('shows what changes, refreshes it when something changed, then saves', async () => {
+    let tries = 0
+    const calls = mockApi([PUBLISH, ENROLL], {
+      'GET /api/v1/admin/courses/1/': { body: DETAIL },
+      'GET /api/v1/admin/courses/1/groups/modules/': { body: GRID },
+      'PUT /api/v1/admin/courses/1/groups/5/modules/': (call: { body: Record<string, unknown> | null }) => {
+        if (!call.body?.impact_token) return { body: { preview: preview('one') } }
+        tries += 1
+        if (tries === 1) return { status: 409, body: { detail: 'Something changed', preview: preview('two') } }
+        return { body: { saved: true, preview: preview('two') } }
+      },
+    })
+    renderAt('/admin/courses/1')
+    const region = await screen.findByRole('region', { name: 'Modules by group' })
+    expect(region).toHaveTextContent('No longer includes this course; its settings are kept.')
+    fireEvent.click(within(region).getByRole('button', { name: 'Change…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Modules for L1' })
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Advanced SQL' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Review changes' }))
+    expect(await within(dialog).findByText(/3 of 5 lessons done, 1 quiz attempt/)).toBeInTheDocument()
+    expect(dialog).toHaveTextContent('1 person keeps their own setting')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+    expect(await within(dialog).findByText(/Something changed since you looked/)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+    expect(await screen.findByText('Saved the modules for L1.')).toBeInTheDocument()
+    const tokens = calls.filter((c) => c.method === 'PUT').map((c) => (c.body as Record<string, unknown>).impact_token)
+    expect(tokens).toEqual([undefined, 'one', 'two'])
+  })
+})

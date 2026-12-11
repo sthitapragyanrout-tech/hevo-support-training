@@ -38,12 +38,27 @@ def _states(user, cases: list[SimCase]) -> dict[int, str]:
 def course_summaries(user, version, now=None) -> dict[int, dict[str, Any]]:
     """For the learner's own course view: {activity id: how their work stands}. Deliberately
     small: no routing, no raters, no internal flags."""
+    from apps.progress import batch
+
     now = now or timezone.now()
-    cases = _cases(user, activity__content_node__course_version=version)
-    states = _states(user, cases)
+    pre = batch.preloaded("cases", (user.pk, version.pk))
+    states: dict[int, Any]
+    if pre is batch.MISSING:
+        cases = _cases(user, activity__content_node__course_version=version)
+        states = _states(user, cases)
+    else:  # the batch: their cases and progress rows, all loaded
+        cases = pre
+        states = {}
+        for c in cases:
+            state = batch.preloaded("progress_state", (user.pk, c.activity_id))
+            states[c.activity_id] = None if state is batch.MISSING else state
     out: dict[int, dict[str, Any]] = {}
     for case in cases:
-        summary = services.case_summary(case, now=now, state=states.get(case.activity_id))
+        state = states.get(case.activity_id)
+        if state is None and pre is not batch.MISSING:
+            # No progress row: the summary would look one up and find none.
+            state = services.NO_PROGRESS
+        summary = services.case_summary(case, now=now, state=state)
         out[case.activity_id] = {
             "status": summary["status"],
             "revisions": summary["revisions"],

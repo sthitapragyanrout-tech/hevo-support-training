@@ -1,4 +1,3 @@
-from adminsortable2.admin import SortableAdminMixin
 from django.contrib import admin, messages
 from django.contrib.admin.views.main import ORDER_VAR, ChangeList
 from django.core.exceptions import ValidationError
@@ -8,6 +7,7 @@ from django.utils.html import format_html
 from django_json_widget.widgets import JSONEditorWidget
 
 from apps.accounts.admin_mixins import CanPermissionAdminMixin
+from apps.accounts.rbac import can
 
 from .models import Activity, ContentNode, Course, CourseVersion
 
@@ -23,6 +23,24 @@ class ActivityInline(admin.StackedInline):
 
     model = Activity
     extra = 0
+    max_num = 0
+    can_delete = False
+
+    # Read-only (see ContentNodeAdmin): activities are added, changed and deleted in Studio.
+    def get_readonly_fields(self, request, obj=None):
+        return [f.name for f in Activity._meta.fields]
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def has_view_permission(self, request, obj=None):
+        return can(request.user, "catalog.author_content")
 
     def formfield_for_dbfield(self, db_field, request, **kwargs):
         formfield = super().formfield_for_dbfield(db_field, request, **kwargs)
@@ -45,9 +63,7 @@ class _TreeOrderedChangeList(ChangeList):
     crash with "Cannot resolve keyword '_tree_rank' into field". Overriding
     ChangeList.get_ordering() instead only affects this changelist's own
     rendering. Clicking a column header (?o=...) still takes priority, via
-    the same mechanism Django always uses — that's how drag-reorder stays
-    reachable: click the "Sort" column to flip to flat `order` ordering,
-    and SortableAdminMixin re-enables drag handles for that view.
+    the same mechanism Django always uses.
     """
 
     def get_ordering(self, request, queryset):
@@ -65,21 +81,15 @@ _KIND_TITLE_STYLE: dict[str, str] = {
     ContentNode.Kind.SUBTOPIC: "font-weight:400; color:#5b6470;",
 }
 
-# What kind a "+ add child" link on a given row should create — a subtopic
-# has no entry, since it can't parent another ContentNode (Activities hang
-# off it instead, added from its own change page, not here).
-_CHILD_KIND: dict[str, str] = {
-    ContentNode.Kind.COURSE: ContentNode.Kind.SEGMENT,
-    ContentNode.Kind.SEGMENT: ContentNode.Kind.TOPIC,
-    ContentNode.Kind.TOPIC: ContentNode.Kind.SUBTOPIC,
-}
-
 
 @admin.register(ContentNode)
-class ContentNodeAdmin(CanPermissionAdminMixin, SortableAdminMixin, admin.ModelAdmin):
-    add_action = "catalog.author_content"
-    change_action = "catalog.author_content"
-    delete_action = "catalog.author_content"
+class ContentNodeAdmin(CanPermissionAdminMixin, admin.ModelAdmin):
+    """Course content, to look at only. Studio is where it is edited: every change to a course's
+    structure goes through `catalog.services`, under the course lock, so the order of items stays
+    whole and a session link or a copy chain (`origin`) is never cut by a delete made here. No
+    one, superusers included, can add, change, reorder or delete items or activities here."""
+
+    view_action = "catalog.author_content"
 
     list_display = ("tree_title", "kind", "order", "course_version")
     list_filter = ("kind", "course_version")
@@ -88,7 +98,7 @@ class ContentNodeAdmin(CanPermissionAdminMixin, SortableAdminMixin, admin.ModelA
 
     # Not the default (Django auto-links the first list_display column to
     # the change page). tree_title's own HTML already contains <a> tags
-    # (toggle, add-child) — Django wrapping the whole cell in another <a>
+    # (toggle) — Django wrapping the whole cell in another <a>
     # produces invalid nested anchors, which browsers "fix" by silently
     # mis-parsing/dropping content (confirmed: server HTML was correct,
     # the browser's *parsed* DOM was empty). `list_display_links = []`
@@ -110,8 +120,7 @@ class ContentNodeAdmin(CanPermissionAdminMixin, SortableAdminMixin, admin.ModelA
         to each other — it has no notion of parent/depth, so the changelist
         has never actually reflected course -> segment -> topic -> subtopic
         structure. This fixes the *default* ordering (see get_ordering()
-        below) without touching how SortableAdminMixin's drag-reorder
-        persists `order` itself.
+        below).
 
         Fine at realistic course-tree scale (tens-to-low-hundreds of
         nodes) — the one extra query and the Case/When size both grow
@@ -175,23 +184,11 @@ class ContentNodeAdmin(CanPermissionAdminMixin, SortableAdminMixin, admin.ModelA
             else format_html('<span class="tree-toggle-placeholder"></span>')
         )
 
-        child_kind = _CHILD_KIND.get(obj.kind)
-        if child_kind:
-            add_url = (
-                reverse("admin:catalog_contentnode_add")
-                + f"?parent={obj.pk}&course_version={obj.course_version_id}&kind={child_kind}"
-            )
-            add_html = format_html(
-                '<a href="{}" class="tree-add-child" title="Add {}">+</a>', add_url, child_kind
-            )
-        else:
-            add_html = format_html("")
-
         change_url = reverse("admin:catalog_contentnode_change", args=[obj.pk])
 
         return format_html(
             '<span class="tree-node" data-pk="{}" data-parent-pk="{}" '
-            'style="padding-left:{}px;">{}<a href="{}" style="{}">{}</a>{}</span>',
+            'style="padding-left:{}px;">{}<a href="{}" style="{}">{}</a></span>',
             obj.pk,
             obj.parent_id or "",
             depth * 24,
@@ -199,36 +196,21 @@ class ContentNodeAdmin(CanPermissionAdminMixin, SortableAdminMixin, admin.ModelA
             change_url,
             style,
             obj.title,
-            add_html,
         )
 
-    # Published / in-review / archived versions are immutable: only a
-    # superuser (emergency corrections) may touch their nodes from here.
-    def _locked_for(self, request, obj) -> bool:
-        return (
-            obj is not None and not request.user.is_superuser and not obj.course_version.is_editable
-        )
+    def has_add_permission(self, request):
+        return False
 
     def has_change_permission(self, request, obj=None):
-        if self._locked_for(request, obj):
-            return False
-        return super().has_change_permission(request, obj)
+        return False
 
     def has_delete_permission(self, request, obj=None):
-        if self._locked_for(request, obj):
-            return False
-        return super().has_delete_permission(request, obj)
+        return False
 
-    def formfield_for_foreignkey(self, db_field, request, **kwargs):
-        if db_field.name == "course_version" and not request.user.is_superuser:
-            kwargs["queryset"] = CourseVersion.objects.filter(state=CourseVersion.State.DRAFT)
-        if db_field.name == "parent":
-            # Best-effort UX: a subtopic can never be anyone's parent, so
-            # exclude it from the dropdown. Full dynamic filtering by the
-            # currently-selected `kind` needs client-side JS and is out of
-            # scope for M1 — the model's clean() is the real enforcement.
-            kwargs["queryset"] = ContentNode.objects.exclude(kind=ContentNode.Kind.SUBTOPIC)
-        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
 
 
 @admin.register(Course)
@@ -256,6 +238,16 @@ class CourseVersionAdmin(CanPermissionAdminMixin, admin.ModelAdmin):
     list_display = ("__str__", "course", "version", "state", "published_at", "published_by")
     list_filter = ("state",)
     actions = ["publish_selected"]
+
+    # Deleting a version deletes its items and activities, which can cut the copy chains later
+    # versions' settings and session links follow. Not from here; Studio discards a draft.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
 
     @admin.action(description="Publish selected course version")
     def publish_selected(self, request, queryset):

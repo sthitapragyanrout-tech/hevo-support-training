@@ -14,6 +14,7 @@ Viewing (stream the video or its poster):
                       to them under the course's order. If the course goes in order and the lesson
                       is still locked, the answer is the same 409 the progress
                       API gives.
+  a live recording    ready, and on a live session they see or manage (`apps.live.access`)
   anything else       404 — the same answer as "no such video", so nobody learns
                       which ids exist.
 
@@ -78,6 +79,11 @@ def can_view(user, asset: MediaAsset) -> Verdict:
     # The learner rule (authors fall through to it for published courses too).
     if asset.status != MediaAsset.Status.READY:
         return DENY
+    # A live-session recording: anyone who sees or manages a session it is on.
+    from apps.live import access as live_access
+
+    if live_access.can_view_recording(user, asset):
+        return ALLOW
     # A use inside a module switched off for this learner doesn't count, even by direct URL.
     usable = [
         a

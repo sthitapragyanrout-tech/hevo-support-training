@@ -39,16 +39,18 @@ class CourseTreeView(APIView):
 
     def get(self, request: Request, pk: int) -> Response:
         version = get_object_or_404(_my_versions(request.user), pk=pk)
-        from apps.progress import concealed
+        from apps.progress import concealed, locks
 
         # Modules a trainer switched off for this learner are not part of their course, and a
-        # quiz hidden until it opens isn't shown (with its lesson, if that holds nothing else).
-        hidden = access.disabled_module_ids(request.user, version)
-        later = concealed.for_learner(request.user, version)
-        return Response(
-            build_course_tree(
+        # quiz hidden from them isn't shown (with its lesson, if that holds nothing else). Read
+        # under the course's quizzes' shared lock, so an admin hiding one can't land halfway.
+        with locks.visibility_snapshot(version):
+            hidden = access.disabled_module_ids(request.user, version)
+            later = concealed.for_learner(request.user, version)
+            tree = build_course_tree(
                 version,
                 hide_node_ids=hidden | later.lessons,
                 hide_activity_ids=later.activities,
+                locked_activity_ids=later.locked,
             )
-        )
+        return Response(tree)

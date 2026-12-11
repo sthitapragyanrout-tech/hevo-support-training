@@ -190,8 +190,47 @@ class TestRetry:
         with django_capture_on_commit_callbacks(execute=True):
             services.retry_asset(a)
         a.refresh_from_db()
-        assert a.status == MediaAsset.Status.UPLOADED and a.attempts == 0 and a.error == ""
+        # The claim count is kept (claim numbers stay unique); the limit moves up instead.
+        assert a.status == MediaAsset.Status.UPLOADED and a.attempts == 3 and a.error == ""
+        assert a.max_attempts == 6 and a.attempt_limit == 6
         assert queued == [a.pk]
+
+    def test_two_retries_at_once_queue_it_once(
+        self, author, media_dirs, queued, django_capture_on_commit_callbacks
+    ):
+        a = self.failed(author, media_dirs)
+        stale = MediaAsset.objects.get(pk=a.pk)  # the second press read it before the first saved
+        with django_capture_on_commit_callbacks(execute=True):
+            services.retry_asset(a)
+            with pytest.raises(services.MediaError):
+                services.retry_asset(MediaAsset.objects.get(pk=a.pk))
+            stale.status = MediaAsset.Status.FAILED  # as it looked to the second press
+            services.retry_asset(stale)
+        assert queued == [a.pk]
+        a.refresh_from_db()
+        assert a.max_attempts == 6
+
+    def test_a_worker_from_before_the_retry_cant_write(self, author, media_dirs, queued):
+        a = self.failed(author, media_dirs)
+        services.retry_asset(a)
+        fresh = services.claim(a.pk)
+        assert fresh is not None and fresh.attempts == 4
+        # The worker that held claim 3 (before the failure) wakes up and reports.
+        assert services._fail(a, 3, "late", retryable=False) == "lost"
+        assert services._release(a, 3, "late") == "lost"
+        fresh.refresh_from_db()
+        assert fresh.status == MediaAsset.Status.PROCESSING and fresh.error == ""
+
+    def test_gives_up_again_at_the_raised_limit(self, author, media_dirs, queued):
+        a = self.failed(author, media_dirs)
+        services.retry_asset(a)
+        a.refresh_from_db()
+        for _ in range(3):
+            claimed = services.claim(a.pk)
+            assert claimed is not None
+            services._release(claimed, claimed.attempts, "busy")
+        a.refresh_from_db()
+        assert a.status == MediaAsset.Status.FAILED and a.attempts == 6
 
     def test_cannot_retry_what_cannot_succeed(self, author, media_dirs, queued):
         for fields in (
@@ -318,3 +357,35 @@ class TestPolling:
         client.force_login(author)
         text = client.get(reverse("media_authoring_api:detail", args=[a.pk])).content.decode()
         assert "secret" not in text and "originals/" not in text
+
+
+class TestOrphanOriginals:
+    """An original whose upload's transaction never committed has no row: the sweeper removes it
+    once it is old enough, and never one that a row names."""
+
+    def _file(self, media_dirs, name, age):
+        import os
+        import time
+
+        path = media_dirs / "originals" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"data")
+        then = time.time() - age
+        os.utime(path, (then, then))
+        return path
+
+    def test_old_unclaimed_files_go_young_or_claimed_ones_stay(self, author, media_dirs):
+        orphan = self._file(media_dirs, "orphan.mp4", 7200)
+        young = self._file(media_dirs, "young.mp4", 60)
+        owned = self._file(media_dirs, "owned.mp4", 7200)
+        asset(author, original_path="originals/owned.mp4")
+        services.recover_stuck_assets()
+        assert not orphan.exists() and young.exists() and owned.exists()
+
+    def test_discard_unclaimed_keeps_a_file_with_a_row(self, author, media_dirs):
+        kept = self._file(media_dirs, "kept.mp4", 0)
+        gone = self._file(media_dirs, "gone.mp4", 0)
+        asset(author, original_path="originals/kept.mp4")
+        services.discard_unclaimed("originals/kept.mp4")
+        services.discard_unclaimed("originals/gone.mp4")
+        assert kept.exists() and not gone.exists()

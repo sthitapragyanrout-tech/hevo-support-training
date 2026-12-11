@@ -4,12 +4,16 @@ import { DataTable, type Column } from '../../components/DataTable'
 import { PageState } from '../../components/PageState'
 import { AdminPage, Toolbar } from './AdminPage'
 import { adminApi, type EnrollmentRow } from './adminApi'
+import { BulkBar } from './BulkBar'
 import { BulkEnrollDialog } from './BulkEnrollDialog'
+import { BulkModulesDialog } from './BulkModulesDialog'
 import { EnrollDialog } from './EnrollDialog'
 import { formatWhen } from './format'
 import { GroupDialog } from './GroupDialog'
+import { ManagePanel } from './ManagePanel'
 import { MentorDialog } from './MentorDialog'
 import { ModulesDialog } from './ModulesDialog'
+import { PersonSessionsDialog } from './PersonSessionsDialog'
 import { StartDateDialog } from './StartDateDialog'
 import { formatDay } from '../../lib/scheduleDates'
 import { MoveDialog } from './MoveDialog'
@@ -22,8 +26,10 @@ type Open =
   | { kind: 'enroll' }
   | { kind: 'bulk' }
   | { kind: 'startDates' }
+  | { kind: 'bulkMentor' | 'bulkStartDate' | 'bulkModules'; rows: EnrollmentRow[] }
+  | { kind: 'manage'; row: EnrollmentRow }
   | {
-      kind: 'mentor' | 'group' | 'modules' | 'withdraw' | 'move' | 'startDate'
+      kind: 'mentor' | 'group' | 'modules' | 'sessions' | 'withdraw' | 'move' | 'startDate'
       row: EnrollmentRow
     }
   | null
@@ -48,12 +54,39 @@ export function EnrollmentsPage() {
     older: older ? 1 : undefined,
     page: pageNo,
   }
-  const rows = useQuery(() => adminApi.enrollments(query), JSON.stringify(query))
+  const queryKey = JSON.stringify(query)
+  const rows = useQuery(() => adminApi.enrollments(query), queryKey)
+  // Ticked rows belong to the page and filters they were ticked on: a new page or filter
+  // starts with none, so nothing is ever selected out of sight.
+  const [picked, setPicked] = useState<{ key: string; ids: Set<number> }>({
+    key: queryKey,
+    ids: new Set(),
+  })
+  const selectedIds = picked.key === queryKey ? picked.ids : new Set<number>()
+  const selectable = (rows.data?.results ?? []).filter((e) => e.state === 'active')
+  const selected = selectable.filter((e) => selectedIds.has(e.id))
+  const allTicked = selectable.length > 0 && selected.length === selectable.length
+
+  function pick(ids: Set<number>) {
+    setPicked({ key: queryKey, ids })
+  }
+
+  function toggle(id: number) {
+    const next = new Set(selectedIds)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    pick(next)
+  }
 
   function done(text: string) {
     setOpen(null)
     setMessage(text)
     rows.reload()
+  }
+
+  function bulkDone(text: string) {
+    pick(new Set())
+    done(text)
   }
 
   async function reenroll(row: EnrollmentRow) {
@@ -66,6 +99,20 @@ export function EnrollmentsPage() {
   }
 
   const columns: Column<EnrollmentRow>[] = [
+    {
+      key: 'select',
+      header: 'Select',
+      render: (e) =>
+        e.state === 'active' ? (
+          <input
+            type="checkbox"
+            className={page.check}
+            checked={selectedIds.has(e.id)}
+            onChange={() => toggle(e.id)}
+            aria-label={`Select ${e.user.name} on ${e.course.title}`}
+          />
+        ) : null,
+    },
     {
       key: 'user',
       header: 'Learner',
@@ -120,54 +167,14 @@ export function EnrollmentsPage() {
       render: (e) => (
         <span className={page.rowActions}>
           {e.state === 'active' ? (
-            <>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setOpen({ kind: 'mentor', row: e })}
-              >
-                Mentor
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setOpen({ kind: 'group', row: e })}
-              >
-                Group
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setOpen({ kind: 'startDate', row: e })}
-              >
-                Start date
-              </button>
-              {e.modules.total > 1 && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => setOpen({ kind: 'modules', row: e })}
-                >
-                  Modules
-                </button>
-              )}
-              {e.version.older && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => setOpen({ kind: 'move', row: e })}
-                >
-                  Move to newest
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setOpen({ kind: 'withdraw', row: e })}
-              >
-                Withdraw
-              </button>
-            </>
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label={`Manage ${e.user.name} on ${e.course.title}`}
+              onClick={() => setOpen({ kind: 'manage', row: e })}
+            >
+              Manage
+            </button>
           ) : (
             <button type="button" className="btn btn-sm" onClick={() => void reenroll(e)}>
               Enroll again
@@ -276,6 +283,28 @@ export function EnrollmentsPage() {
         </label>
       </Toolbar>
 
+      {selectable.length > 0 && !rows.loading && (
+        <label className={page.selectAll}>
+          <input
+            type="checkbox"
+            className={page.check}
+            checked={allTicked}
+            onChange={() => pick(allTicked ? new Set() : new Set(selectable.map((e) => e.id)))}
+          />
+          Select all on this page
+        </label>
+      )}
+      {selected.length > 0 && (
+        <BulkBar
+          count={selected.length}
+          onMentor={() => setOpen({ kind: 'bulkMentor', rows: selected })}
+          onStartDate={() => setOpen({ kind: 'bulkStartDate', rows: selected })}
+          onModules={() => setOpen({ kind: 'bulkModules', rows: selected })}
+          oneCourse={new Set(selected.map((e) => e.course.id)).size === 1}
+          onClear={() => pick(new Set())}
+        />
+      )}
+
       {rows.loading ? (
         <PageState kind="loading" />
       ) : rows.error || !rows.data ? (
@@ -321,6 +350,9 @@ export function EnrollmentsPage() {
           onDone={done}
         />
       )}
+      {open?.kind === 'sessions' && (
+        <PersonSessionsDialog row={open.row} onClose={() => setOpen(null)} onDone={done} />
+      )}
       {open?.kind === 'modules' && (
         <ModulesDialog row={open.row} onClose={() => setOpen(null)} onDone={done} />
       )}
@@ -329,6 +361,27 @@ export function EnrollmentsPage() {
       )}
       {open?.kind === 'startDates' && options.data && (
         <StartDateDialog options={options.data} onClose={() => setOpen(null)} onDone={done} />
+      )}
+      {open?.kind === 'manage' && (
+        <ManagePanel
+          row={open.row}
+          onChoose={(kind) => setOpen({ kind, row: open.row })}
+          onClose={() => setOpen(null)}
+        />
+      )}
+      {open?.kind === 'bulkMentor' && options.data && (
+        <MentorDialog
+          rows={open.rows}
+          mentors={options.data.mentors}
+          onClose={() => setOpen(null)}
+          onDone={bulkDone}
+        />
+      )}
+      {open?.kind === 'bulkModules' && (
+        <BulkModulesDialog rows={open.rows} onClose={() => setOpen(null)} onDone={bulkDone} />
+      )}
+      {open?.kind === 'bulkStartDate' && (
+        <StartDateDialog rows={open.rows} onClose={() => setOpen(null)} onDone={bulkDone} />
       )}
       {open?.kind === 'withdraw' && (
         <WithdrawDialog row={open.row} onClose={() => setOpen(null)} onDone={done} />
