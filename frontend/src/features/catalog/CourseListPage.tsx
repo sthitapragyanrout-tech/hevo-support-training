@@ -3,24 +3,21 @@ import { Link } from 'react-router-dom'
 import { Icon } from '../../components/Icon'
 import { PageState } from '../../components/PageState'
 import { ProgressBar } from '../../components/ProgressBar'
-import { catalogApi, progressApi } from '../../lib/api'
+import { catalogApi } from '../../lib/api'
 import { parseCourseIntro } from './courseIntro'
 import styles from './CourseListPage.module.css'
 import { flattenLessons, formatMinutes, getModules, pluralize, totalMinutes } from './treeUtils'
 import { NotEnrolled } from './NotEnrolled'
 import { useAsync } from './useAsync'
 
-/** The list endpoint carries no counts, so each course's tree is fetched to
- * show lesson/duration meta. Fine for a small internal catalog; if it grows,
- * add the counts to the summary serializer instead. */
+/** The list endpoint carries no counts, so each course's tree is used to show lesson/duration
+ * meta. One request brings the list, every tree and every progress together: a visitor far from
+ * the server pays for each round trip, so they are not fetched one after another. Fine for a
+ * small internal catalog; if it grows, add the counts to the summary serializer instead. */
 async function loadCourses() {
-  const courses = await catalogApi.courses()
+  const rows = await catalogApi.myCourses()
   return Promise.all(
-    courses.map(async (course) => {
-      const [tree, progress] = await Promise.all([
-        catalogApi.course(course.id),
-        progressApi.course(course.id),
-      ])
+    rows.map(async ({ course, tree, progress }) => {
       const modules = tree.root ? getModules(tree.root) : []
       const lessons = flattenLessons(modules)
       const done = new Set(progress.completed_lessons)
