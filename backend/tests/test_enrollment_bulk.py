@@ -172,3 +172,30 @@ class TestBulkStartDate:
         assert bad.status_code == 500
         after = dict(Enrollment.objects.filter(pk__in=ids).values_list("pk", "starts_on"))
         assert after == before
+
+
+class TestBulkMentorWithOpenWork:
+    def test_waiting_work_moves_to_the_new_mentor_and_rated_work_stays(self, client, world):
+        from apps.catalog.models import Activity, ContentNode
+        from apps.manual_sim import services as manual_sim
+        from apps.manual_sim.models import SimSubmission
+        from tests.manual_sim_helpers import good_config
+
+        lesson = ContentNode.objects.get(course_version=world["version"], title="First")
+        task = Activity.objects.create(
+            content_node=lesson, activity_type="manual_sim", title="Task", config=good_config()
+        )
+        waiting = manual_sim.submit(world["people"][0], task.pk, "My reply.")
+        # Already rated (as a mentor would leave it): bulk must not move it.
+        done = manual_sim.submit(world["people"][1], task.pk, "Mine.")
+        SimSubmission.objects.filter(pk=done.pk).update(state=SimSubmission.State.RATED)
+        assert waiting.assigned_mentor_id is None  # in the pool: no mentor yet
+
+        ids = [r.pk for r in world["rows"][:2]]
+        response = bulk_mentor(client, world, ids, world["mentor"].pk)
+        assert response.status_code == 200, response.json()
+        waiting.refresh_from_db()
+        assert waiting.assigned_mentor == world["mentor"]
+        assert waiting.state == SimSubmission.State.SUBMITTED
+        rated = SimSubmission.objects.get(pk=done.pk)
+        assert rated.assigned_mentor_id is None and rated.state == SimSubmission.State.RATED

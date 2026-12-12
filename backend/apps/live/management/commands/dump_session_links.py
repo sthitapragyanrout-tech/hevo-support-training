@@ -1,5 +1,6 @@
-"""Write every session link to a quiz or mentor-rated activity as JSON, to keep them across a
-rollback of `live 0003` (whose backward step deletes them). Read-only.
+"""Write what a rollback of `live 0003` would lose as JSON, to keep it across that rollback.
+Read-only. Its backward step deletes every session link to a quiz or mentor-rated activity, and
+drops the `description` column, so the descriptions on external links go too: both are written.
 
     manage.py dump_session_links > session_links.json
 
@@ -14,11 +15,13 @@ from django.core.management.base import BaseCommand
 
 from apps.live.models import SessionMaterial
 
-FORMAT = "session-links/1"
+FORMAT = "session-links/2"
+#: Files from before external-link descriptions were kept: still restorable.
+FORMATS = {"session-links/1", FORMAT}
 
 
 class Command(BaseCommand):
-    help = "Print every session activity link as JSON (read-only)."
+    help = "Print every session activity link and link description as JSON (read-only)."
 
     def handle(self, *args, **options):
         rows = (
@@ -39,5 +42,25 @@ class Command(BaseCommand):
             }
             for m in rows
         ]
-        self.stdout.write(json.dumps({"format": FORMAT, "links": links}, indent=2))
-        self.stderr.write(f"{len(links)} session activity link(s) written.")
+        described = (
+            SessionMaterial.objects.filter(kind=SessionMaterial.Kind.LINK)
+            .exclude(description="")
+            .order_by("session_id", "pk")
+        )
+        descriptions = [
+            {
+                "material": m.pk,
+                "session": m.session_id,
+                "url": m.url,
+                "title": m.title,
+                "description": m.description,
+            }
+            for m in described
+        ]
+        self.stdout.write(
+            json.dumps({"format": FORMAT, "links": links, "descriptions": descriptions}, indent=2)
+        )
+        self.stderr.write(
+            f"{len(links)} session activity link(s) and {len(descriptions)} link "
+            "description(s) written."
+        )

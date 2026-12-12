@@ -9,9 +9,10 @@ Forward: schema only. Existing link and recording rows already satisfy the new s
 
 Backward, always the same, with no file, setting or prompt: the activity links are deleted
 (their number is printed), then the columns and the new check go and the old check comes back.
-External links and recordings are untouched; activity links are lost. To keep them across a
-rollback, run `manage.py dump_session_links` first and `restore_session_links` after the
-migration is applied again (see the commands)."""
+Recordings are untouched. External links stay, but lose their description (the column goes; how
+many had one is printed). Activity links are lost. To keep both across a rollback, run
+`manage.py dump_session_links` first and `restore_session_links` after the migration is applied
+again (see the commands)."""
 
 from django.db import migrations, models
 
@@ -24,6 +25,8 @@ def drop_activity_links(apps, schema_editor):
     SessionMaterial = apps.get_model("live", "SessionMaterial")
     deleted, _ = SessionMaterial.objects.filter(kind="activity").delete()
     print(f"\n  live 0003 backward: deleted {deleted} session activity link(s).")
+    described = SessionMaterial.objects.exclude(description="").count()
+    print(f"  live 0003 backward: dropping {described} link description(s).")
 
 
 class Migration(migrations.Migration):

@@ -59,9 +59,17 @@ def enrollments(enrollment_ids: Iterable[int]) -> list[Enrollment]:
     if not ids:
         return []
     lockorder.take(lockorder.ENROLLMENT, keys=[("enrollment", i) for i in ids])
+    # Locked on their own first, then read with their joins: locked in one query, Postgres hands
+    # a caller that waited the newest rows but can keep the joined rows from before the wait (a
+    # moved enrollment's `version` loaded as the old one).
+    list(
+        Enrollment.objects.select_for_update(no_key=True)
+        .filter(pk__in=ids)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
     return list(
-        Enrollment.objects.select_for_update(of=("self",), no_key=True)
-        .select_related("version", "user", "course")
+        Enrollment.objects.select_related("version", "user", "course")
         .filter(pk__in=ids)
         .order_by("pk")
     )

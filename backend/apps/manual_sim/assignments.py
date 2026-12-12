@@ -130,13 +130,16 @@ def lock_open_work(pairs) -> tuple[list[SimSubmission], list[QuizReview]]:
     sub_ids = sorted(open_subs.values_list("pk", flat=True))
     lockorder.take(lockorder.SIM_CASE, keys=[("sim_submission", i) for i in sub_ids])
     # Locked by id with the conditions again: one rated meanwhile is left out after the wait.
-    subs = list(open_subs.select_for_update().filter(pk__in=sub_ids).order_by("pk"))
+    # Only the work rows: not the cases, activities, items and versions the filter joins.
+    subs = list(open_subs.select_for_update(of=("self",)).filter(pk__in=sub_ids).order_by("pk"))
     open_reviews = QuizReview.objects.filter(reviews_q, state=QuizReview.State.SUBMITTED).exclude(
         routing=SimSubmission.Routing.ADMIN
     )
     review_ids = sorted(open_reviews.values_list("pk", flat=True))
     lockorder.take(lockorder.QUIZ_REVIEW, keys=[("quiz_review", i) for i in review_ids])
-    reviews = list(open_reviews.select_for_update().filter(pk__in=review_ids).order_by("pk"))
+    reviews = list(
+        open_reviews.select_for_update(of=("self",)).filter(pk__in=review_ids).order_by("pk")
+    )
     return subs, reviews
 
 

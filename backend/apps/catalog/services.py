@@ -98,6 +98,13 @@ def _locked_editable(version: CourseVersion) -> None:
     assert_editable(version)
 
 
+def _locked_state(version: CourseVersion) -> None:
+    """Take the course lock, then re-read the version's state: a submit, return or publish that
+    finished while we waited is seen, not overwritten."""
+    lock_course(version.course_id)
+    version.refresh_from_db(fields=["state", "submitted_at", "submitted_by", "published_at"])
+
+
 def _place(rows: list, slot: int | None, model) -> None:
     """Rewrite these siblings' `order` (already sorted by order, id) to 0..n-1, leaving `slot`
     free for a new item when given. Only rows whose order changes are written; this also mends
@@ -286,8 +293,9 @@ def add_node(
 @transaction.atomic
 def update_node(node: ContentNode, **changes) -> ContentNode:
     """Edit title / description / minutes / required. The slug never changes
-    on rename (it may already be part of links or imports)."""
-    assert_editable(node.course_version)
+    on rename (it may already be part of links or imports). Only the edited fields are written,
+    so a stale copy can't put back an old order or parent."""
+    _locked_editable(node.course_version)
     unknown = set(changes) - set(EDITABLE_NODE_FIELDS)
     if unknown:
         raise InvalidOperation(f"Can't change: {', '.join(sorted(unknown))}.")
@@ -295,7 +303,7 @@ def update_node(node: ContentNode, **changes) -> ContentNode:
         changes["title"] = _clean_title(changes["title"])
     for field, value in changes.items():
         setattr(node, field, value)
-    _save_validated(node)
+    _save_validated(node, fields=list(changes))
     return node
 
 
@@ -373,12 +381,15 @@ def reorder_children(parent: ContentNode, child_ids: list[int]) -> None:
         ContentNode.objects.filter(pk=node_id).update(order=index)
 
 
-def _save_validated(node: ContentNode) -> None:
+def _save_validated(node: ContentNode, fields: list[str] | None = None) -> None:
     try:
         node.full_clean()
     except ValidationError as exc:
         raise InvalidOperation(" ".join(exc.messages)) from exc
-    node.save()
+    if fields is None:
+        node.save()
+    elif fields:
+        node.save(update_fields=fields)
 
 
 # ------------------------------------------------------------------ tree reads
@@ -471,8 +482,10 @@ def add_activity(
     node: ContentNode, *, activity_type: str, title: str = "", actor=None, **fields
 ) -> Activity:
     """Add an activity to a lesson or section. The config may be unfinished
-    (it is then flagged "needs setup" and blocks publishing, not saving)."""
-    assert_editable(node.course_version)
+    (it is then flagged "needs setup" and blocks publishing, not saving). Under the course
+    lock: it can't land in a version that is being published, and two adds get different
+    places."""
+    _locked_editable(node.course_version)
     if node.kind not in (ContentNode.Kind.TOPIC, ContentNode.Kind.SUBTOPIC):
         raise InvalidOperation("Activities belong to lessons and sections.")
     descriptor = get_type(activity_type)
@@ -500,7 +513,8 @@ def add_activity(
 
 @transaction.atomic
 def update_activity(activity: Activity, *, actor=None, **changes) -> Activity:
-    assert_editable(activity.content_node.course_version)
+    """Only the edited fields are written, so a stale copy can't put back an old order."""
+    _locked_editable(activity.content_node.course_version)
     unknown = set(changes) - set(ACTIVITY_EDITABLE_FIELDS)
     if unknown:
         raise InvalidOperation(f"Can't change: {', '.join(sorted(unknown))}.")
@@ -510,7 +524,7 @@ def update_activity(activity: Activity, *, actor=None, **changes) -> Activity:
         changes["title"] = _clean_title(changes["title"])
     for field, value in changes.items():
         setattr(activity, field, value)
-    _save_activity(activity)
+    _save_activity(activity, fields=list(changes))
     return activity
 
 
@@ -537,7 +551,7 @@ def reorder_activities(node: ContentNode, activity_ids: list[int]) -> None:
         Activity.objects.filter(pk=activity_id).update(order=index)
 
 
-def _save_activity(activity: Activity) -> None:
+def _save_activity(activity: Activity, fields: list[str] | None = None) -> None:
     # Lenient on config completeness (see add_activity), so this validates
     # fields only — `full_clean()` would run `Activity.clean()`, which is
     # strict. Field rules (e.g. mastery_threshold's range) still apply.
@@ -545,7 +559,10 @@ def _save_activity(activity: Activity) -> None:
         activity.clean_fields(exclude=["config"])
     except ValidationError as exc:
         raise InvalidOperation(" ".join(exc.messages)) from exc
-    activity.save()
+    if fields is None:
+        activity.save()
+    elif fields:
+        activity.save(update_fields=fields)
 
 
 # ----------------------------------------------------- overview (course root)
@@ -566,9 +583,10 @@ def update_overview(version: CourseVersion, *, title: str | None, description: s
     return update_node(root, **changes)
 
 
+@transaction.atomic
 def set_learning_order(version: CourseVersion, order: str) -> CourseVersion:
     """How learners move through the course: any lesson, or in order."""
-    assert_editable(version)
+    _locked_editable(version)
     if order not in CourseVersion.LearningOrder.values:
         raise InvalidOperation("Choose “any lesson” or “in order”.")
     version.learning_order = order
@@ -640,6 +658,7 @@ def _fix_first(blocking: list[ChecklistIssue], action: str) -> str:
 
 @transaction.atomic
 def submit_for_publish(version: CourseVersion, user) -> CourseVersion:
+    _locked_state(version)
     if version.state != CourseVersion.State.DRAFT:
         raise NotEditable("Only a draft can be submitted for publishing.")
     blocking = _blocking(publish_checklist(version))
@@ -654,6 +673,8 @@ def submit_for_publish(version: CourseVersion, user) -> CourseVersion:
 
 @transaction.atomic
 def publish_version(version: CourseVersion, user) -> CourseVersion:
+    # The checklist runs under the lock too: nothing can be added between it and the publish.
+    _locked_state(version)
     if version.state not in CourseVersion.OPEN_STATES:
         raise NotEditable("This version is already published or archived.")
     blocking = _blocking(publish_checklist(version))
@@ -668,6 +689,7 @@ def publish_version(version: CourseVersion, user) -> CourseVersion:
 
 @transaction.atomic
 def return_to_draft(version: CourseVersion) -> CourseVersion:
+    _locked_state(version)
     if version.state != CourseVersion.State.IN_REVIEW:
         raise InvalidOperation("Only a version that is in review can be returned to draft.")
     version.state = CourseVersion.State.DRAFT

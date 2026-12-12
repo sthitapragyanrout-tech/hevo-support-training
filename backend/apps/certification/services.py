@@ -173,10 +173,11 @@ def evaluate(enrollment: Enrollment) -> Certificate | None:
 
     with transaction.atomic():
         lockorder.take(lockorder.ENROLLMENT)
-        row = (
-            Enrollment.objects.select_for_update(of=("self",))
-            .select_related("user", "course", "version__root_node")
-            .get(pk=enrollment.pk)
+        # Locked on its own, then read with its joins: a move to a newer version that finished
+        # while we waited is seen as the new version, not the old one.
+        list(Enrollment.objects.select_for_update().filter(pk=enrollment.pk).values("pk"))
+        row = Enrollment.objects.select_related("user", "course", "version__root_node").get(
+            pk=enrollment.pk
         )
         if row.state != Enrollment.State.ACTIVE or row.course.archived_at is not None:
             return None

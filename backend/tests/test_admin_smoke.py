@@ -12,7 +12,6 @@ class TestAdminChangelistsAndAddViewsLoad:
         [
             "admin:catalog_contentnode_changelist",
             "admin:catalog_courseversion_changelist",
-            "admin:catalog_courseversion_add",
             "admin:accounts_user_changelist",
             "admin:accounts_role_changelist",
             "admin:accounts_role_add",

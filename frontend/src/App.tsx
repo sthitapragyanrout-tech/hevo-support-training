@@ -2,6 +2,7 @@ import { type ComponentType, lazy, type ReactNode, Suspense } from 'react'
 import { Link, Navigate, Outlet, Route, Routes } from 'react-router-dom'
 
 import { AppShell } from './app/AppShell'
+import { LazyErrorBoundary } from './app/LazyErrorBoundary'
 import { PageState } from './components/PageState'
 import { ProtectedRoute } from './app/ProtectedRoute'
 import { LoginPage } from './features/auth/LoginPage'
@@ -55,9 +56,14 @@ const SettingsTab = page(studioPages, 'SettingsTab')
 const StudioCourseList = page(studioPages, 'StudioCourseList')
 const StudioPreviewRoute = page(studioPages, 'StudioPreviewRoute')
 
-/** A lazily loaded screen, with the usual loading state while its chunk arrives. */
+/** A lazily loaded screen, with the usual loading state while its chunk arrives, and a reload
+ * offer if it can't be downloaded (e.g. an old tab after a deploy). */
 function Lazy({ children }: { children: ReactNode }) {
-  return <Suspense fallback={<PageState kind="loading" />}>{children}</Suspense>
+  return (
+    <LazyErrorBoundary>
+      <Suspense fallback={<PageState kind="loading" />}>{children}</Suspense>
+    </LazyErrorBoundary>
+  )
 }
 
 /** Anyone holding one of these gets the console (and sees what they may open). */

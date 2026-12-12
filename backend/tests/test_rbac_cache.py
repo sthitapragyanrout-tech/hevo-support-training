@@ -127,3 +127,34 @@ def test_a_role_change_through_the_console_applies_to_the_next_request(make_role
     assert PUBLISH in client.get("/api/v1/auth/session/").json()["user"]["capabilities"]
     admin_services.set_roles(keeper, admin, ["learner"])
     assert PUBLISH not in client.get("/api/v1/auth/session/").json()["user"]["capabilities"]
+
+
+def test_the_django_admin_role_form_empties_the_cache(make_role_user, rf):
+    """`RoleAdmin` saves a role's permissions through its form (`save_related`): a check made
+    after it in the same request sees the change."""
+    from django.contrib.admin.sites import site
+    from django.contrib.auth import get_user_model
+
+    from apps.accounts.admin import RoleAdmin
+
+    admin = make_role_user("admin")
+    role = Role.objects.get(name="admin")
+    root = get_user_model().objects.create_superuser("root", "root@e.com", "x")
+    request = rf.post("/django-admin/")
+    request.user = root
+    model_admin = RoleAdmin(Role, site)
+    Form = model_admin.get_form(request, role, change=True)
+    kept = [
+        p.pk
+        for p in role.permissions.all()
+        if f"{p.content_type.app_label}.{p.codename}" != PUBLISH
+    ]
+    data = {f: getattr(role, f) for f in Form.base_fields if f != "permissions"}
+    data["permissions"] = kept
+    with request_scope():
+        assert can(admin, PUBLISH)
+        form = Form(data=data, instance=role)
+        assert form.is_valid(), form.errors
+        model_admin.save_model(request, form.save(commit=False), form, True)
+        model_admin.save_related(request, form, [], True)
+        assert not can(admin, PUBLISH)

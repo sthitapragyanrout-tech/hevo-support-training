@@ -134,6 +134,12 @@ class CourseVersion(models.Model):
             from .services import lock_course
 
             lock_course(self.course_id)
+            # What is stored now: a publish or return that finished while we waited counts.
+            self.refresh_from_db(fields=["state"])
+            if self.state not in self.OPEN_STATES:
+                raise ValidationError(
+                    f"A {self.get_state_display().lower()} version can't be published."
+                )
             CourseVersion.objects.filter(course=self.course, state=self.State.PUBLISHED).exclude(
                 pk=self.pk
             ).update(state=self.State.ARCHIVED)

@@ -124,3 +124,65 @@ def test_an_insert_and_a_publish_at_once(draft, make_role_user, round_):
     else:  # waited for the publish, then saw a published version and was refused
         assert isinstance(results[0][1], services.NotEditable)
         assert found == ["M0", "M1", "M2"]
+
+
+def in_review(draft, make_role_user, round_):
+    """The draft made publishable and submitted."""
+    lesson = services.add_node(draft["mods"][0], title="L", after=None)
+    services.update_node(lesson, description="Something to read.")
+    for m in draft["mods"][1:]:
+        services.add_node(m, title="L", after=None)
+        services.update_node(m.children.get(), description="x")
+    version = CourseVersion.objects.get(pk=draft["version"].pk)
+    author = make_role_user(Role.Name.TRAINER, username=f"sub{round_}", email=f"sub{round_}@e.com")
+    services.submit_for_publish(version, author)
+    return version
+
+
+@pytest.mark.parametrize("round_", range(3))
+def test_return_to_draft_and_publish_at_once_never_leave_learners_on_a_draft(
+    draft, make_role_user, round_
+):
+    version = in_review(draft, make_role_user, round_)
+    admin = make_role_user(Role.Name.ADMIN, username=f"adm{round_}", email=f"adm{round_}@e.com")
+    a = CourseVersion.objects.get(pk=version.pk)
+    b = CourseVersion.objects.get(pk=version.pk)
+    results = run_together(
+        [lambda: services.publish_version(a, admin), lambda: services.return_to_draft(b)]
+    )
+    kinds = [k for k, _ in results]
+    assert "crashed" not in kinds, results
+    # A draft can be published too, so the publish always goes through. The return either ran
+    # first (and the publish then published the draft) or saw it published and was refused:
+    # never a published version turned back into a draft.
+    assert kinds[0] == "ok", results
+    if kinds[1] == "refused":
+        assert isinstance(results[1][1], services.InvalidOperation)
+    final = CourseVersion.objects.get(pk=version.pk)
+    assert final.state == CourseVersion.State.PUBLISHED and final.published_at is not None
+
+
+@pytest.mark.parametrize("round_", range(3))
+def test_an_activity_added_during_a_publish_never_lands_in_the_published_version_unseen(
+    draft, make_role_user, round_
+):
+    version = in_review(draft, make_role_user, round_)
+    admin = make_role_user(Role.Name.ADMIN, username=f"adm{round_}", email=f"adm{round_}@e.com")
+    lesson = ContentNode.objects.get(parent=draft["mods"][0])
+    results = run_together(
+        [
+            lambda: services.publish_version(CourseVersion.objects.get(pk=version.pk), admin),
+            lambda: services.add_activity(lesson, activity_type="reading", title="Late"),
+        ]
+    )
+    kinds = [k for k, _ in results]
+    assert "crashed" not in kinds, results
+    if kinds[1] == "refused":  # waited for the publish, then saw it published
+        assert isinstance(results[1][1], services.NotEditable)
+        assert not lesson.activities.exists()
+    else:
+        # Added first, so the publish waited and ran its checklist with it: an unfinished
+        # reading blocks it, so either way nothing unchecked is published.
+        assert kinds[0] in ("ok", "refused")
+        if kinds[0] == "ok":
+            assert lesson.activities.count() == 1
