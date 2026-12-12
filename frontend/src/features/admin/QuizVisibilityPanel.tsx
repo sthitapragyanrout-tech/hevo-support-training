@@ -8,8 +8,7 @@ import {
   type QuizVisibility,
   type QuizVisibilityMode,
 } from "./adminApi";
-import dialogStyles from "./ExamActionDialog.module.css";
-import styles from "./ReleasePanel.module.css";
+import styles from "./QuizSettings.module.css";
 
 interface Props {
   quizId: number;
@@ -45,6 +44,18 @@ function describeVisibility(v: QuizVisibility): string {
       : `Shown to learners since ${when}${early}.`;
   }
   return "Shown to learners.";
+}
+
+/** The state in two or three words, for the pill beside the title. */
+function stateOf(v: QuizVisibility): { label: string; tone: string } {
+  if (v.mode === "manual") return { label: "Hidden", tone: styles.pillHeld };
+  if (v.mode === "until_open") {
+    const hidden = !v.shown_from || Date.parse(v.shown_from) > Date.now();
+    return hidden
+      ? { label: "Hidden until it opens", tone: styles.pillHeld }
+      : { label: "Shown", tone: styles.pillOk };
+  }
+  return { label: "Shown", tone: styles.pillOk };
 }
 
 /** Who sees the quiz: shown, hidden until it opens (a surprise test), or hidden until an admin
@@ -106,24 +117,39 @@ export function QuizVisibilityPanel({
 
   return (
     <section className={styles.panel} aria-labelledby={`visibility-${quizId}`}>
-      <h2 id={`visibility-${quizId}`} className={styles.title}>
-        Visibility
-      </h2>
-      <p>{describeVisibility(visibility)}</p>
+      <div className={styles.head}>
+        <h2 id={`visibility-${quizId}`} className={styles.title}>
+          Visibility
+        </h2>
+        <span className={`${styles.pill} ${stateOf(visibility).tone}`}>
+          {stateOf(visibility).label}
+        </span>
+        {canEdit && (
+          <button
+            type="button"
+            className={`btn btn-primary btn-sm ${styles.headAction}`}
+            disabled={!changed || busy}
+            onClick={submit}
+          >
+            Save
+          </button>
+        )}
+      </div>
+      <p className={styles.lead}>{describeVisibility(visibility)}</p>
       {canEdit && (
         <>
-          <fieldset className={dialogStyles.field}>
+          <fieldset className={styles.options}>
             <legend className="sr-only">Who sees this quiz</legend>
-            <label>
+            <label className={styles.option}>
               <input
                 type="radio"
                 name={`visibility-${quizId}`}
                 checked={mode === "shown"}
                 onChange={() => setMode("shown")}
-              />{" "}
+              />
               Show to learners
             </label>
-            <label>
+            <label className={styles.option}>
               <input
                 type="radio"
                 name={`visibility-${quizId}`}
@@ -133,31 +159,33 @@ export function QuizVisibilityPanel({
                   visibility.mode !== "until_open"
                 }
                 onChange={() => setMode("until_open")}
-              />{" "}
+              />
               Hide until it opens
             </label>
             {!visibility.has_opening_time &&
               visibility.mode !== "until_open" && (
-                <p className={dialogStyles.hint}>
+                <p className={styles.hint}>
                   Needs an opening time. Set one in the exam schedule first.
                 </p>
               )}
-            <label>
+            <label className={styles.option}>
               <input
                 type="radio"
                 name={`visibility-${quizId}`}
                 checked={mode === "manual"}
                 onChange={() => setMode("manual")}
-              />{" "}
+              />
               Hide until I show it
             </label>
-            <p className={dialogStyles.hint}>
-              Learners who haven’t attempted it see no sign of it. Lessons after
-              it stay locked, and it still counts toward the course.
-            </p>
+            {mode === "manual" && (
+              <p className={styles.hint}>
+                Learners who haven’t attempted it see no sign of it. Lessons
+                after it stay locked, and it still counts toward the course.
+              </p>
+            )}
           </fieldset>
           {mode === "until_open" && (
-            <div className={dialogStyles.field}>
+            <div className={styles.field}>
               <label htmlFor={`visibility-early-${quizId}`}>
                 Show it to learners
               </label>
@@ -177,16 +205,6 @@ export function QuizVisibilityPanel({
               </select>
             </div>
           )}
-          <div className={styles.actions}>
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={!changed || busy}
-              onClick={submit}
-            >
-              Save
-            </button>
-          </div>
         </>
       )}
       {problem && (
@@ -194,7 +212,11 @@ export function QuizVisibilityPanel({
           {problem}
         </p>
       )}
-      {done && <p role="status">{done}</p>}
+      {done && (
+        <p role="status" className={styles.status}>
+          {done}
+        </p>
+      )}
       {confirming && (
         <ConfirmDialog
           title="Hide this quiz?"

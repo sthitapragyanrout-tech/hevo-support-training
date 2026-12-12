@@ -11,7 +11,7 @@ import {
   type QuizRelease,
 } from "./adminApi";
 import dialogStyles from "./ExamActionDialog.module.css";
-import styles from "./ReleasePanel.module.css";
+import styles from "./QuizSettings.module.css";
 
 interface Props {
   quizId: number;
@@ -41,6 +41,29 @@ function describeTimes(t: Times): string {
     t.time_limit_minutes ? `${t.time_limit_minutes} min each` : "no time limit",
   ];
   return parts.join(" · ");
+}
+
+function Fact({
+  label,
+  when,
+  unset,
+}: {
+  label: string;
+  when: string | null;
+  unset: string;
+}) {
+  return (
+    <div className={styles.fact}>
+      <dt>{label}</dt>
+      <dd>
+        {when ? (
+          formatWhen(Date.parse(when))
+        ) : (
+          <span className={styles.unset}>{unset}</span>
+        )}
+      </dd>
+    </div>
+  );
 }
 
 function zoneName(): string {
@@ -98,17 +121,41 @@ export function ExamSchedulePanel({
 
   return (
     <section className={styles.panel} aria-labelledby={`schedule-${quizId}`}>
-      <h2 id={`schedule-${quizId}`} className={styles.title}>
-        Exam schedule
-      </h2>
-      <p>{describeTimes(schedule)}</p>
+      <div className={styles.head}>
+        <h2 id={`schedule-${quizId}`} className={styles.title}>
+          Exam schedule
+        </h2>
+        <span
+          className={`${styles.pill} ${schedule.set_here ? styles.pillInfo : ""}`}
+        >
+          {schedule.set_here ? "Set here" : "From the course"}
+        </span>
+      </div>
+      <dl className={styles.facts}>
+        <Fact label="Opens" when={schedule.opens_at} unset="Open now" />
+        <Fact
+          label="Closes"
+          when={schedule.closes_at}
+          unset="No closing time"
+        />
+        <div className={styles.fact}>
+          <dt>Time limit</dt>
+          <dd>
+            {schedule.time_limit_minutes ? (
+              `${schedule.time_limit_minutes} min each`
+            ) : (
+              <span className={styles.unset}>No time limit</span>
+            )}
+          </dd>
+        </div>
+      </dl>
       <p className={styles.sub}>
         {schedule.set_here
           ? "Set here. It applies to every learner on every version of the course; the times in the course settings aren’t used."
           : "From the course settings. Change it here to move it for everyone without publishing the course."}
       </p>
       {canEdit && (
-        <div className={styles.actions}>
+        <div className={`${styles.actions} ${styles.actionsNear}`}>
           <button
             type="button"
             className="btn btn-sm"
@@ -138,7 +185,11 @@ export function ExamSchedulePanel({
           {problem}
         </p>
       )}
-      {done && <p role="status">{done}</p>}
+      {done && (
+        <p role="status" className={styles.status}>
+          {done}
+        </p>
+      )}
       {editing && (
         <ScheduleDialog
           quizId={quizId}

@@ -81,7 +81,16 @@ describe("Exam schedule", () => {
     mockApi([VIEW, MANAGE], { [`GET ${URL}`]: { body: quiz() } });
     renderAt("/admin/results/quizzes/6");
     const region = await panel();
-    expect(region).toHaveTextContent(/Opens .* · closes .* · 60 min each/);
+    expect(within(region).getByText("Opens").nextElementSibling).toHaveTextContent(
+      /\d/,
+    );
+    expect(within(region).getByText("Closes").nextElementSibling).toHaveTextContent(
+      /\d/,
+    );
+    expect(within(region).getByText("Time limit").nextElementSibling).toHaveTextContent(
+      "60 min each",
+    );
+    expect(region).toHaveTextContent("From the course");
     expect(region).toHaveTextContent("From the course settings.");
     expect(
       within(region).queryByRole("button", { name: "Use the course’s times" }),

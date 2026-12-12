@@ -17,6 +17,7 @@ import { ReleasePanel } from './ReleasePanel'
 import { adminApi, type QuizLearnerRow } from './adminApi'
 import { formatWhen, percent, statusLabel } from './format'
 import { useQuery } from './useQuery'
+import cardStyles from './QuizSettings.module.css'
 import styles from './results.module.css'
 
 /** One quiz's results. For a scheduled quiz this is the one page an admin runs the exam from:
@@ -178,7 +179,7 @@ export function QuizDetailPage() {
         </Link>
       }
     >
-      <div className={styles.settingsPair}>
+      <div className={cardStyles.card}>
         {data.visibility && (
           <QuizVisibilityPanel
             key={`${data.visibility.mode}-${data.visibility.show_hours_before}`}
