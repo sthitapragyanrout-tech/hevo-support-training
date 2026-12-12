@@ -37,7 +37,16 @@ def learner_summary(user) -> dict[str, Any]:
         .select_related("course", "version__root_node")
         .order_by("-enrolled_at", "-id")
     )
-    return {"courses": [public(_course(user, e, learner=True)) for e in enrollments]}
+    return {"courses": [public(_snapshot_course(user, e)) for e in enrollments]}
+
+
+def _snapshot_course(user, enrollment: Enrollment) -> dict[str, Any]:
+    """One course of the learner's summary, read under its quizzes' shared lock (see
+    `locks.visibility_snapshot`), so a quiz being hidden is either all in or all out."""
+    from . import locks
+
+    with locks.visibility_snapshot(enrollment.version):
+        return _course(user, enrollment, learner=True)
 
 
 # Internal keys a learner never receives: the mentor's score is used to work out the course score
@@ -104,13 +113,19 @@ def _course(user, enrollment: Enrollment, *, learner: bool = False) -> dict[str,
     completed = set(payload["completed_lessons"])
     next_id = payload["next_lesson_id"]
 
-    activities = [
-        a
-        for a in Activity.objects.filter(content_node__course_version=version).select_related(
-            "content_node__parent"
-        )
-        if is_completable(a.activity_type, a.config)
-    ]
+    from . import batch
+
+    activities = batch.shared(
+        "completable_activities",
+        version.pk,
+        lambda: [
+            a
+            for a in Activity.objects.filter(content_node__course_version=version).select_related(
+                "content_node__parent"
+            )
+            if is_completable(a.activity_type, a.config)
+        ],
+    )
     placed: list[tuple[Activity, Any]] = []
     for activity in activities:
         lesson = services._lesson_of(activity)
@@ -122,8 +137,8 @@ def _course(user, enrollment: Enrollment, *, learner: bool = False) -> dict[str,
 
     quizzes, practice, rated = [], [], []
     ticket_ids = [a.pk for a, _ in placed if a.activity_type == "bot_sim"]
-    tries = _tickets(user, ticket_ids)
-    notes = _feedback(user, [a.pk for a, _ in placed if a.activity_type == "manual_sim"])
+    tries = _tickets(user, ticket_ids, version)
+    notes = _feedback(user, [a.pk for a, _ in placed if a.activity_type == "manual_sim"], version)
 
     for activity, lesson in placed:
         where = {
@@ -242,21 +257,18 @@ def _modules(
     """The course's modules in order, each with how many of its lessons are done and every lesson
     with its state. A lesson waiting for marks is not done (as on the course page); switched-off
     modules are left out."""
+    from . import batch
+
+    lesson_rows, module_rows = batch.shared("module_index", version.pk, lambda: _index(version))
     lessons_by_module: dict[int, list[int]] = defaultdict(list)
     info: dict[int, tuple[str, bool]] = {}
-    for module_id, lesson_id, title, required in (
-        ContentNode.objects.filter(course_version=version, kind=ContentNode.Kind.TOPIC)
-        .order_by("order", "id")
-        .values_list("parent_id", "id", "title", "is_required")
-    ):
+    for module_id, lesson_id, title, required in lesson_rows:
         if lesson_id in skip:
             continue
         lessons_by_module[module_id].append(lesson_id)
         info[lesson_id] = (title, required)
     out = []
-    for module in ContentNode.objects.filter(
-        course_version=version, kind=ContentNode.Kind.SEGMENT
-    ).order_by("order", "id"):
+    for module in module_rows:
         if module.pk in disabled:
             continue
         lessons = lessons_by_module.get(module.pk, [])
@@ -289,6 +301,21 @@ def _modules(
     return out
 
 
+def _index(version) -> tuple[list[tuple], list[ContentNode]]:
+    """(lesson rows (module, id, title, required), modules), each in course order."""
+    lessons = list(
+        ContentNode.objects.filter(course_version=version, kind=ContentNode.Kind.TOPIC)
+        .order_by("order", "id")
+        .values_list("parent_id", "id", "title", "is_required")
+    )
+    modules = list(
+        ContentNode.objects.filter(course_version=version, kind=ContentNode.Kind.SEGMENT).order_by(
+            "order", "id"
+        )
+    )
+    return lessons, modules
+
+
 def _lesson_state(
     lesson_id: int,
     completed: set[int],
@@ -305,10 +332,21 @@ def _lesson_state(
     return "next" if lesson_id == next_id else "not_started"
 
 
-def _tickets(user, activity_ids: list[int]) -> dict[int, list[tuple[Any, float]]]:
+def _tickets(user, activity_ids: list[int], version=None) -> dict[int, list[tuple[Any, float]]]:
     """{activity id: [(when, scaled score)] oldest first} for finished practice tickets."""
+    from . import batch
+
     out: dict[int, list[tuple[Any, float]]] = defaultdict(list)
     if not activity_ids:
+        return out
+    pre = (
+        batch.preloaded("attempts", (user.pk, version.pk)) if version is not None else batch.MISSING
+    )
+    if pre is not batch.MISSING:
+        wanted = set(activity_ids)
+        # (activity, score, ..., submitted_at, id): oldest first, as below
+        for r in sorted((r for r in pre if r[0] in wanted), key=lambda r: (r[6], r[7])):
+            out[r[0]].append((r[6], r[1]))
         return out
     for activity_id, at, score in (
         ActivityAttempt.objects.filter(user=user, activity_id__in=activity_ids)
@@ -319,17 +357,29 @@ def _tickets(user, activity_ids: list[int]) -> dict[int, list[tuple[Any, float]]
     return out
 
 
-def _feedback(user, activity_ids: list[int]) -> dict[int, dict[str, Any]]:
+def _feedback(user, activity_ids: list[int], version=None) -> dict[int, dict[str, Any]]:
     """The latest mentor comment on each simulation: only the comment and when it was given."""
+    from . import batch
+
     out: dict[int, dict[str, Any]] = {}
     if not activity_ids:
         return out
-    for activity_id, comment, at in (
-        SimSubmission.objects.filter(
-            case__user=user, case__activity_id__in=activity_ids, state=SimSubmission.State.RATED
+    rows = (
+        batch.preloaded("feedback", (user.pk, version.pk)) if version is not None else batch.MISSING
+    )
+    if rows is batch.MISSING:
+        rows = (
+            SimSubmission.objects.filter(
+                case__user=user,
+                case__activity_id__in=activity_ids,
+                state=SimSubmission.State.RATED,
+            )
+            .order_by("case__activity_id", "revision")
+            .values_list("case__activity_id", "overall_comment", "rated_at")
         )
-        .order_by("case__activity_id", "revision")
-        .values_list("case__activity_id", "overall_comment", "rated_at")
-    ):
+    else:
+        wanted = set(activity_ids)
+        rows = [r for r in rows if r[0] in wanted]
+    for activity_id, comment, at in rows:
         out[activity_id] = {"comment": comment or None, "at": at.isoformat() if at else None}
     return out

@@ -63,8 +63,11 @@ export function QuizActivity({ activity }: RendererProps) {
   const treeQuestions = useMemo(() => parseQuestions(activity.config), [activity.config])
   const [runQuestions, setRunQuestions] = useState<Question[] | null>(null)
   const questions = scheduled ? (runQuestions ?? []) : treeQuestions
+  // Hidden by an admin after this learner attempted it: it shows as it was, with their results,
+  // and nothing to start until it is shown again. Nothing on screen says it was hidden.
+  const lockedByAdmin = activity.config.locked_by_admin === true
   const questionCount =
-    scheduled && typeof activity.config.question_count === 'number'
+    (scheduled || lockedByAdmin) && typeof activity.config.question_count === 'number'
       ? activity.config.question_count
       : treeQuestions.length
   const passMark =
@@ -119,6 +122,8 @@ export function QuizActivity({ activity }: RendererProps) {
   const [timer, setTimer] = useState<{ deadline: number | null; offset: number } | null>(null)
   // An admin paused the open attempt: the questions are hidden and nothing is saved until resumed.
   const [paused, setPaused] = useState(false)
+  // Why: "admin" (an admin paused it) or "hidden" (the quiz was hidden; said neutrally).
+  const [pausedReason, setPausedReason] = useState<string | null>(null)
 
   // Unsent answers to an ordinary quiz are kept in this browser (per person and quiz), so a
   // reload doesn't lose them. A scheduled quiz keeps them on the server instead.
@@ -179,6 +184,7 @@ export function QuizActivity({ activity }: RendererProps) {
       if (s.state === 'none') return finishRun(s.last_end?.how)
       if (s.state === 'paused') setStartStep(onScreen.current)
       setPaused(s.state === 'paused')
+      setPausedReason(s.state === 'paused' ? (s.paused_reason ?? 'admin') : null)
       const next = s.deadline ? Date.parse(s.deadline) : null
       const offset = Date.parse(s.server_now) - Date.now()
       setTimer((t) => (t && t.deadline === next ? t : { deadline: next, offset }))
@@ -213,7 +219,9 @@ export function QuizActivity({ activity }: RendererProps) {
     lastSave.current = Date.now()
     progressApi.saveRun(activity.id, latest.current.picks, sessionNow()).catch((err) => {
       if (!(err instanceof ApiError)) return
-      if (err.status === 409) timeUp()
+      const body = err.body as Record<string, unknown> | null
+      if (body?.quiz_paused === true) void checkState()
+      else if (err.status === 409) timeUp()
       else if (err.status === 423) setPaused(true)
       else if (err.status === 404) void checkState() // ended or withdrawn by an admin
     })
@@ -379,6 +387,11 @@ export function QuizActivity({ activity }: RendererProps) {
         setTimer({ deadline: Date.parse(body.deadline), offset: serverNow - Date.now() })
         return
       }
+      if (body?.quiz_paused === true && scheduled) {
+        setStartStep(onScreen.current)
+        void checkState()
+        return
+      }
       if (body?.paused === true) {
         setStartStep(onScreen.current)
         setPaused(true)
@@ -430,7 +443,10 @@ export function QuizActivity({ activity }: RendererProps) {
     view === 'run' && paused ? (
       <div role="status" className={styles.pausedNote}>
         <p>
-          <strong>Paused by an administrator.</strong> Your answers so far are saved.
+          <strong>
+            {pausedReason === 'hidden' ? 'This quiz is paused.' : 'Paused by an administrator.'}
+          </strong>{' '}
+          Your answers so far are saved.
         </p>
         <p>The quiz carries on, with the time you had left, as soon as it’s resumed.</p>
       </div>
@@ -487,15 +503,18 @@ export function QuizActivity({ activity }: RendererProps) {
   const autoOpened = useRef(false)
   useEffect(() => {
     if (!scheduled || !canRecord || !inProgress || view !== 'closed' || autoOpened.current) return
+    if (lockedByAdmin) return
     autoOpened.current = true
     void reopenRun.current(true)
-  }, [scheduled, canRecord, inProgress, view])
+  }, [scheduled, canRecord, inProgress, view, lockedByAdmin])
 
   // What the main button offers. A scheduled quiz: Continue while an attempt is in progress;
   // otherwise Start only inside its window (or an unlock), and a plain status outside it.
   let action: { label: string; onClick: () => void } | null = null
   let status: string | null = null
-  if (scheduled && plan) {
+  if (lockedByAdmin) {
+    if (inProgress) status = 'This quiz is paused'
+  } else if (scheduled && plan) {
     if (preview) status = 'Questions are shown to learners when they start'
     else if (inProgress) action = { label: 'Continue quiz', onClick: () => void openRun(true) }
     else if ((canTryAgain || canRetake) && open === 'open')
@@ -542,7 +561,7 @@ export function QuizActivity({ activity }: RendererProps) {
               View results
             </button>
           )}
-          {progress.canResetAttempts && hasAttempts && (
+          {progress.canResetAttempts && hasAttempts && !lockedByAdmin && (
             <button
               type="button"
               className="btn btn-ghost btn-sm"

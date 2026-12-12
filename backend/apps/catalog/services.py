@@ -24,6 +24,7 @@ from django.db.models import Max
 from django.utils import timezone
 from django.utils.text import slugify
 
+from apps import lockorder
 from apps.activities.registry import get_type, validate_config
 
 from .models import Activity, ContentNode, Course, CourseVersion
@@ -59,6 +60,13 @@ class InvalidOperation(AuthoringError):
     status_code = 400
 
 
+class InUse(AuthoringError):
+    """Something else leads back to it (a later version's copy), so deleting it would cut that
+    chain. Nothing is deleted."""
+
+    status_code = 409
+
+
 # --------------------------------------------------------------------- helpers
 
 
@@ -68,6 +76,41 @@ def assert_editable(version: CourseVersion) -> None:
             f"This course is {version.get_state_display().lower()} and can't be edited. "
             "Start a new draft to make changes."
         )
+
+
+def lock_course(course_id: int) -> None:
+    """Every writer of a course's structure (the order and parents of its items, adding and
+    deleting them, publishing) takes this first, so they run one at a time per course. Inside a
+    transaction."""
+    lockorder.take(lockorder.COURSE, keys=[("course", course_id)])
+    list(
+        Course.objects.select_for_update(no_key=True)
+        .filter(pk=course_id)
+        .values_list("pk", flat=True)
+    )
+
+
+def _locked_editable(version: CourseVersion) -> None:
+    """Take the course lock, then check, with what is stored now, that the version is editable
+    (a publish that finished while we waited makes it not)."""
+    lock_course(version.course_id)
+    version.refresh_from_db(fields=["state"])
+    assert_editable(version)
+
+
+def _place(rows: list, slot: int | None, model) -> None:
+    """Rewrite these siblings' `order` (already sorted by order, id) to 0..n-1, leaving `slot`
+    free for a new item when given. Only rows whose order changes are written; this also mends
+    duplicate or missing numbers, keeping the order they were shown in."""
+    for index, row in enumerate(rows):
+        wanted = index if slot is None or index < slot else index + 1
+        if row.order != wanted:
+            model.objects.filter(pk=row.pk).update(order=wanted)
+            row.order = wanted
+
+
+#: `add_node(after=...)` left out: the new item goes at the end.
+END = object()
 
 
 def open_version(course: Course) -> CourseVersion | None:
@@ -180,6 +223,7 @@ def get_or_create_draft(course: Course) -> CourseVersion:
     """The course's open version, creating a draft (cloned from the latest
     published version) if none exists. Serialised per course so two authors
     pressing "Edit" at once end up on the same draft."""
+    lockorder.take(lockorder.COURSE)
     Course.objects.select_for_update().get(pk=course.pk)
     existing = open_version(course)
     if existing:
@@ -201,23 +245,36 @@ def add_node(
     description: str = "",
     estimated_minutes: int | None = None,
     is_required: bool = True,
+    after: object = END,
 ) -> ContentNode:
-    """Add a child under `parent`. Kind, slug, order and version are derived."""
+    """Add a child under `parent`. Kind, slug, order and version are derived. `after`: the id of
+    a sibling to go right after, None to go first, left out to go at the end."""
     version = parent.course_version
-    assert_editable(version)
+    _locked_editable(version)
 
     kind = CHILD_KIND.get(parent.kind)
     if kind is None:
         raise InvalidOperation("A section can't contain anything else.")
 
-    siblings = list(parent.children.values_list("slug", "order"))
+    # Read under the lock: the slot and the slug come from what is really there now.
+    siblings = list(ContentNode.objects.filter(parent=parent).order_by("order", "id"))
+    if after is END:
+        slot = len(siblings)
+    elif after is None:
+        slot = 0
+    else:
+        ids = [n.pk for n in siblings]
+        if after not in ids:
+            raise InvalidOperation("Insert next to an item in the same place.")
+        slot = ids.index(after) + 1
+    _place(siblings, slot, ContentNode)
     node = ContentNode(
         course_version=version,
         parent=parent,
         kind=kind,
         title=_clean_title(title),
-        slug=_unique_slug(title, [s for s, _ in siblings], fallback=kind),
-        order=(max((o for _, o in siblings), default=-1)) + 1,
+        slug=_unique_slug(title, [n.slug for n in siblings], fallback=kind),
+        order=slot,
         description=description,
         estimated_minutes=estimated_minutes,
         is_required=is_required,
@@ -259,24 +316,56 @@ def node_impact(node: ContentNode) -> dict[str, int]:
     }
 
 
+def _before_deleting(node_ids: set[int], activity_ids: set[int], by) -> None:
+    """Under the course lock, before items or activities are deleted: refuse if a later
+    version's copy leads back to any of them (deleting it would cut the chain that settings,
+    schedules and session links follow); otherwise remove the session links that name them,
+    with an audit row each. All in the caller's transaction, so a failure keeps everything."""
+    if (
+        ContentNode.objects.filter(origin_id__in=node_ids).exists()
+        or Activity.objects.filter(origin_id__in=activity_ids).exists()
+    ):
+        raise InUse("A later version of the course was copied from this, so it can't be deleted.")
+    from apps.live.services import remove_links_to
+
+    remove_links_to(activity_ids, reason="activity deleted in Studio", by=by)
+
+
+def _subtree(node: ContentNode) -> set[int]:
+    found = {node.pk}
+    level = {node.pk}
+    while level:
+        level = set(ContentNode.objects.filter(parent_id__in=level).values_list("pk", flat=True))
+        found |= level
+    return found
+
+
 @transaction.atomic
-def delete_node(node: ContentNode) -> None:
-    assert_editable(node.course_version)
+def delete_node(node: ContentNode, *, by=None) -> None:
+    _locked_editable(node.course_version)
     if node.parent_id is None:
         raise InvalidOperation("The course itself can't be deleted here.")
+    nodes = _subtree(node)
+    _before_deleting(
+        nodes,
+        set(Activity.objects.filter(content_node_id__in=nodes).values_list("pk", flat=True)),
+        by,
+    )
     parent_id = node.parent_id
     node.delete()
     # Close the gap so `order` stays a clean 0..n-1 sequence.
-    for index, sibling in enumerate(ContentNode.objects.filter(parent_id=parent_id)):
-        if sibling.order != index:
-            ContentNode.objects.filter(pk=sibling.pk).update(order=index)
+    _place(
+        list(ContentNode.objects.filter(parent_id=parent_id).order_by("order", "id")),
+        None,
+        ContentNode,
+    )
 
 
 @transaction.atomic
 def reorder_children(parent: ContentNode, child_ids: list[int]) -> None:
     """Set the order of `parent`'s children. `child_ids` must be exactly the
     current children — no partial lists, no foreign ids."""
-    assert_editable(parent.course_version)
+    _locked_editable(parent.course_version)
     current = set(parent.children.values_list("id", flat=True))
     if len(child_ids) != len(set(child_ids)) or set(child_ids) != current:
         raise InvalidOperation("The new order must list every item exactly once.")
@@ -426,18 +515,21 @@ def update_activity(activity: Activity, *, actor=None, **changes) -> Activity:
 
 
 @transaction.atomic
-def delete_activity(activity: Activity) -> None:
-    assert_editable(activity.content_node.course_version)
+def delete_activity(activity: Activity, *, by=None) -> None:
+    _locked_editable(activity.content_node.course_version)
+    _before_deleting(set(), {activity.pk}, by)
     node_id = activity.content_node_id
     activity.delete()
-    for index, sibling in enumerate(Activity.objects.filter(content_node_id=node_id)):
-        if sibling.order != index:
-            Activity.objects.filter(pk=sibling.pk).update(order=index)
+    _place(
+        list(Activity.objects.filter(content_node_id=node_id).order_by("order", "id")),
+        None,
+        Activity,
+    )
 
 
 @transaction.atomic
 def reorder_activities(node: ContentNode, activity_ids: list[int]) -> None:
-    assert_editable(node.course_version)
+    _locked_editable(node.course_version)
     current = set(node.activities.values_list("id", flat=True))
     if len(activity_ids) != len(set(activity_ids)) or set(activity_ids) != current:
         raise InvalidOperation("The new order must list every activity exactly once.")

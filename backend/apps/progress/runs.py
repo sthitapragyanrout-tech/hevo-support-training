@@ -29,16 +29,18 @@ Unscheduled quizzes never come here: they behave exactly as before.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
 
+from apps import lockorder
 from apps.activities import quiz
 from apps.catalog.models import Activity
 
-from . import schedules
+from . import locks, schedules
 from .models import ActivityProgress
 
 # The last autosave or submit may be in flight when the deadline passes.
@@ -54,6 +56,9 @@ BY_ADMIN = "admin"
 # How an attempt ended, as the learner is told (`run_last_end`).
 END_HOW = {BY_LEARNER: "submitted", BY_TIME: "time_up", BY_ADMIN: "ended"}
 WITHDRAWN = "withdrawn"
+
+
+log = logging.getLogger(__name__)
 
 
 def _services():
@@ -217,6 +222,9 @@ def state(row: ActivityProgress | None, now: datetime) -> dict[str, Any]:
         "state": current,
         "deadline": _when(row.run_deadline) if current != "none" and row else None,
         "paused_at": _when(row.run_paused_at) if current == "paused" and row else None,
+        # "admin" or "hidden" (the quiz was hidden from learners); the screen says the same
+        # neutral thing for both.
+        "paused_reason": (row.run_pause_reason or "admin") if current == "paused" and row else None,
         "server_now": now.isoformat(),
         "last_end": last_end(row) if current == "none" else None,
     }
@@ -245,6 +253,7 @@ def start(user, activity: Activity) -> dict[str, Any]:
     with transaction.atomic():
         now = timezone.now()
         row = _lock_row(user, activity, now)
+        s.refuse_if_hidden(user, activity)
         if is_open(row):
             _note_reopen(row)
             return payload(row, activity, now)
@@ -289,6 +298,7 @@ def resume(user, activity: Activity) -> dict[str, Any]:
     with transaction.atomic():
         now = timezone.now()
         row = _lock_row(user, activity, now)
+        s.refuse_if_hidden(user, activity)
         if not is_open(row):
             raise s.NotFound("There’s no attempt in progress.")
         _note_reopen(row)
@@ -305,6 +315,7 @@ def autosave(user, activity: Activity, answers: Any, session: Any) -> dict[str, 
     with transaction.atomic():
         now = timezone.now()
         row = _lock_row(user, activity, now)
+        s.refuse_if_hidden(user, activity)
         if not is_open(row):
             raise s.NotFound("There’s no attempt in progress.")
         if paused(row):
@@ -379,9 +390,11 @@ def clear(row: ActivityProgress, ended: dict[str, Any] | None = None) -> None:
     row.run_session = {}
     row.run_saved_at = None
     row.run_paused_at = None
+    row.run_pause_reason = ""
     row.run_last_end = ended
     row.save(
         update_fields=[
+            "run_pause_reason",
             "run_started_at",
             "run_deadline",
             "run_exam_mode",
@@ -392,6 +405,12 @@ def clear(row: ActivityProgress, ended: dict[str, Any] | None = None) -> None:
             "run_last_end",
         ]
     )
+
+
+def visibility_rows(roots):
+    from . import visibility
+
+    return visibility.of_roots(roots)
 
 
 def finalize_expired(*, user=None, now=None) -> int:
@@ -406,14 +425,28 @@ def finalize_expired(*, user=None, now=None) -> int:
     if user is not None:
         due = due.filter(user=user)
     done = 0
-    for pk in list(due.values_list("pk", flat=True)):
+    found = list(due.values_list("pk", "activity_id"))
+    root_of = schedules.roots({activity for _, activity in found})
+    hidden_roots = {
+        root for root, v in visibility_rows(root_of.values()).items() if v.mode == "manual"
+    }
+    for pk, activity_id in found:
         with transaction.atomic():
+            locks.quiz_shared(root_of[activity_id])  # the lock order: the quiz, then the row
+            lockorder.take(lockorder.PROGRESS)
             row = (
                 ActivityProgress.objects.select_for_update(of=("self",))
                 .select_related("user", "activity")
                 .get(pk=pk)
             )
             if not is_open(row) or not expired(row, now):
+                continue
+            if root_of[activity_id] in hidden_roots:
+                # Can't happen (hiding a quiz pauses its attempts, under the quiz's lock), but if
+                # it did, the attempt waits, paused, for the quiz to be shown: not submitted.
+                row.run_paused_at, row.run_pause_reason = now, "hidden"
+                row.save(update_fields=["run_paused_at", "run_pause_reason"])
+                log.warning("An unpaused attempt at a hidden quiz was paused: %s", pk)
                 continue
             finalize(row, row.activity, BY_TIME, now)
             audit.record(
@@ -488,6 +521,8 @@ def _open_row(learner, activity: Activity) -> tuple[ActivityProgress, datetime]:
     is refused if it no longer makes sense."""
     s = _services()
     now = timezone.now()
+    locks.learner_quiz(activity)
+    lockorder.take(lockorder.PROGRESS)
     row = (
         ActivityProgress.objects.select_for_update(of=("self",))
         .filter(user=learner, activity=activity)
@@ -513,12 +548,18 @@ def pause_run(learner, activity: Activity) -> dict[str, Any]:
     _settle_expired(learner, activity)
     with transaction.atomic():
         row, now = _open_row(learner, activity)
+        if paused(row) and row.run_pause_reason == "hidden":
+            # Paused because the quiz is hidden: now it stays paused when the quiz is shown.
+            row.run_pause_reason = "admin"
+            row.save(update_fields=["run_pause_reason"])
+            return {"paused_at": _when(row.run_paused_at), "deadline": _when(row.run_deadline)}
         if paused(row):
             raise s.AttemptNotAllowed("Their attempt is already paused.")
         if row.run_deadline is not None and now >= row.run_deadline:
             raise s.AttemptNotAllowed("Their time is already up.")
         row.run_paused_at = now
-        row.save(update_fields=["run_paused_at"])
+        row.run_pause_reason = "admin"
+        row.save(update_fields=["run_paused_at", "run_pause_reason"])
     return {"paused_at": now.isoformat(), "deadline": _when(row.run_deadline)}
 
 
@@ -530,13 +571,21 @@ def resume_run(learner, activity: Activity) -> dict[str, Any]:
         row, now = _open_row(learner, activity)
         if not paused(row):
             raise s.AttemptNotAllowed("Their attempt isn’t paused.")
+        from . import visibility
+
+        if visibility.is_manual(activity):
+            raise s.AttemptNotAllowed(
+                "This quiz is hidden from learners. Show the quiz first; their attempt then "
+                "carries on by itself."
+            )
         assert row.run_paused_at is not None
         spell = max(now - row.run_paused_at, timedelta(0))
         before = row.run_deadline
         if before is not None:
             row.run_deadline = before + spell
         row.run_paused_at = None
-        row.save(update_fields=["run_deadline", "run_paused_at"])
+        row.run_pause_reason = ""
+        row.save(update_fields=["run_deadline", "run_paused_at", "run_pause_reason"])
     return {
         "paused_seconds": int(spell.total_seconds()),
         "deadline": [_when(before), _when(row.run_deadline)],
@@ -597,6 +646,8 @@ def _finalize_if_expired(user, activity: Activity) -> dict | None:
     the attempt it became (None: nothing was due)."""
     with transaction.atomic():
         now = timezone.now()
+        locks.learner_quiz(activity)
+        lockorder.take(lockorder.PROGRESS)
         row = (
             ActivityProgress.objects.select_for_update(of=("self",))
             .filter(user=user, activity=activity)
@@ -611,6 +662,8 @@ def _lock_row(user, activity: Activity, now) -> ActivityProgress:
     """The learner's progress row for this quiz, locked (created if need be). The unique
     (user, activity) constraint means two simultaneous requests share one row, and the lock makes
     the second wait for the first: one run, one deadline."""
+    locks.learner_quiz(activity)
+    lockorder.take(lockorder.PROGRESS)
     row, _ = ActivityProgress.objects.select_for_update(of=("self",)).get_or_create(
         user=user, activity=activity, defaults={"started_at": now}
     )

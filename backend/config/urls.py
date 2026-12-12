@@ -17,6 +17,7 @@ urlpatterns = [
     path("api/v1/progress/", include("apps.progress.urls")),
     path("api/v1/notifications/", include("apps.notifications.urls")),
     path("api/v1/certificates/", include("apps.certification.urls")),
+    path("api/v1/live/", include("apps.live.urls")),
     path("api/v1/admin/", include("apps.console.urls")),
 ]
 

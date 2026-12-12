@@ -7,6 +7,7 @@ import pytest
 from axes.models import AccessAttempt
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.db.models.functions import Lower
 from django.urls import reverse
 from django.utils import timezone
 
@@ -141,7 +142,10 @@ class TestList:
         learners = self.get(client, people, role="learner")
         assert {r["email"] for r in learners["results"]} == {"ann@example.com", "bob@example.com"}
         emails = [r["email"] for r in self.get(client, people, ordering="-name")["results"]]
-        assert emails == sorted(emails, reverse=True)
+        # Z to A by email, in the database's own collation (Postgres doesn't sort punctuation
+        # like Python does: "adm2@" vs "adm@").
+        by_db = get_user_model().objects.filter(email__in=emails).order_by(Lower("email").desc())
+        assert emails == list(by_db.values_list("email", flat=True))
 
     def test_active_filter(self, client, people):
         User.objects.filter(pk=people["bob"].pk).update(is_active=False)

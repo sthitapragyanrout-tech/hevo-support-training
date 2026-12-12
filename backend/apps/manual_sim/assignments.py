@@ -15,7 +15,9 @@ falls to the pool instead of being stranded.
 from __future__ import annotations
 
 from django.db import transaction
+from django.db.models import Q
 
+from apps import lockorder
 from apps.accounts.models import User
 from apps.catalog.models import Activity, Course
 from apps.notifications import events
@@ -91,25 +93,7 @@ def reroute_open(learner, course: Course) -> int:
     many moved."""
     mentor, routing = route_for_course(learner, course)
     moved = 0
-    pending = (
-        SimSubmission.objects.select_for_update()
-        .filter(
-            case__user=learner,
-            case__activity__content_node__course_version__course=course,
-            state=SimSubmission.State.SUBMITTED,
-        )
-        .exclude(routing=SimSubmission.Routing.ADMIN)
-    )
-    # Written quiz answers waiting for marks are routed by the very same rules.
-    waiting_quizzes = (
-        QuizReview.objects.select_for_update()
-        .filter(
-            user=learner,
-            activity__content_node__course_version__course=course,
-            state=QuizReview.State.SUBMITTED,
-        )
-        .exclude(routing=SimSubmission.Routing.ADMIN)
-    )
+    pending, waiting_quizzes = lock_open_work([(learner.pk, course.pk)])
     waiting: list[SimSubmission | QuizReview] = [*pending, *waiting_quizzes]
     for sub in waiting:
         new_id = mentor.pk if mentor is not None else None
@@ -122,6 +106,38 @@ def reroute_open(learner, course: Course) -> int:
         sub.save(update_fields=["assigned_mentor", "routing", "claimed_by", "claimed_at"])
         moved += 1
     return moved
+
+
+def lock_open_work(pairs) -> tuple[list[SimSubmission], list[QuizReview]]:
+    """Lock the unrated work that routing moves for these (learner id, course id) pairs: their
+    submitted simulations, then their written quiz answers waiting for marks (each in primary-key
+    order, one level after the other), and return it. Several learners at once (a bulk mentor
+    change) lock all of theirs together up front, so each learner's own re-routing afterwards
+    takes only rows already held rather than going back down the lock order."""
+    subs_q = Q()
+    reviews_q = Q()
+    for learner_id, course_id in pairs:
+        subs_q |= Q(
+            case__user_id=learner_id,
+            case__activity__content_node__course_version__course_id=course_id,
+        )
+        reviews_q |= Q(
+            user_id=learner_id, activity__content_node__course_version__course_id=course_id
+        )
+    open_subs = SimSubmission.objects.filter(subs_q, state=SimSubmission.State.SUBMITTED).exclude(
+        routing=SimSubmission.Routing.ADMIN
+    )
+    sub_ids = sorted(open_subs.values_list("pk", flat=True))
+    lockorder.take(lockorder.SIM_CASE, keys=[("sim_submission", i) for i in sub_ids])
+    # Locked by id with the conditions again: one rated meanwhile is left out after the wait.
+    subs = list(open_subs.select_for_update().filter(pk__in=sub_ids).order_by("pk"))
+    open_reviews = QuizReview.objects.filter(reviews_q, state=QuizReview.State.SUBMITTED).exclude(
+        routing=SimSubmission.Routing.ADMIN
+    )
+    review_ids = sorted(open_reviews.values_list("pk", flat=True))
+    lockorder.take(lockorder.QUIZ_REVIEW, keys=[("quiz_review", i) for i in review_ids])
+    reviews = list(open_reviews.select_for_update().filter(pk__in=review_ids).order_by("pk"))
+    return subs, reviews
 
 
 def route_for_course(learner, course: Course) -> tuple[User | None, str]:

@@ -112,6 +112,10 @@ export function LessonPage() {
   // A lesson that isn't open yet shows why instead of its content, and mounts
   // nothing that could record progress.
   if (lock) {
+    // For a week not open yet: the server says whether they're caught up and which lesson
+    // is next (the same as the course page's banner); offered only if it's open now.
+    const next = lock.opensOn ? lessons.find((l) => l.node.id === progress.nextLessonId) : undefined
+    const nextOpen = next && !progress.lockOf(next.node.id) ? next : undefined
     return (
       <div className={styles.page}>
         <article className={styles.lesson}>
@@ -126,6 +130,8 @@ export function LessonPage() {
           <LockedLesson
             basePath={basePath}
             opensOn={lock.opensOn}
+            caughtUp={progress.caughtUp}
+            nextOpen={nextOpen ? { id: nextOpen.node.id, title: nextOpen.node.title } : null}
             blockedBy={
               lock.blockedBy != null
                 ? { id: lock.blockedBy, title: blocker?.node.title ?? lock.title ?? '' }

@@ -304,4 +304,5 @@ class TestRealWorker:
         services.retry_asset(MediaAsset.objects.get(pk=asset.pk))
         rig.enqueue(asset.pk)
         ready = rig.wait_for(asset.pk, "ready")
-        assert ready.attempts == 1 and ready.error == ""
+        # Retry keeps the attempt count (claim numbers stay unique) and raises the limit.
+        assert ready.attempts == failed.attempts + 1 and ready.error == ""

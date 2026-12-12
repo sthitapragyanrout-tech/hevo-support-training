@@ -20,6 +20,7 @@ from typing import Any
 from django.db import transaction
 from django.utils import timezone
 
+from apps import lockorder
 from apps.activities import quiz
 from apps.catalog.models import Activity
 
@@ -157,6 +158,7 @@ def publish(activity: Activity) -> dict[str, Any]:
     An attempt with written answers exists only once a mentor has marked it, so nothing
     half-marked can ever be published: those still waiting are left for a later publish."""
     with transaction.atomic():
+        lockorder.take(lockorder.ATTEMPT)
         rows = list(
             ActivityAttempt.objects.select_for_update()
             .filter(

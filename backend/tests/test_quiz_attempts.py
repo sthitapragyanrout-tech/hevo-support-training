@@ -398,9 +398,11 @@ class TestIsolationAndLoad:
         for _ in range(3):
             attempt(lc, course["quiz"], WRONG)
         with django_assert_max_num_queries(
-            15
+            20
         ):  # +1 enrollment, +1 switched-off modules, +1 written quizzes awaiting marks,
-            # +1 quizzes hidden until they open, +1 is there a weekly schedule
+            # +1 quizzes hidden until they open, +1 is there a weekly schedule,
+            # +3 the course's quizzes held shared while the page is read (list + savepoint pair),
+            # +1 the course's live sessions, +1 on Postgres (the FOR SHARE itself)
             assert (
                 lc.get(reverse("progress_api:course", args=[course["version"].id])).status_code
                 == 200

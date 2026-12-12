@@ -540,6 +540,9 @@ def quiz_rows(course_id: int | None = None) -> list[dict[str, Any]]:
         activity_id__in=ids, state=QuizReview.State.SUBMITTED
     ).values_list("activity_id", flat=True):
         waiting[root_of[activity_id]] += 1
+    from . import visibility
+
+    seen = visibility.of_roots(groups)
     rows = []
     for root, group in groups.items():
         a = _newest_first(group)[0]
@@ -561,6 +564,7 @@ def quiz_rows(course_id: int | None = None) -> list[dict[str, Any]]:
                 "in_progress": states[root]["started"],
                 "awaiting_review": waiting[root],
                 "average_best_score": sum(scores) / len(scores) if scores else None,
+                "visibility": seen[root].mode if root in seen else "shown",
             }
         )
     return rows
@@ -676,6 +680,7 @@ def quiz_detail(activity: Activity) -> dict[str, Any]:
         "lesson": _lesson_title(newest),
         "max_attempts": newest.max_attempts,
         "learners": rows,
+        "visibility": _visibility(newest),
         **(
             {
                 "release": release.readiness(held_copies[0]),
@@ -685,6 +690,12 @@ def quiz_detail(activity: Activity) -> dict[str, Any]:
             else {}
         ),
     }
+
+
+def _visibility(activity: Activity) -> dict[str, Any] | None:
+    from . import visibility
+
+    return visibility.describe(activity) if activity.activity_type == "mcq" else None
 
 
 INTEGRITY_COLUMNS = 5

@@ -29,14 +29,16 @@ from django.db import IntegrityError, transaction
 from django.db.models.functions import Lower
 from django.utils import timezone
 
+from apps import lockorder
 from apps.catalog.models import Course, CourseVersion
 from apps.manual_sim import assignments
 from apps.manual_sim.errors import SimError
 from apps.notifications import events
 
+from . import locks, rules
 from . import modules as modules_
 from .errors import Conflict, EnrollmentError, NotFound
-from .models import Enrollment, Program, ProgramCourse
+from .models import Enrollment, ModuleOverride, Program, ProgramCourse
 
 User = get_user_model()
 
@@ -113,11 +115,13 @@ def enroll(
     now = now or timezone.now()
     version = enrollable_version(course)
     _check_mentor(user, mentor)
-    off = modules_.excluded_ids(version, modules)
+    off = modules_.excluded_ids(version, modules) if modules is not None else None
     from apps.progress import weeks
 
     first_day = starts_on or weeks.local_date(now)
 
+    locks.course(course.pk)  # the lock order: the course, then its enrollments
+    lockorder.take(lockorder.ENROLLMENT)
     row = Enrollment.objects.select_for_update().filter(user=user, course=course).first()
     if row is None:
         try:
@@ -133,9 +137,13 @@ def enroll(
                     enrolled_by=by,
                     starts_on=first_day,
                 )
-                modules_.write_exclusions(row, off)
+                if off is not None:
+                    modules_.write_choice(row, off, by)
+                else:
+                    rules.refresh([row])
             outcome = ENROLLED
         except IntegrityError:  # someone enrolled them a moment ago: fine, it is the same fact
+            lockorder.take(lockorder.ENROLLMENT)
             row = Enrollment.objects.select_for_update().get(user=user, course=course)
             outcome = ALREADY
     elif row.state == Enrollment.State.WITHDRAWN:
@@ -150,14 +158,21 @@ def enroll(
         row.withdrawn_by = None
         row.withdrawn_reason = ""
         row.save()
-        # The old selection named modules of the old pin; start from what was asked for now.
-        modules_.write_exclusions(row, off)
+        # Start from what was asked for now: the old own settings go, unless kept below.
+        ModuleOverride.objects.filter(enrollment=row).delete()
+        weeks.freeze([row])
+        if off is not None:
+            modules_.write_choice(row, off, by)
+        else:
+            rules.refresh([row])
         outcome = REACTIVATED
     else:
         outcome = ALREADY
         if program is not None and row.program_id is None:
+            weeks.freeze([row])
             row.program = program
             row.save(update_fields=["program"])
+            rules.refresh([row])
 
     if outcome in (ENROLLED, REACTIVATED):
         events.enrolled(row, again=outcome == REACTIVATED)
@@ -169,6 +184,8 @@ def enroll(
 @transaction.atomic
 def withdraw(enrollment: Enrollment, reason: str, *, by=None, now=None) -> Enrollment:
     """Take the learner off the course. Their progress stays; the course stops appearing."""
+    locks.course(enrollment.course_id)
+    lockorder.take(lockorder.ENROLLMENT)
     row = Enrollment.objects.select_for_update().get(pk=enrollment.pk)
     if row.state == Enrollment.State.WITHDRAWN:
         raise Conflict("They are already withdrawn from this course.")
@@ -203,6 +220,8 @@ def set_group(enrollment: Enrollment, program: Program | None) -> Enrollment:
     """Put this enrollment in a group (a program), or take it out with None. Nothing about what
     the learner can open changes: the group is a label for reporting, so it must be a live
     program that contains this course."""
+    locks.course(enrollment.course_id)
+    lockorder.take(lockorder.ENROLLMENT)
     row = Enrollment.objects.select_for_update(of=("self",)).get(pk=enrollment.pk)
     if program is not None:
         if program.archived_at is not None:
@@ -211,14 +230,20 @@ def set_group(enrollment: Enrollment, program: Program | None) -> Enrollment:
             raise EnrollmentError(
                 f"{program.name} doesn’t include this course. Add the course to the group first."
             )
+    from apps.progress import weeks
+
+    weeks.freeze([row])  # a group change may switch modules off or on (see `rules`)
     row.program = program
     row.save(update_fields=["program"])
+    rules.refresh([row])
     return row
 
 
 @transaction.atomic
 def change_mentor(enrollment: Enrollment, mentor, *, by=None) -> Enrollment:
     """Set (or, with None, clear) the learner's mentor for this course."""
+    # Named, so a bulk change already holding this row (and more after it) may take it again.
+    lockorder.take(lockorder.ENROLLMENT, keys=[("enrollment", enrollment.pk)])
     row = Enrollment.objects.select_for_update().get(pk=enrollment.pk)
     if row.state != Enrollment.State.ACTIVE:
         raise Conflict("They are withdrawn from this course; re-enroll them first.")
@@ -252,7 +277,9 @@ def enroll_program(
     if program.archived_at is not None:
         raise Conflict("That group is archived.")
     out: list[CourseResult] = []
-    for course in program_courses(program):
+    targets = list(program_courses(program))
+    locks.courses_ahead(c.pk for c in targets)
+    for course in targets:
         try:
             _, outcome = enroll(
                 user,
@@ -463,6 +490,7 @@ def _judge(row, by_email, learner_ids, seen, targets, default_mentor, program) -
 def _apply_row(row: Row, targets, program, by, now, modules=None, starts_on=None) -> None:
     try:
         with transaction.atomic():
+            locks.courses(c.pk for c in targets)  # all of them first, in order
             for course in targets:
                 _, outcome = enroll(
                     row.user,
@@ -542,6 +570,10 @@ def save_program(
             raise NotFound("One of those courses doesn’t exist.")
         if any(c.archived_at is not None for c in found.values()):
             raise Conflict("An archived course can’t be in a group.")
+        # Courses gaining or losing this group queue up behind (and ahead of) changes to who
+        # may open what on them, which check a group's links (the lock order: courses first).
+        before = set(program.items.values_list("course_id", flat=True))
+        locks.courses(before ^ set(ids))
         program.items.all().delete()
         ProgramCourse.objects.bulk_create(
             ProgramCourse(program=program, course=found[cid], order=i, is_required=required)
@@ -577,8 +609,10 @@ def enroll_missing(program: Program, *, by=None, now=None) -> dict[str, int]:
         raise Conflict("That group is archived.")
     members = list(User.objects.filter(enrollments__program=program, is_active=True).distinct())
     added = skipped = 0
+    targets = list(program_courses(program))
+    locks.courses_ahead(c.pk for c in targets)
     for user in members:
-        for course in program_courses(program):
+        for course in targets:
             have = Enrollment.objects.filter(user=user, course=course).first()
             if have is not None:
                 continue  # already on it, or withdrawn on purpose

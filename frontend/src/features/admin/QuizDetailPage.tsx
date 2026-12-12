@@ -11,6 +11,7 @@ import { AdminPage } from './AdminPage'
 import { ExamActionDialog } from './ExamActionDialog'
 import { ExamControlDialog, type ExamControl } from './ExamControlDialog'
 import { ExamSchedulePanel } from './ExamSchedulePanel'
+import { QuizVisibilityPanel } from './QuizVisibilityPanel'
 import { examActions, examStatusText } from './examText'
 import { ReleasePanel } from './ReleasePanel'
 import { adminApi, type QuizLearnerRow } from './adminApi'
@@ -177,6 +178,16 @@ export function QuizDetailPage() {
         </Link>
       }
     >
+      {data.visibility && (
+        <QuizVisibilityPanel
+          key={`${data.visibility.mode}-${data.visibility.show_hours_before}`}
+          quizId={data.id}
+          visibility={data.visibility}
+          learners={data.learners}
+          canEdit={canManageExams}
+          onDone={() => reload()}
+        />
+      )}
       {data.schedule && data.release && (
         <ExamSchedulePanel
           quizId={data.id}

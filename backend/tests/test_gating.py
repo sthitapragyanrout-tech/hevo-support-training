@@ -8,7 +8,7 @@ from django.urls import reverse
 
 from apps.accounts.models import Role
 from apps.catalog import services as catalog
-from apps.catalog.models import Activity, CourseVersion
+from apps.catalog.models import Activity, ContentNode, CourseVersion
 from apps.progress.models import LessonCompletion
 
 pytestmark = pytest.mark.django_db
@@ -105,9 +105,11 @@ class TestWhatIsLocked:
     ):
         lc.get(reverse("progress_api:course", args=[world["version"].id]))  # enrolls (see conftest)
         with django_assert_max_num_queries(
-            15
+            20
         ):  # +1 enrollment, +1 switched-off modules, +1 written quizzes awaiting marks,
-            # +1 quizzes hidden until they open, +1 is there a weekly schedule
+            # +1 quizzes hidden until they open, +1 is there a weekly schedule,
+            # +3 the course's quizzes held shared while the page is read (list + savepoint pair),
+            # +1 the course's live sessions, +1 on Postgres (the FOR SHARE itself)
             assert (
                 lc.get(reverse("progress_api:course", args=[world["version"].id])).status_code
                 == 200
@@ -140,9 +142,16 @@ class TestRefusingOutOfOrder:
         assert post(lc, "activity-complete", world["r1"].id).status_code == 200
 
     def test_a_section_of_a_locked_lesson_is_locked_too(self, lc, world):
-        section = catalog.add_node(world["four"], title="Section")
+        # The version is published, so Studio can't add to it; the guard reads structure, so
+        # the section is made directly.
+        section = ContentNode.objects.create(
+            course_version=world["four"].course_version,
+            parent=world["four"],
+            kind=ContentNode.Kind.SUBTOPIC,
+            title="Section",
+            slug="section",
+        )
         Activity.objects.filter(pk=world["r4"].pk).update(content_node=section)
-        # (the draft is published, but the guard reads structure, not state)
         response = post(lc, "activity-complete", world["r4"].id)
         assert response.status_code == 409
 

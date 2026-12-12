@@ -18,6 +18,7 @@ from typing import Any
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from apps import lockorder
 from apps.enrollment import access
 from apps.enrollment.models import Enrollment
 
@@ -73,6 +74,7 @@ def _whole(value: Any, name: str, low: int, high: int) -> int:
 def set_policy(course, data: dict[str, Any], *, by=None) -> tuple[CertificatePolicy, dict]:
     """Change the policy; returns (policy, {field: [before, after]} for what changed). Everyone on
     the course is checked again once this commits (someone may now qualify)."""
+    lockorder.take(lockorder.CERT_POLICY)
     policy = CertificatePolicy.objects.select_for_update().filter(course=course).first()
     if policy is None:
         policy = CertificatePolicy(course=course)
@@ -105,6 +107,11 @@ def set_policy(course, data: dict[str, Any], *, by=None) -> tuple[CertificatePol
 
 
 def _live(user_id: int, course_id: int) -> Certificate | None:
+    from apps.progress import batch
+
+    many = batch.current()
+    if many is not None and "certificate" in many.rows:
+        return many.get("certificate", (user_id, course_id), None)
     return Certificate.objects.filter(
         user_id=user_id, course_id=course_id, revoked_at__isnull=True
     ).first()
@@ -124,8 +131,14 @@ def certificate_info(cert: Certificate | None) -> dict[str, Any] | None:
 def standing(user, enrollment: Enrollment, course: dict[str, Any]) -> dict[str, Any]:
     """Where this learner stands against the course's certificate, from the internal course
     summary. `parts` carries per-kind averages (mentor scores among them): staff only."""
+    from apps.progress import batch
+
     cert = _live(user.pk, enrollment.course_id)
-    policy = CertificatePolicy.objects.filter(course_id=enrollment.course_id).first()
+    policy = batch.shared(
+        "certificate_policy",
+        enrollment.course_id,
+        lambda: CertificatePolicy.objects.filter(course_id=enrollment.course_id).first(),
+    )
     if policy is None or not policy.enabled:
         return {"enabled": False, "certificate": certificate_info(cert)}
     result = scoring.course_score(course, policy.weights)
@@ -159,6 +172,7 @@ def evaluate(enrollment: Enrollment) -> Certificate | None:
     from apps.progress import summary
 
     with transaction.atomic():
+        lockorder.take(lockorder.ENROLLMENT)
         row = (
             Enrollment.objects.select_for_update(of=("self",))
             .select_related("user", "course", "version__root_node")
@@ -240,6 +254,7 @@ def evaluate_course(course_id: int) -> int:
 
 @transaction.atomic
 def revoke(cert: Certificate, reason: str, *, by=None) -> Certificate:
+    lockorder.take(lockorder.CERTIFICATE)
     row = Certificate.objects.select_for_update().get(pk=cert.pk)
     if row.revoked_at is not None:
         raise Conflict("This certificate is already revoked.")
@@ -257,6 +272,7 @@ def revoke(cert: Certificate, reason: str, *, by=None) -> Certificate:
 
 @transaction.atomic
 def restore(cert: Certificate) -> Certificate:
+    lockorder.take(lockorder.CERTIFICATE)
     row = Certificate.objects.select_for_update().get(pk=cert.pk)
     if row.revoked_at is None:
         raise Conflict("This certificate isn’t revoked.")

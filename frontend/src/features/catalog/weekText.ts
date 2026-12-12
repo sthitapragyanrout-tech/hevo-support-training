@@ -6,11 +6,13 @@ type Week = WeekPlan['weeks'][number]
 /** "Week 1 · 8–12 Dec", "Week 2 · 15–19 Dec · This week", "Week 3 · Opens Mon 22 Dec". A week
  * kept open after their start date moved later isn't called "this week" before its dates. */
 export function weekHeading(week: Week, plan: WeekPlan, today: string = todayIso()): string {
-  if (!week.open) return `Week ${week.number} · Opens ${formatDay(week.opens_on)}`
+  // A week kept only for live sessions says so: "Week 3 · Live sessions · 15–19 Dec".
+  const name = week.sessions_only ? `Week ${week.number} · Live sessions` : `Week ${week.number}`
+  if (!week.open) return `${name} · Opens ${formatDay(week.opens_on)}`
   const range = formatRange(week.opens_on, week.ends_on)
   return week.number === plan.current && week.opens_on <= today
-    ? `Week ${week.number} · ${range} · This week`
-    : `Week ${week.number} · ${range}`
+    ? `${name} · ${range} · This week`
+    : `${name} · ${range}`
 }
 
 /** The first of their weeks still to open, if any. */

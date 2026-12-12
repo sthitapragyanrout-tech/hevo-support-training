@@ -129,6 +129,11 @@ class CourseVersion(models.Model):
                 f"A {self.get_state_display().lower()} version can't be published."
             )
         with transaction.atomic():
+            # The course lock every structure writer takes: an insert or a reorder in this
+            # version either finishes first or sees it published and is refused.
+            from .services import lock_course
+
+            lock_course(self.course_id)
             CourseVersion.objects.filter(course=self.course, state=self.State.PUBLISHED).exclude(
                 pk=self.pk
             ).update(state=self.State.ARCHIVED)

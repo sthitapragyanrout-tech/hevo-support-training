@@ -244,7 +244,6 @@ class TestTheAdminSide:
         "chosen,problem",
         [
             ((2, 2, 3), "Week 1"),
-            ((1, 3, 3), "no modules"),
             ((1, 2, 1), "earlier week"),
             ((1, 2, 99), "from 1 to"),
         ],
@@ -256,6 +255,15 @@ class TestTheAdminSide:
             self.url(course), data=json.dumps(body), content_type="application/json"
         )
         assert response.status_code == 400 and problem in response.json()["detail"]
+
+    def test_a_week_may_be_left_without_modules(self, course):
+        # For a live session, say: a learner with nothing in it skips it (see TestLiveSessions).
+        m = course["modules"]
+        body = {"weeks": {str(mod.pk): w for mod, w in zip(m, (1, 3, 3), strict=True)}}
+        response = client_for(course["admin"]).put(
+            self.url(course), data=json.dumps(body), content_type="application/json"
+        )
+        assert response.status_code == 200, response.content
 
     def test_a_module_missing_a_week_is_refused(self, course):
         body = {"weeks": {str(course["modules"][0].pk): 1}}

@@ -7,5 +7,6 @@ class AccountsConfig(AppConfig):
     label = "accounts"
 
     def ready(self) -> None:
-        # Connects the sign-in receiver (see apps.accounts.signin).
-        from . import signin  # noqa: F401
+        # The sign-in receiver (see apps.accounts.signin), and the receivers that empty the
+        # per-request permission cache when roles change (see apps.accounts.rbac).
+        from . import signals, signin  # noqa: F401

@@ -1,25 +1,27 @@
 """
-Quizzes hidden from learners until they open: a surprise test.
+Quizzes learners can't see, or can see but not touch (`QuizVisibility`, see `progress.visibility`).
 
-An admin ticks "Hide from learners until it opens" on a scheduled quiz's results page
-(`QuizSchedule.hidden_until_open`, see `progress.schedules`). Until it is shown (its opening time,
-or `show_hours_before` hours earlier; never, while it has no opening time) a learner gets no sign
-of it: it is left out of their course, their progress and every count, and asking for it directly
-answers "not found". A lesson holding nothing but hidden quizzes is hidden with them, so its title
-doesn't give the test away either.
+* **Hidden**: a surprise test before it is shown (`until_open`), or a quiz an admin hid
+  (`manual`) from a learner who never attempted it. The learner gets no sign of it: it is left
+  out of their course, their progress and every count, and asking for it directly answers "not
+  found". A lesson holding nothing but hidden quizzes is hidden with them, so its title doesn't
+  give the test away either.
+* **Locked**: a quiz an admin hid (`manual`) from a learner who has attempted it. It looks as it
+  did, with their results, but no attempt can be started, carried on with, saved, submitted or
+  reset until it is shown again.
 
 It still counts. A hidden required quiz is part of the course: it holds up the lessons after it
-in a course that goes in order (they say only that they open after the work before them), and the
-course isn't complete without it.
+in a course that goes in order, and the course isn't complete without it (unless they had
+already completed it before it was hidden: completion is never taken away).
 
-Only learners are affected: someone not enrolled on the version (an author, an admin, a mentor
-looking at the course) sees everything. A learner who has started the quiz, or whom an admin let
-in early, sees it from then on, even if the time is moved later.
+Only learners actively enrolled on the version are affected: anyone else (an author, an admin, a
+mentor looking at the course) sees everything.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 from django.utils import timezone
 
@@ -27,8 +29,8 @@ from apps.activities import quiz
 from apps.catalog.models import Activity, ContentNode, CourseVersion
 from apps.enrollment.models import Enrollment
 
-from . import schedules
-from .models import ActivityAttempt, ActivityProgress
+from . import schedules, visibility
+from .models import QuizVisibility
 
 #: Neutral wording for something that opens after a hidden quiz: never its name.
 LATER = "the work before it"
@@ -38,9 +40,11 @@ LATER = "the work before it"
 class Hidden:
     activities: frozenset[int] = field(default_factory=frozenset)
     lessons: frozenset[int] = field(default_factory=frozenset)
+    # Seen but not to be touched: a quiz hidden by an admin that this learner has attempted.
+    locked: frozenset[int] = field(default_factory=frozenset)
 
     def __bool__(self) -> bool:
-        return bool(self.activities)
+        return bool(self.activities or self.locked)
 
 
 NOTHING = Hidden()
@@ -55,48 +59,81 @@ def _lesson_id(kind: str, node_id: int, parent_id: int | None) -> int | None:
 
 
 def for_learner(user, version: CourseVersion, now=None) -> Hidden:
-    """What `user` can't see in `version` right now."""
+    """What `user` can't see, or can't touch, in `version` right now."""
     if getattr(user, "pk", None) is None:
         return NOTHING
-    quizzes = {
-        pk: config
-        for pk, config in Activity.objects.filter(
-            content_node__course_version=version, activity_type="mcq"
-        ).values_list("pk", "config")
-        if quiz.is_scheduled(config)
-    }
-    if not quizzes:
+    from . import batch
+
+    configs, ruled = batch.shared("concealed_rules", version.pk, lambda: _rules(version))
+    if not ruled:
         return NOTHING
-    now = now or timezone.now()
-    found = schedules.overrides(quizzes)
-    candidates = {a for a, s in found.items() if schedules.hidden_now(s, now)}
-    if not candidates:
-        return NOTHING
-    if not Enrollment.objects.filter(
+    many = batch.current()
+    if many is not None and many.enrollment(user.pk, version.pk) is not None:
+        pass  # in a batch, everyone is actively enrolled on the version they are read on
+    elif not Enrollment.objects.filter(
         user=user, version=version, state=Enrollment.State.ACTIVE
     ).exists():
         return NOTHING
-    # Started it, been let in early, or already has a try on record: it is theirs to see.
-    seen = set(
-        ActivityProgress.objects.filter(user=user, activity_id__in=candidates).values_list(
-            "activity_id", flat=True
-        )
-    ) | set(
-        ActivityAttempt.objects.filter(user=user, activity_id__in=candidates).values_list(
-            "activity_id", flat=True
-        )
+    now = now or timezone.now()
+    with batch.fallback("quiz_visibility"):
+        level = visibility.engagement(user, ruled)
+    effective = batch.shared(
+        "effective_configs",
+        frozenset(ruled),
+        lambda: schedules.effective_configs({a: configs[a] for a in ruled}),
     )
-    from apps.manual_sim.models import QuizReview
-
-    seen |= set(
-        QuizReview.objects.filter(user=user, activity_id__in=candidates).values_list(
-            "activity_id", flat=True
-        )
-    )
-    hidden = frozenset(candidates - seen)
-    if not hidden:
+    hidden: set[int] = set()
+    locked: set[int] = set()
+    for a, found in ruled.items():
+        if found.mode == visibility.Mode.MANUAL:
+            (locked if level[a] >= visibility.ATTEMPTED else hidden).add(a)
+            continue
+        # Until it opens: by the opening time as it stands now; with none, until one is set.
+        if level[a] >= visibility.OPENED:
+            continue
+        opening = quiz.schedule(effective[a]).opens_at
+        if opening is None or now < opening - timedelta(hours=found.show_hours_before):
+            hidden.add(a)
+    if not hidden and not locked:
         return NOTHING
-    # A lesson goes too when everything in it is hidden.
+    whole = frozenset(hidden)
+    return Hidden(
+        activities=whole,
+        lessons=batch.shared(
+            "whole_lessons", (version.pk, whole), lambda: _whole_lessons(version, whole)
+        ),
+        locked=frozenset(locked),
+    )
+
+
+def _rules(version: CourseVersion) -> tuple[dict, dict]:
+    """(the version's quiz configs, {quiz: its visibility rule} for the quizzes with one other
+    than shown): the same for every learner on the version."""
+    # One query settles most pages: no quiz of this course is hidden in any way. (A quiz's
+    # first copy is in the same course, in its first version.)
+    rows_here = {
+        v.quiz_id: v
+        for v in QuizVisibility.objects.filter(
+            quiz__content_node__course_version__course_id=version.course_id
+        ).exclude(mode=QuizVisibility.Mode.SHOWN)
+    }
+    if not rows_here:
+        return {}, {}
+    configs = dict(
+        Activity.objects.filter(
+            content_node__course_version=version, activity_type="mcq"
+        ).values_list("pk", "config")
+    )
+    if not configs:
+        return {}, {}
+    root_of = schedules.roots(configs)
+    return configs, {a: rows_here[root] for a, root in root_of.items() if root in rows_here}
+
+
+def _whole_lessons(version: CourseVersion, hidden: frozenset[int]) -> frozenset[int]:
+    """Lessons everything in which is hidden."""
+    if not hidden:
+        return frozenset()
     places = {
         pk: _lesson_id(kind, node_id, parent_id)
         for pk, kind, node_id, parent_id in Activity.objects.filter(pk__in=hidden).values_list(
@@ -111,7 +148,4 @@ def for_learner(user, version: CourseVersion, now=None) -> Hidden:
         lesson = _lesson_id(kind, node_id, parent_id)
         if lesson in in_lessons:
             in_lessons[lesson].add(pk)
-    return Hidden(
-        activities=hidden,
-        lessons=frozenset(lesson for lesson, items in in_lessons.items() if items <= hidden),
-    )
+    return frozenset(lesson for lesson, items in in_lessons.items() if items <= hidden)

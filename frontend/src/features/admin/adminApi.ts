@@ -262,6 +262,22 @@ export interface QuizRow {
   /** Attempts whose written answers are waiting to be marked. */
   awaiting_review: number
   average_best_score: number | null
+  /** Who sees it (quizzes only; see `QuizVisibility`). */
+  visibility?: QuizVisibilityMode
+}
+
+/** Who sees a quiz: everyone; nobody until it opens (a surprise test); or nobody until an admin
+ * shows it again. */
+export type QuizVisibilityMode = 'shown' | 'until_open' | 'manual'
+
+export interface QuizVisibility {
+  mode: QuizVisibilityMode
+  /** Until it opens: shown this many hours before (0: when it opens). */
+  show_hours_before: number
+  /** Until it opens: when it is shown; null with no opening time yet. */
+  shown_from: string | null
+  /** Whether the quiz has an opening time now (needed to hide it until it opens). */
+  has_opening_time: boolean
 }
 
 export interface QuizLearnerRow {
@@ -322,8 +338,6 @@ export interface QuizExamScheduleInput {
   opens_at: string | null
   closes_at: string | null
   time_limit_minutes: number | null
-  hidden_until_open?: boolean
-  show_hours_before?: number
 }
 
 export interface QuizDetail {
@@ -340,6 +354,8 @@ export interface QuizDetail {
   release?: QuizRelease
   /** Scheduled quizzes only. */
   schedule?: QuizExamSchedule
+  /** Quizzes (not other scored activities). */
+  visibility?: QuizVisibility | null
 }
 
 export interface AuditEntry {
@@ -903,10 +919,133 @@ export interface EnrollOptions {
   mentors: Person[]
 }
 
+/** Someone in a change preview. */
+export interface ImpactPerson {
+  enrollment_id: number
+  name: string
+  email: string
+  modules: string[]
+}
+
+/** What an intern did in the modules they would lose (kept, just not counted). */
+export interface ImpactWork {
+  lessons_done: number
+  lessons_total: number
+  quiz_attempts: number
+  tickets_finished: number
+  videos_watched: number
+}
+
+/** A change to who gets which modules, shown before it is made. Confirm with `impact_token`;
+ * a 409 carries a fresh preview when something changed meanwhile. */
+export interface ImpactPreview {
+  impact_token: string
+  losing?: (ImpactPerson & { work: ImpactWork | null })[]
+  gaining?: ImpactPerson[]
+  /** Keep the module until their open practice ticket ends. */
+  held?: (ImpactPerson & { tickets: string[] })[]
+  /** A group change: how many keep their own setting. */
+  keep_own_setting?: number
+  changed_modules?: string[]
+  /** One intern's own settings: each module that changes. */
+  modules?: {
+    id: number
+    title: string
+    group_says: 'on' | 'off'
+    own_before: 'on' | 'off' | null
+    own_after: 'on' | 'off' | null
+    before: ModuleState
+    after: ModuleState
+  }[]
+  work_lost?: ImpactWork | null
+  /** An intern's group change. */
+  from?: string | null
+  to?: string | null
+  own_settings?: { title: string; own: 'on' | 'off'; matches_new_group: boolean }[]
+  sessions?: {
+    gaining: { id: number; title: string }[]
+    losing: { id: number; title: string }[]
+    kept_off: { id: number; title: string }[]
+  }
+}
+
+/** Module access for several people on one course: per module, how they stand now. */
+export interface BulkModuleStates {
+  course: { id: number; title: string }
+  people: number
+  withdrawn: number
+  modules: {
+    id: number
+    title: string
+    status: 'enabled' | 'disabled' | 'mixed' | 'missing'
+    on: number
+    off: number
+    held: number
+    missing: number
+    own_on: number
+    own_off: number
+    missing_in: { version: number; people: number }[]
+    group_off: { group: string; people: number }[]
+  }[]
+}
+
+/** What enabling or disabling modules for several people would do. Confirm with the token. */
+export interface BulkModulesPreview {
+  impact_token: string
+  modules: ({
+    id: number
+    title: string
+    already: number
+    held: number
+    /** Had the opposite own setting; it is replaced. */
+    replacing_own: number
+    /** Already had this own setting. */
+    keeping_own: number
+  } & (
+    | { action: 'on'; gaining: number }
+    | {
+        action: 'off'
+        losing: number
+        with_work: (Omit<ImpactPerson, 'modules'> & { work: ImpactWork })[]
+      }
+  ))[]
+  /** Per person, each module that changes for them (own setting before → after). */
+  people: (Omit<ImpactPerson, 'modules'> & {
+    modules: NonNullable<ImpactPreview['modules']>
+  })[]
+  /** People with a practice ticket open in a module being switched off: nothing can be saved. */
+  blocked: ImpactPerson[]
+}
+
+/** on; off; or held: off for their group, kept until their open practice ticket ends. */
+export type ModuleState = 'on' | 'off' | 'held'
+
+/** A course's modules and its groups' settings (the group × module grid). */
+export interface CourseGroupModules {
+  modules: { id: number; title: string }[]
+  groups: {
+    id: number
+    name: string
+    /** False: the group no longer includes the course; its settings are kept. */
+    linked: boolean
+    off_module_ids: number[]
+    people: number
+  }[]
+}
+
 /** One learner's modules on one course: what the course has and what is on for them. */
 export interface EnrollmentModules {
+  group?: string | null
   active: boolean
-  modules: { id: number; title: string; enabled: boolean }[]
+  modules: {
+    id: number
+    title: string
+    enabled: boolean
+    group_says?: 'on' | 'off'
+    /** Their own setting; null: they follow the group. */
+    own?: 'on' | 'off' | null
+    state?: ModuleState
+  }[]
 }
 
 export interface PickPerson extends Person {
@@ -1095,6 +1234,15 @@ export const adminApi = {
       admin(`results/quizzes/${id}/schedule/`),
       send('PUT', body),
     ),
+  /** Who sees the quiz: every version, at once; hiding it pauses attempts in progress. */
+  setQuizVisibility: (
+    id: number | string,
+    body: { mode: QuizVisibilityMode; show_hours_before?: number },
+  ) =>
+    request<{ visibility: QuizVisibility; schedule: QuizExamSchedule | null }>(
+      admin(`results/quizzes/${id}/visibility/`),
+      send('PUT', body),
+    ),
   /** Go back to the course's own times. */
   clearQuizSchedule: (id: number | string) =>
     request<{ schedule: QuizExamSchedule }>(admin(`results/quizzes/${id}/schedule/`), {
@@ -1237,12 +1385,23 @@ export const adminApi = {
       admin(`enrollments/${id}/mentor/`),
       send('POST', { mentor_id: mentorId }),
     ),
+  /** One mentor (or the shared pool) for several enrollments, all or nothing. */
+  setMentors: (ids: number[], mentorId: number | null) =>
+    request<{ enrollments: EnrollmentRow[] }>(
+      admin('enrollments/bulk/mentor/'),
+      send('POST', { enrollment_ids: ids, mentor_id: mentorId }),
+    ),
   setStartDate: (id: number, startsOn: string) =>
     request<{ enrollments: EnrollmentRow[] }>(
       admin(`enrollments/${id}/start-date/`),
       send('POST', { starts_on: startsOn }),
     ),
-  setStartDates: (body: { starts_on: string; course_id?: number; program_id?: number }) =>
+  setStartDates: (body: {
+    starts_on: string
+    course_id?: number
+    program_id?: number
+    enrollment_ids?: number[]
+  }) =>
     request<{ enrollments: EnrollmentRow[] }>(
       admin('enrollments/start-date/'),
       send('POST', body),
@@ -1251,6 +1410,39 @@ export const adminApi = {
     request<EnrollmentRow>(
       admin(`enrollments/${id}/group/`),
       send('POST', { program_id: programId }),
+    ),
+  /** Move them to another group: without a token, the preview. */
+  changeGroup: (id: number, programId: number | null, token?: string) =>
+    request<{ preview: ImpactPreview; saved?: boolean }>(
+      admin(`enrollments/${id}/group/`),
+      send('PUT', { program_id: programId, impact_token: token }),
+    ),
+  bulkModuleStates: (ids: number[]) =>
+    request<BulkModuleStates>(admin('enrollments/bulk/modules/', { ids: ids.join(',') })),
+  /** Always on / Always off for several people at once: without a token, the preview. */
+  setBulkModules: (ids: number[], changes: Record<number, 'on' | 'off'>, token?: string) =>
+    request<{ preview?: BulkModulesPreview; saved?: boolean; changed?: number }>(
+      admin('enrollments/bulk/modules/'),
+      send('POST', { enrollment_ids: ids, changes, impact_token: token }),
+    ),
+  /** Their own module settings, exactly (a module left out follows the group). */
+  setOwnModules: (id: number, overrides: Record<number, 'on' | 'off'>, token?: string) =>
+    request<{ preview?: ImpactPreview; saved?: boolean }>(
+      admin(`enrollments/${id}/modules/`),
+      send('PUT', { overrides, impact_token: token }),
+    ),
+  courseGroupModules: (courseId: number | string) =>
+    request<CourseGroupModules>(admin(`courses/${courseId}/groups/modules/`)),
+  /** Exactly the modules off for a group on a course: without a token, the preview. */
+  setGroupModules: (
+    courseId: number | string,
+    programId: number,
+    offModuleIds: number[],
+    token?: string,
+  ) =>
+    request<{ preview: ImpactPreview; saved?: boolean }>(
+      admin(`courses/${courseId}/groups/${programId}/modules/`),
+      send('PUT', { off_module_ids: offModuleIds, impact_token: token }),
     ),
   enrollmentModules: (id: number) =>
     request<EnrollmentModules>(admin(`enrollments/${id}/modules/`)),

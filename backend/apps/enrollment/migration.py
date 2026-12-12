@@ -43,6 +43,7 @@ from typing import Any
 from django.db import transaction
 from django.utils import timezone
 
+from apps import lockorder
 from apps.bot_sim.models import SimSession
 from apps.catalog.models import Activity, ContentNode, CourseVersion
 from apps.manual_sim.models import QuizReview, SimCase
@@ -55,6 +56,7 @@ from apps.progress.models import (
     VideoWatch,
 )
 
+from . import locks
 from . import modules as modules_
 from .errors import Conflict, EnrollmentError
 from .models import Enrollment, VersionMove
@@ -209,6 +211,7 @@ def _execute(
 
     # Lock what a rating or a hand-in could be changing: cases first (the same order those use),
     # then the learner's progress rows.
+    lockorder.take(lockorder.SIM_CASE)
     list(
         SimCase.objects.select_for_update().filter(
             user=user, activity__content_node__course_version=source
@@ -216,11 +219,13 @@ def _execute(
     )
     # Written quiz answers awaiting marks are locked the way a rating locks them: before the
     # learner's progress rows.
+    lockorder.take(lockorder.QUIZ_REVIEW)
     list(
         QuizReview.objects.select_for_update().filter(
             user=user, activity__content_node__course_version=source
         )
     )
+    lockorder.take(lockorder.PROGRESS)
     list(
         ActivityProgress.objects.select_for_update().filter(
             user=user, activity__content_node__course_version=source
@@ -389,7 +394,7 @@ def _execute(
         weeks.freeze([enrollment])  # weeks already open for them stay open
         enrollment.version = target
         enrollment.save(update_fields=["version"])
-        modules_.write_exclusions(enrollment, off_target)
+        modules_.write_choice(enrollment, off_target, by)
         VersionMove.objects.create(
             enrollment=enrollment,
             from_version=source,
@@ -562,6 +567,8 @@ def preview(
         }
     try:
         with transaction.atomic():
+            locks.course(enrollment.course_id)
+            lockorder.take(lockorder.ENROLLMENT)
             locked = Enrollment.objects.select_for_update().get(pk=enrollment.pk)
             result = _execute(
                 locked,
@@ -595,8 +602,10 @@ def apply(
 ) -> dict[str, Any]:
     """Move the learner. `to_version_id` is the version the trainer was shown; if a newer one has
     been published since, nothing happens and they are asked to look again."""
-    # Lock the enrollment row only: locking the joined user/course rows as well would deadlock
-    # against a rating being written for the same learner.
+    # The course first (the lock order), then the enrollment row only: locking the joined
+    # user/course rows along with it would deadlock against a rating for the same learner.
+    locks.course(enrollment.course_id)
+    lockorder.take(lockorder.ENROLLMENT)
     locked = (
         Enrollment.objects.select_for_update(of=("self",))
         .select_related("version", "course", "user")

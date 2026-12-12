@@ -388,6 +388,49 @@ class QuizScheduleView(ConsoleView):
         return self._done(request, activity, changes)
 
 
+class QuizVisibilityView(ConsoleView):
+    """Who sees a quiz (PUT {mode, show_hours_before}): shown; hidden until it opens; or hidden
+    until an admin shows it, which pauses attempts in progress (they carry on when it is
+    shown). Applies to every version at once. Always audited."""
+
+    required_action = MANAGE_EXAMS
+
+    def put(self, request: Request, activity_id: int) -> Response:
+        from apps.progress import visibility
+
+        activity = get_object_or_404(
+            Activity.objects.select_related("content_node__course_version"),
+            pk=activity_id,
+            activity_type="mcq",
+        )
+        try:
+            changes = visibility.set_mode(activity, request.data, request.user)
+        except visibility.Problem as exc:
+            raise ConsoleError(exc.message) from exc
+        audit.record(
+            request,
+            "quiz.visibility",
+            target_type="activity",
+            target_id=activity.pk,
+            target_label=activity.title,
+            changes=changes,
+        )
+        return Response(
+            {
+                "visibility": visibility.describe(activity),
+                "schedule": schedules.describe(activity)
+                if activity_is_scheduled(activity)
+                else None,
+            }
+        )
+
+
+def activity_is_scheduled(activity: Activity) -> bool:
+    from apps.activities import quiz
+
+    return quiz.is_scheduled(activity.config)
+
+
 class _Echo:
     def write(self, value):
         return value

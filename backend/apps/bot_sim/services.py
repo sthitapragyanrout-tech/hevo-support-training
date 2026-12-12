@@ -31,6 +31,7 @@ from django.db.models import F, Q
 from django.db.models.functions import Greatest
 from django.utils import timezone
 
+from apps import lockorder
 from apps.activities import bot_sim as cfg
 from apps.catalog.models import Activity
 from apps.progress import services as progress
@@ -98,6 +99,7 @@ def _scenario(session: SimSession) -> EngineScenario:
 def _owned(user, session_id: int, *, lock: bool = False) -> SimSession:
     qs = SimSession.objects.select_related("activity")
     if lock:
+        lockorder.take(lockorder.TICKET_SESSION)
         qs = qs.select_for_update(of=("self",))
     session = qs.filter(pk=session_id, user=user).first()
     if session is None:
@@ -174,6 +176,7 @@ def start(user, activity_id: int, *, now=None) -> SimSession:
             existing = _live_session(user, activity)
             if existing is not None:
                 return existing
+            _check_module_under_lock(user, activity)
             progress.lock_attempts(user, activity)  # passed / out of tries → 409
             today = now.replace(hour=0, minute=0, second=0, microsecond=0)
             started_today = (
@@ -193,6 +196,34 @@ def start(user, activity_id: int, *, now=None) -> SimSession:
         if existing is None:
             raise
         return existing
+
+
+def _check_module_under_lock(user, activity: Activity) -> None:
+    """Before a new ticket: lock the intern's enrollment and look at their module again. A
+    group change locks the same row before it works out who is affected, so either it sees this
+    ticket (and keeps the module for them until it ends) or this sees the module off and stops.
+    A module kept only because of another open ticket takes no new one."""
+    from apps.enrollment import access, locks, rules
+    from apps.enrollment.models import Enrollment
+    from apps.progress import weeks
+
+    version = activity.content_node.course_version
+    ids = list(
+        Enrollment.objects.filter(
+            user=user, version=version, state=Enrollment.State.ACTIVE
+        ).values_list("pk", flat=True)
+    )
+    if not ids:
+        return  # an author trying a published course (`access.can_use`)
+    rows = locks.enrollments(ids)
+    if access.is_node_disabled(user, activity.content_node):
+        raise NotFound("That activity isn’t available.")
+    if rules.is_node_held(user, activity.content_node):
+        raise Conflict(
+            "This module is no longer part of your group’s course. You can finish the "
+            "practice ticket you have open in it, but not start a new one."
+        )
+    weeks.freeze(rows)
 
 
 def start_preview(user, activity_id: int, *, now=None) -> SimSession:
@@ -557,6 +588,7 @@ def _flag_if_widely_skipped(scenario_id: int, reason: str) -> None:
     """Several different learners skipping a question the same way means it isn't working:
     send it back to a trainer, with the reason, rather than keep serving it."""
     with transaction.atomic():
+        lockorder.take(lockorder.TICKETS)
         scenario = Scenario.objects.select_for_update().filter(pk=scenario_id).first()
         if scenario is None or scenario.status != Scenario.Status.APPROVED:
             return
@@ -588,15 +620,26 @@ def _flag_if_widely_skipped(scenario_id: int, reason: str) -> None:
 
 def abandon(session_id: int, reason: str, *, now=None) -> None:
     with transaction.atomic():
+        lockorder.take(lockorder.TICKET_SESSION)
         session = SimSession.objects.select_for_update(of=("self",)).filter(pk=session_id).first()
         if session is not None and session.state in STATES_LIVE:
             _abandon_locked(session, reason, now or _now())
 
 
 def _abandon_locked(session: SimSession, reason: str, now) -> None:
-    SimSession.objects.filter(pk=session.pk, state__in=STATES_LIVE).update(
+    ended = SimSession.objects.filter(pk=session.pk, state__in=STATES_LIVE).update(
         state=SimSession.State.ABANDONED, abandon_reason=reason[:80], finished_at=now
     )
+    if ended and not session.preview:
+        _left_live(session.user_id)
+
+
+def _left_live(user_id: int) -> None:
+    """A ticket stopped being live. A module the intern's group switched off while it was open
+    was kept for them until now (`enrollment.rules`): settle that once this commits."""
+    from apps.enrollment import rules
+
+    transaction.on_commit(lambda: rules.after_ticket(user_id), robust=True)
 
 
 def _maybe_finalize(session_id: int) -> None:
@@ -734,6 +777,7 @@ def _finalize_claimed(session: SimSession, inner: LLMClient | None, now) -> str:
 def _commit_result(session: SimSession, result: dict, now) -> str:
     try:
         with transaction.atomic():
+            lockorder.take(lockorder.TICKET_SESSION)
             locked = SimSession.objects.select_for_update(of=("self",)).get(pk=session.pk)
             if locked.state != SimSession.State.FINISHING:
                 return "skipped"
@@ -778,6 +822,7 @@ def _commit_result(session: SimSession, result: dict, now) -> str:
             locked.state = SimSession.State.FINISHED
             locked.finished_at = now
             locked.save(update_fields=["attempt", "result", "state", "finished_at"])
+            _left_live(locked.user_id)
             return "finished"
     except progress.AttemptNotAllowed:
         # The tries were used up or the activity passed while this was running
@@ -853,6 +898,7 @@ def recover(*, now=None) -> dict[str, int]:
         "pk", flat=True
     ):
         with transaction.atomic():
+            lockorder.take(lockorder.TICKET_SESSION)
             session = SimSession.objects.select_for_update(of=("self",)).get(pk=pk)
             before = session.state, session.turns.count()
             _apply_idle(session, now)
@@ -864,7 +910,10 @@ def recover(*, now=None) -> dict[str, int]:
         preview=True, state__in=STATES_LIVE, started_at__lt=now - MAX_PREVIEW_AGE
     ).update(state=SimSession.State.ABANDONED, abandon_reason="preview_expired", finished_at=now)
 
+    from apps.enrollment import rules
+
     from . import importing
 
     counts["imports"] = importing.recover(now=now)
+    counts["module_access"] = rules.settle_drifted()
     return counts

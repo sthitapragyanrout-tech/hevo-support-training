@@ -83,21 +83,38 @@ def course(make_role_user):
     }
 
 
+def show_as(world, mode, hours=0):
+    return client_for(world["admin"]).put(
+        reverse("console_api:quiz-visibility", args=[world["quiz"].pk]),
+        data=json.dumps({"mode": mode, "show_hours_before": hours}),
+        content_type="application/json",
+    )
+
+
 def hide(world, *, opens=..., closes=..., hours=0, hidden=True):
+    """Hide the quiz until it opens (or show it, with `hidden=False`), then set its times. The
+    visibility answer is returned when it refuses; otherwise the schedule's."""
     now = world["now"]
+    mode = "until_open" if hidden else "shown"
+    seen = show_as(world, mode, hours)
+    if seen.status_code != 200 and "no opening time" not in seen.json()["detail"]:
+        return seen
     body = {
         "opens_at": (now + 3 * HOUR if opens is ... else opens),
         "closes_at": (now + 5 * HOUR if closes is ... else closes),
         "time_limit_minutes": 30,
-        "hidden_until_open": hidden,
-        "show_hours_before": hours,
     }
     body = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in body.items()}
-    return client_for(world["admin"]).put(
+    timed = client_for(world["admin"]).put(
         reverse("console_api:quiz-schedule", args=[world["quiz"].pk]),
         data=json.dumps(body),
         content_type="application/json",
     )
+    if seen.status_code != 200:  # it had no opening time until now
+        seen = show_as(world, mode, hours)
+        if seen.status_code != 200:
+            return seen
+    return timed
 
 
 def tree_text(user, world) -> str:
@@ -251,15 +268,23 @@ class TestTheAdminSide:
         shown = response.json()["schedule"]
         assert shown["hidden_until_open"] is True and shown["show_hours_before"] == 2
         assert shown["shown_from"] is not None
-        entry = AuditLog.objects.filter(action="quiz.schedule").latest("pk")
-        assert entry.changes["after"]["hidden_until_open"] is True
+        entry = AuditLog.objects.filter(action="quiz.visibility").latest("pk")
+        assert entry.changes["after"] == {"mode": "until_open", "show_hours_before": 2}
 
     @pytest.mark.parametrize("hours", [-1, 169, "2", 1.5, True])
     def test_bad_hours_are_refused(self, course, hours):
         assert hide(course, hours=hours).status_code == 400
 
-    def test_no_times_at_all_is_refused_unless_hidden(self, course):
-        assert hide(course, opens=None, closes=None, hidden=True).status_code == 200
+    def test_hiding_until_it_opens_needs_an_opening_time(self, course):
+        # Its times cleared after it was hidden: it stays hidden until one is set (as before).
+        assert hide(course, opens=None).status_code == 200
+        assert SECRET not in tree_text(course["learner"], course)
+        # But it can't be hidden until it opens while it has no opening time at all.
+        show_as(course, "shown")
+        refused = show_as(course, "until_open")
+        assert refused.status_code == 400 and "no opening time" in refused.json()["detail"]
+
+    def test_a_schedule_needs_some_time(self, course):
         body = {"opens_at": None, "closes_at": None, "time_limit_minutes": None}
         refused = client_for(course["admin"]).put(
             reverse("console_api:quiz-schedule", args=[course["quiz"].pk]),

@@ -1,3 +1,4 @@
+import { type ComponentType, lazy, type ReactNode, Suspense } from 'react'
 import { Link, Navigate, Outlet, Route, Routes } from 'react-router-dom'
 
 import { AppShell } from './app/AppShell'
@@ -10,38 +11,54 @@ import { CourseListPage } from './features/catalog/CourseListPage'
 import { CourseRoute } from './features/catalog/CourseRoute'
 import { LessonPage } from './features/catalog/LessonPage'
 import { ChangePasswordPage } from './features/account/ChangePasswordPage'
-import { AdminIndex, AdminLayout } from './features/admin/AdminLayout'
-import { AuditPage } from './features/admin/AuditPage'
-import { CourseDetailPage } from './features/admin/CourseDetailPage'
-import { CoursesPage } from './features/admin/CoursesPage'
-import { LearnerDetailPage } from './features/admin/LearnerDetailPage'
-import { DashboardPage } from './features/admin/DashboardPage'
-import { EnrollmentsPage } from './features/admin/EnrollmentsPage'
-import { PracticeScenariosPage } from './features/admin/PracticeScenariosPage'
-import { ProgramsPage } from './features/admin/ProgramsPage'
-import { QuizReviewPage } from './features/admin/QuizReviewPage'
-import { RatingPage } from './features/admin/RatingPage'
 import { ProgressPage } from './features/catalog/ProgressPage'
 import { CertificatePage } from './features/certificates/CertificatePage'
 import { NotificationsPage } from './features/notifications/NotificationsPage'
-import { RatingsPage } from './features/admin/RatingsPage'
-import { QuizDetailPage } from './features/admin/QuizDetailPage'
-import { QuizzesPage } from './features/admin/QuizzesPage'
-import { RolesPage } from './features/admin/RolesPage'
-import { SignInsPage } from './features/admin/SignInsPage'
-import { SimTranscriptPage } from './features/admin/SimTranscriptPage'
-import { UserDetailPage } from './features/admin/UserDetailPage'
-import { UsersPage } from './features/admin/UsersPage'
-import { CourseBuilderPage } from './features/studio/CourseBuilderPage'
-import { CreateCoursePage } from './features/studio/CreateCoursePage'
-import { CurriculumTab } from './features/studio/CurriculumTab'
-import { ImportTab } from './features/studio/ImportTab'
-import { OverviewTab } from './features/studio/OverviewTab'
-import { SettingsTab } from './features/studio/SettingsTab'
-import { StudioCourseList } from './features/studio/StudioCourseList'
-import { StudioPreviewRoute } from './features/studio/StudioPreviewRoute'
 import { RequireCapability } from './lib/capabilities'
 import { CAN } from './lib/capabilityKeys'
+
+/** Admin and Studio load on first use, so a learner never downloads them. */
+const adminPages = () => import('./features/admin/pages')
+const studioPages = () => import('./features/studio/pages')
+type Pages = Record<string, ComponentType>
+function page(load: () => Promise<unknown>, name: string) {
+  return lazy(() => load().then((m) => ({ default: (m as Pages)[name] })))
+}
+const AdminIndex = page(adminPages, 'AdminIndex')
+const AdminLayout = page(adminPages, 'AdminLayout')
+const AuditPage = page(adminPages, 'AuditPage')
+const CourseDetailPage = page(adminPages, 'CourseDetailPage')
+const LiveSessionPage = page(adminPages, 'LiveSessionPage')
+const LiveSessionsPage = page(adminPages, 'LiveSessionsPage')
+const CoursesPage = page(adminPages, 'CoursesPage')
+const LearnerDetailPage = page(adminPages, 'LearnerDetailPage')
+const DashboardPage = page(adminPages, 'DashboardPage')
+const EnrollmentsPage = page(adminPages, 'EnrollmentsPage')
+const PracticeScenariosPage = page(adminPages, 'PracticeScenariosPage')
+const ProgramsPage = page(adminPages, 'ProgramsPage')
+const QuizReviewPage = page(adminPages, 'QuizReviewPage')
+const RatingPage = page(adminPages, 'RatingPage')
+const RatingsPage = page(adminPages, 'RatingsPage')
+const QuizDetailPage = page(adminPages, 'QuizDetailPage')
+const QuizzesPage = page(adminPages, 'QuizzesPage')
+const RolesPage = page(adminPages, 'RolesPage')
+const SignInsPage = page(adminPages, 'SignInsPage')
+const SimTranscriptPage = page(adminPages, 'SimTranscriptPage')
+const UserDetailPage = page(adminPages, 'UserDetailPage')
+const UsersPage = page(adminPages, 'UsersPage')
+const CourseBuilderPage = page(studioPages, 'CourseBuilderPage')
+const CreateCoursePage = page(studioPages, 'CreateCoursePage')
+const CurriculumTab = page(studioPages, 'CurriculumTab')
+const ImportTab = page(studioPages, 'ImportTab')
+const OverviewTab = page(studioPages, 'OverviewTab')
+const SettingsTab = page(studioPages, 'SettingsTab')
+const StudioCourseList = page(studioPages, 'StudioCourseList')
+const StudioPreviewRoute = page(studioPages, 'StudioPreviewRoute')
+
+/** A lazily loaded screen, with the usual loading state while its chunk arrives. */
+function Lazy({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<PageState kind="loading" />}>{children}</Suspense>
+}
 
 /** Anyone holding one of these gets the console (and sees what they may open). */
 const CONSOLE_ACTIONS = [
@@ -54,6 +71,7 @@ const CONSOLE_ACTIONS = [
   CAN.rateSimulations,
   CAN.manageReviews,
   CAN.manageEnrollments,
+  CAN.manageSessions,
 ]
 
 function App() {
@@ -85,11 +103,20 @@ function App() {
           path="/admin"
           element={
             <RequireCapability any={CONSOLE_ACTIONS}>
-              <AdminLayout />
+              <Lazy>
+                <AdminLayout />
+              </Lazy>
             </RequireCapability>
           }
         >
-          <Route index element={<AdminIndex />} />
+          <Route
+            index
+            element={
+              <Lazy>
+                <AdminIndex />
+              </Lazy>
+            }
+          />
           <Route
             path="results"
             element={
@@ -99,13 +126,48 @@ function App() {
             }
           >
             <Route index element={<Navigate to="dashboard" replace />} />
-            <Route path="dashboard" element={<DashboardPage />} />
+            <Route
+              path="dashboard"
+              element={
+                <Lazy>
+                  <DashboardPage />
+                </Lazy>
+              }
+            />
             {/* The Dashboard replaced the old Learners list. */}
             <Route path="learners" element={<Navigate to="/admin/results/dashboard" replace />} />
-            <Route path="learners/:userId" element={<LearnerDetailPage />} />
-            <Route path="quizzes" element={<QuizzesPage />} />
-            <Route path="quizzes/:activityId" element={<QuizDetailPage />} />
-            <Route path="sessions/:sessionId" element={<SimTranscriptPage />} />
+            <Route
+              path="learners/:userId"
+              element={
+                <Lazy>
+                  <LearnerDetailPage />
+                </Lazy>
+              }
+            />
+            <Route
+              path="quizzes"
+              element={
+                <Lazy>
+                  <QuizzesPage />
+                </Lazy>
+              }
+            />
+            <Route
+              path="quizzes/:activityId"
+              element={
+                <Lazy>
+                  <QuizDetailPage />
+                </Lazy>
+              }
+            />
+            <Route
+              path="sessions/:sessionId"
+              element={
+                <Lazy>
+                  <SimTranscriptPage />
+                </Lazy>
+              }
+            />
           </Route>
           <Route
             path="courses"
@@ -115,8 +177,47 @@ function App() {
               </RequireCapability>
             }
           >
-            <Route index element={<CoursesPage />} />
-            <Route path=":courseId" element={<CourseDetailPage />} />
+            <Route
+              index
+              element={
+                <Lazy>
+                  <CoursesPage />
+                </Lazy>
+              }
+            />
+            <Route
+              path=":courseId"
+              element={
+                <Lazy>
+                  <CourseDetailPage />
+                </Lazy>
+              }
+            />
+          </Route>
+          <Route
+            path="live"
+            element={
+              <RequireCapability action={CAN.manageSessions}>
+                <Outlet />
+              </RequireCapability>
+            }
+          >
+            <Route
+              index
+              element={
+                <Lazy>
+                  <LiveSessionsPage />
+                </Lazy>
+              }
+            />
+            <Route
+              path=":sessionId"
+              element={
+                <Lazy>
+                  <LiveSessionPage />
+                </Lazy>
+              }
+            />
           </Route>
           <Route path="ratings">
             {/* A quiz's marking is also opened read-only from Results ("View breakdown"). */}
@@ -124,7 +225,9 @@ function App() {
               path="quiz/:reviewId"
               element={
                 <RequireCapability any={[CAN.rateSimulations, CAN.manageReviews, CAN.viewResults]}>
-                  <QuizReviewPage />
+                  <Lazy>
+                    <QuizReviewPage />
+                  </Lazy>
                 </RequireCapability>
               }
             />
@@ -135,8 +238,22 @@ function App() {
                 </RequireCapability>
               }
             >
-              <Route index element={<RatingsPage />} />
-              <Route path=":submissionId" element={<RatingPage />} />
+              <Route
+                index
+                element={
+                  <Lazy>
+                    <RatingsPage />
+                  </Lazy>
+                }
+              />
+              <Route
+                path=":submissionId"
+                element={
+                  <Lazy>
+                    <RatingPage />
+                  </Lazy>
+                }
+              />
             </Route>
           </Route>
           <Route
@@ -147,7 +264,14 @@ function App() {
               </RequireCapability>
             }
           >
-            <Route index element={<PracticeScenariosPage />} />
+            <Route
+              index
+              element={
+                <Lazy>
+                  <PracticeScenariosPage />
+                </Lazy>
+              }
+            />
           </Route>
           <Route
             path="enrollments"
@@ -157,7 +281,14 @@ function App() {
               </RequireCapability>
             }
           >
-            <Route index element={<EnrollmentsPage />} />
+            <Route
+              index
+              element={
+                <Lazy>
+                  <EnrollmentsPage />
+                </Lazy>
+              }
+            />
           </Route>
           <Route
             path="programs"
@@ -167,7 +298,14 @@ function App() {
               </RequireCapability>
             }
           >
-            <Route index element={<ProgramsPage />} />
+            <Route
+              index
+              element={
+                <Lazy>
+                  <ProgramsPage />
+                </Lazy>
+              }
+            />
           </Route>
           <Route
             path="users"
@@ -177,14 +315,30 @@ function App() {
               </RequireCapability>
             }
           >
-            <Route index element={<UsersPage />} />
-            <Route path=":userId" element={<UserDetailPage />} />
+            <Route
+              index
+              element={
+                <Lazy>
+                  <UsersPage />
+                </Lazy>
+              }
+            />
+            <Route
+              path=":userId"
+              element={
+                <Lazy>
+                  <UserDetailPage />
+                </Lazy>
+              }
+            />
           </Route>
           <Route
             path="signins"
             element={
               <RequireCapability action={CAN.manageUsers}>
-                <SignInsPage />
+                <Lazy>
+                  <SignInsPage />
+                </Lazy>
               </RequireCapability>
             }
           />
@@ -192,7 +346,9 @@ function App() {
             path="roles"
             element={
               <RequireCapability action={CAN.manageRoles}>
-                <RolesPage />
+                <Lazy>
+                  <RolesPage />
+                </Lazy>
               </RequireCapability>
             }
           />
@@ -200,7 +356,9 @@ function App() {
             path="audit"
             element={
               <RequireCapability action={CAN.viewAudit}>
-                <AuditPage />
+                <Lazy>
+                  <AuditPage />
+                </Lazy>
               </RequireCapability>
             }
           />
@@ -215,18 +373,81 @@ function App() {
             </RequireCapability>
           }
         >
-          <Route index element={<StudioCourseList />} />
-          <Route path="new" element={<CreateCoursePage />} />
-          <Route path="courses/:courseId" element={<CourseBuilderPage />}>
+          <Route
+            index
+            element={
+              <Lazy>
+                <StudioCourseList />
+              </Lazy>
+            }
+          />
+          <Route
+            path="new"
+            element={
+              <Lazy>
+                <CreateCoursePage />
+              </Lazy>
+            }
+          />
+          <Route
+            path="courses/:courseId"
+            element={
+              <Lazy>
+                <CourseBuilderPage />
+              </Lazy>
+            }
+          >
             <Route index element={<Navigate to="curriculum" replace />} />
-            <Route path="overview" element={<OverviewTab />} />
-            <Route path="curriculum" element={<CurriculumTab />} />
-            <Route path="curriculum/:nodeId" element={<CurriculumTab />} />
-            <Route path="import" element={<ImportTab />} />
-            <Route path="settings" element={<SettingsTab />} />
+            <Route
+              path="overview"
+              element={
+                <Lazy>
+                  <OverviewTab />
+                </Lazy>
+              }
+            />
+            <Route
+              path="curriculum"
+              element={
+                <Lazy>
+                  <CurriculumTab />
+                </Lazy>
+              }
+            />
+            <Route
+              path="curriculum/:nodeId"
+              element={
+                <Lazy>
+                  <CurriculumTab />
+                </Lazy>
+              }
+            />
+            <Route
+              path="import"
+              element={
+                <Lazy>
+                  <ImportTab />
+                </Lazy>
+              }
+            />
+            <Route
+              path="settings"
+              element={
+                <Lazy>
+                  <SettingsTab />
+                </Lazy>
+              }
+            />
           </Route>
           {/* The learner screens, fed with the draft. */}
-          <Route path="courses/:courseId/preview" element={<StudioPreviewRoute />}>
+          <Route
+            path="courses/:courseId/preview"
+            element={
+              <Lazy>
+                <StudioPreviewRoute />
+              </Lazy>
+            }
+          >
             <Route index element={<CourseLandingPage />} />
             <Route element={<CourseLayout />}>
               <Route path="lessons/:nodeId" element={<LessonPage />} />
