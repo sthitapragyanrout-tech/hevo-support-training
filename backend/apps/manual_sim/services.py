@@ -86,7 +86,11 @@ def _submission(submission_id: int, *, lock: bool = False) -> SimSubmission:
     )
     if lock:
         lockorder.take(lockorder.SIM_CASE)
-        qs = qs.select_for_update(of=("self",))
+        # Lock the row on its own first, then read it with its joins. Locked in one query with
+        # the joins, Postgres hands a caller that waited the newest submission row but can keep
+        # the joined rows from before the wait: `claimed_by_id` set, `claimed_by` loaded as
+        # nobody, so a second mentor could take work someone had just claimed.
+        list(SimSubmission.objects.select_for_update().filter(pk=submission_id).values("pk"))
     try:
         return qs.get(pk=submission_id)
     except SimSubmission.DoesNotExist as exc:
