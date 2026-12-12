@@ -147,17 +147,26 @@ def summaries(found: list[Enrollment], *, report: dict[str, Any] | None = None) 
         return []
     started = time.perf_counter()
     settled = batch.settle_expired(found)
-    many = batch.load(found)
-    loaded = time.perf_counter()
     versions = {e.version_id: e.version for e in found}
-    with transaction.atomic(), locks.visibility_snapshots(versions.values()), many.computing():
-        out = [summary.course_summary(e.user, e) for e in found]
+    # The rows are read after the quizzes are held, so a hide, schedule change or reset can't
+    # land between reading attempts and reading the rules that apply to them (never a mix).
+    # Only an admin changing a quiz's visibility or schedule waits for this; learners take the
+    # same shared lock. How long it is held is in the report as `locked_ms`.
+    with transaction.atomic(), locks.visibility_snapshots(versions.values()):
+        locked = time.perf_counter()
+        many = batch.load(found)
+        loaded = time.perf_counter()
+        with many.computing():
+            out = [summary.course_summary(e.user, e) for e in found]
+        done = time.perf_counter()
     stats = {
         **many.report(),
         "rows": len(found),
         "settled_first": settled,
-        "load_ms": round((loaded - started) * 1000, 1),
-        "compute_ms": round((time.perf_counter() - loaded) * 1000, 1),
+        "load_ms": round((loaded - locked) * 1000, 1),
+        "compute_ms": round((done - loaded) * 1000, 1),
+        "locked_ms": round((done - locked) * 1000, 1),
+        "total_ms": round((done - started) * 1000, 1),
     }
     if report is not None:
         report.update(stats)

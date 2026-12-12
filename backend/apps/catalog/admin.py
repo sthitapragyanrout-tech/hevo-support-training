@@ -9,7 +9,9 @@ from django_json_widget.widgets import JSONEditorWidget
 from apps.accounts.admin_mixins import CanPermissionAdminMixin
 from apps.accounts.rbac import can
 
+from . import services as catalog_services
 from .models import Activity, ContentNode, Course, CourseVersion
+from .services import AuthoringError
 
 
 class ActivityInline(admin.StackedInline):
@@ -239,6 +241,14 @@ class CourseVersionAdmin(CanPermissionAdminMixin, admin.ModelAdmin):
     list_filter = ("state",)
     actions = ["publish_selected"]
 
+    # Read-only here: state, tree, course and number change only through Studio and the publish
+    # service (under the course lock, with the checklist). No adding versions from here either.
+    def get_readonly_fields(self, request, obj=None):
+        return [f.name for f in self.model._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
     # Deleting a version deletes its items and activities, which can cut the copy chains later
     # versions' settings and session links follow. Not from here; Studio discards a draft.
     def has_delete_permission(self, request, obj=None):
@@ -257,9 +267,11 @@ class CourseVersionAdmin(CanPermissionAdminMixin, admin.ModelAdmin):
             )
             return
         course_version = queryset.first()
+        # The same path as Studio: the course lock, the state re-read and the checklist.
         try:
-            course_version.publish(request.user)
-        except ValidationError as exc:
-            self.message_user(request, " ".join(exc.messages), level=messages.ERROR)
+            catalog_services.publish_version(course_version, request.user)
+        except (ValidationError, AuthoringError) as exc:
+            text = " ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
+            self.message_user(request, text, level=messages.ERROR)
             return
         self.message_user(request, f"Published {course_version}.", level=messages.SUCCESS)

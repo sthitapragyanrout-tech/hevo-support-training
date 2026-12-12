@@ -400,6 +400,65 @@ class TestDumpAndRestore:
         assert "Restored 0; already there 1; skipped 0." in capsys.readouterr().out
         assert linked.materials.count() == 1
 
+    def test_link_descriptions_come_back_and_one_typed_since_is_kept(
+        self, linked, tmp_path, capsys
+    ):
+        from django.core.management import call_command
+
+        notes = SessionMaterial.objects.create(
+            session=linked,
+            when="before",
+            kind="link",
+            title="Notes",
+            url="https://n.example",
+            description="Read before the call",
+        )
+        other = SessionMaterial.objects.create(
+            session=linked,
+            when="before",
+            kind="link",
+            title="Slides",
+            url="https://s.example",
+            description="Old slides",
+        )
+        call_command("dump_session_links")
+        dumped = capsys.readouterr().out
+        assert {d["material"] for d in json.loads(dumped)["descriptions"]} == {notes.pk, other.pk}
+        path = tmp_path / "links.json"
+        path.write_text(dumped)
+        # The rollback: activity links deleted, descriptions gone; then one typed again.
+        SessionMaterial.objects.filter(kind="activity").delete()
+        SessionMaterial.objects.filter(kind="link").update(description="")
+        SessionMaterial.objects.filter(pk=other.pk).update(description="New slides")
+
+        call_command("restore_session_links", str(path))
+        out = capsys.readouterr().out
+        assert "Link descriptions: restored 1; already there 0." in out
+        assert "different description now (kept)" in out
+        notes.refresh_from_db()
+        other.refresh_from_db()
+        assert notes.description == "Read before the call"
+        assert other.description == "New slides"
+        row = AuditLog.objects.get(action="live.material_restored", changes__material=notes.pk)
+        assert row.changes["description"] == "Read before the call" and row.changes["batch"]
+
+        call_command("restore_session_links", str(path))  # twice: nothing more
+        assert "Link descriptions: restored 0; already there 1." in capsys.readouterr().out
+
+    def test_an_older_dump_without_descriptions_still_restores(
+        self, linked, setup, tmp_path, capsys
+    ):
+        from django.core.management import call_command
+
+        call_command("dump_session_links")
+        data = json.loads(capsys.readouterr().out)
+        old = {"format": "session-links/1", "links": data["links"]}
+        path = tmp_path / "links.json"
+        path.write_text(json.dumps(old))
+        SessionMaterial.objects.filter(kind="activity").delete()
+        call_command("restore_session_links", str(path))
+        assert "Restored 1; already there 0; skipped 0." in capsys.readouterr().out
+
     def test_a_missing_session_or_activity_is_skipped_and_listed(
         self, linked, setup, tmp_path, capsys
     ):

@@ -142,7 +142,9 @@ def set_modules(enrollment: Enrollment, enabled: Iterable[int], by=None) -> Chan
 
     locks.course(enrollment.course_id)
     lockorder.take(lockorder.ENROLLMENT)
-    row = Enrollment.objects.select_for_update().select_related("version").get(pk=enrollment.pk)
+    # Locked on its own, then read with its version (see `locks.enrollments`).
+    list(Enrollment.objects.select_for_update().filter(pk=enrollment.pk).values("pk"))
+    row = Enrollment.objects.select_related("version").get(pk=enrollment.pk)
     if row.state != Enrollment.State.ACTIVE:
         raise Conflict("They are withdrawn from this course; re-enroll them first.")
     after = excluded_ids(row.version, list(enabled))

@@ -556,7 +556,9 @@ def _case(case_id: int) -> SimCase:
     try:
         lockorder.take(lockorder.SIM_CASE)
         return (
-            SimCase.objects.select_for_update().select_related("user", "activity").get(pk=case_id)
+            SimCase.objects.select_for_update(of=("self",))
+            .select_related("user", "activity")
+            .get(pk=case_id)
         )
     except SimCase.DoesNotExist as exc:
         raise NotFound("That case doesn’t exist.") from exc

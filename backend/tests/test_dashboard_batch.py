@@ -138,3 +138,73 @@ def test_session_links_to_quizzes_are_loaded_once_for_everyone(world, make_role_
     assert dashboard.summaries(many, report=report) == _one_by_one(many)
     assert report["fallbacks"] == {}
     assert _queries(many) == few
+
+
+def test_rows_equal_one_at_a_time_across_versions_and_more_states(world, make_role_user):  # noqa: F811
+    """The wider mix the plan names: two versions (one learner moved, new learners on the new
+    one), a withdrawn learner, a retake, an earned certificate, a mentor-rated hand-in and a
+    scheduled quiz hidden until it opens."""
+    from apps.catalog import services as catalog
+    from apps.certification import services as certification
+    from apps.enrollment import migration
+    from apps.manual_sim import services as manual_sim
+    from tests.manual_sim_helpers import good_config
+    from tests.test_quiz_schedule import config as timed
+
+    course, admin = world["course"], world["admin"]
+    q1 = Activity.objects.get(title="Quiz one")
+    CertificatePolicy.objects.create(course=course, enabled=True, threshold=50)
+    ann = Enrollment.objects.get(user=world["ann"], course=course)
+    assert certification.evaluate(ann) is not None  # Ann's certificate
+
+    # v2: a new lesson with a quiz that opens tomorrow and a mentor-rated task.
+    draft = catalog.get_or_create_draft(course)
+    module = ContentNode.objects.get(course_version=draft, kind="segment")
+    three = catalog.add_node(module, title="Three")
+    later = timezone.now() + timedelta(days=1)
+    timed_quiz = Activity.objects.create(
+        content_node=three,
+        activity_type="mcq",
+        title="Timed",
+        config=timed(opens=later, closes=later + timedelta(hours=2), limit=30),
+    )
+    task = Activity.objects.create(
+        content_node=three, activity_type="manual_sim", title="Task", config=good_config()
+    )
+    draft.publish(admin)
+    QuizVisibility.objects.create(quiz=timed_quiz, mode=QuizVisibility.Mode.UNTIL_OPEN)
+
+    cy = Enrollment.objects.get(user=world["cy"], course=course)
+    migration.apply(cy, to_version_id=draft.pk)
+    newcomers = []
+    for name in ("dee", "eve", "fay"):
+        user = make_role_user(Role.Name.LEARNER, username=name, email=f"{name}@e.com")
+        row, _ = enrollment.enroll(user, course)
+        newcomers.append(row)
+    dee, eve, fay = newcomers
+    assert dee.version_id == draft.pk
+    manual_sim.submit(dee.user, task.pk, "My reply.")
+    enrollment.withdraw(eve, "Left the team")
+    # Bob is given a fresh try at Quiz one (a retake).
+    progress.reset_attempts_for(world["bob"], q1.pk)
+    progress.submit_attempt(
+        fay.user,
+        Activity.objects.get(content_node__course_version=draft, title="Quiz one").pk,
+        answers(5, 4),
+    )
+
+    found = list(dashboard.enrollments())
+    assert {e.user.username for e in found} == {"ann", "bob", "cy", "dee", "fay"}  # not Eve
+    assert {e.version_id for e in found} == {ann.version_id, draft.pk}
+    report: dict = {}
+    assert dashboard.summaries(found, report=report) == _one_by_one(found)
+    assert report["unexpected"] == 0
+
+
+def test_quiz_configs_are_loaded_once_not_per_attempt(world, make_role_user):  # noqa: F811
+    _more_learners(world, make_role_user, 6)
+    found = list(dashboard.enrollments())
+    many = batch.load(found)
+    rows = [r for table in [many.rows["attempts"]] for v in table.values() for r in v]
+    configs = {id(r[4]) for r in rows if r[4] is not None}
+    assert len(rows) > 2 and len(configs) == 1  # one quiz: every row shares one config object

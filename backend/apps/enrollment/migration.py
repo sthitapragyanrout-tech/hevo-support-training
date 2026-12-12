@@ -213,7 +213,7 @@ def _execute(
     # then the learner's progress rows.
     lockorder.take(lockorder.SIM_CASE)
     list(
-        SimCase.objects.select_for_update().filter(
+        SimCase.objects.select_for_update(of=("self",)).filter(
             user=user, activity__content_node__course_version=source
         )
     )
@@ -221,13 +221,13 @@ def _execute(
     # learner's progress rows.
     lockorder.take(lockorder.QUIZ_REVIEW)
     list(
-        QuizReview.objects.select_for_update().filter(
+        QuizReview.objects.select_for_update(of=("self",)).filter(
             user=user, activity__content_node__course_version=source
         )
     )
     lockorder.take(lockorder.PROGRESS)
     list(
-        ActivityProgress.objects.select_for_update().filter(
+        ActivityProgress.objects.select_for_update(of=("self",)).filter(
             user=user, activity__content_node__course_version=source
         )
     )
@@ -606,11 +606,9 @@ def apply(
     # user/course rows along with it would deadlock against a rating for the same learner.
     locks.course(enrollment.course_id)
     lockorder.take(lockorder.ENROLLMENT)
-    locked = (
-        Enrollment.objects.select_for_update(of=("self",))
-        .select_related("version", "course", "user")
-        .get(pk=enrollment.pk)
-    )
+    # Locked on its own, then read with its joins (see `locks.enrollments`).
+    list(Enrollment.objects.select_for_update().filter(pk=enrollment.pk).values("pk"))
+    locked = Enrollment.objects.select_related("version", "course", "user").get(pk=enrollment.pk)
     target = target_for(locked)
     problems = blockers(locked, target)
     if problems:

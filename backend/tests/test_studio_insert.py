@@ -144,6 +144,11 @@ class TestTheLock:
             "reorder",
             "delete activity",
             "reorder activities",
+            "add activity",
+            "rename",
+            "edit activity",
+            "learning order",
+            "submit",
         ],
     )
     def test_every_structure_writer_takes_the_course_lock_first(self, draft, write):
@@ -171,9 +176,55 @@ class TestTheLock:
                 services.reorder_children(root, [m.pk for m in reversed(draft["mods"])])
             elif write == "delete activity":
                 services.delete_activity(acts[0])
+            elif write == "add activity":
+                services.add_activity(lesson, activity_type="reading", title="New")
+            elif write == "rename":
+                services.update_node(lesson, title="Renamed")
+            elif write == "edit activity":
+                services.update_activity(acts[0], title="Renamed")
+            elif write == "learning order":
+                services.set_learning_order(draft["version"], "sequential")
+            elif write == "submit":
+                with pytest.raises(services.InvalidOperation):  # the checklist: still empty
+                    services.submit_for_publish(draft["version"], draft["author"])
             else:
                 services.reorder_activities(lesson, [acts[1].pk, acts[0].pk])
             assert lockorder.held()[0] == lockorder.COURSE
+
+    def test_a_stale_copy_doesnt_put_back_an_old_order_or_parent(self, draft):
+        """A rename made with a copy read before a reorder writes the title only."""
+        m0, m1, m2 = draft["mods"]
+        stale = ContentNode.objects.get(pk=m0.pk)
+        services.reorder_children(draft["version"].root_node, [m2.pk, m1.pk, m0.pk])
+        services.update_node(stale, title="Renamed")
+        m0.refresh_from_db()
+        assert (m0.title, m0.order) == ("Renamed", 2)
+
+        lesson = services.add_node(m0, title="L")
+        a = services.add_activity(lesson, activity_type="reading", title="A")
+        b = services.add_activity(lesson, activity_type="reading", title="B")
+        stale_a = Activity.objects.get(pk=a.pk)
+        services.reorder_activities(lesson, [b.pk, a.pk])
+        services.update_activity(stale_a, title="A2")
+        a.refresh_from_db()
+        assert (a.title, a.order) == ("A2", 1)
+
+    def test_writers_see_a_publish_that_finished_while_they_waited(self, draft, make_role_user):
+        """The editable check reads what is stored, not the copy in hand."""
+        admin = make_role_user(Role.Name.ADMIN, username="adm2", email="adm2@e.com")
+        stale = CourseVersion.objects.get(pk=draft["version"].pk)
+        lesson = services.add_node(draft["mods"][0], title="L")
+        services.add_activity(lesson, activity_type="reading", title="R")
+        draft["version"].publish(admin)
+        lesson.course_version = stale  # as read before the publish
+        with pytest.raises(services.NotEditable):
+            services.add_activity(lesson, activity_type="reading", title="Late")
+        with pytest.raises(services.NotEditable):
+            services.update_node(lesson, title="Late")
+        with pytest.raises(services.InvalidOperation):
+            services.return_to_draft(stale)  # it's published now, not in review
+        stale.refresh_from_db()
+        assert stale.state == CourseVersion.State.PUBLISHED
 
     def test_publishing_takes_it_too(self, draft, make_role_user):
         admin = make_role_user(Role.Name.ADMIN, username="adm", email="adm@e.com")

@@ -1,6 +1,7 @@
 """`live 0003` forward and backward on a database holding a link, a recording and an activity
 link: backward deletes exactly the activity links, prints how many, and needs no input; the
-link and the recording come through unchanged."""
+link and the recording come through unchanged, apart from the link's description, whose loss
+is printed."""
 
 from __future__ import annotations
 
@@ -45,7 +46,13 @@ def test_backward_drops_only_activity_links_and_forward_again(make_role_user, ca
         original_name="x.mp4", size_bytes=1, status=MediaAsset.Status.READY, uploaded_by=author
     )
     link = SessionMaterial.objects.create(
-        session=s, when="before", kind="link", title="Read", url="https://x.example", order=0
+        session=s,
+        when="before",
+        kind="link",
+        title="Read",
+        url="https://x.example",
+        order=0,
+        description="Before the call",
     )
     video = SessionMaterial.objects.create(
         session=s, when="after", kind="video", title="Rec", media_asset=asset, order=0
@@ -61,7 +68,10 @@ def test_backward_drops_only_activity_links_and_forward_again(make_role_user, ca
     }
 
     migrate(BEFORE)
-    assert "deleted 1 session activity link(s)" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "deleted 1 session activity link(s)" in out
+    # The description column goes with the rollback: said, not silent.
+    assert "dropping 1 link description(s)" in out
     with connection.cursor() as cur:
         cur.execute(
             'SELECT id, session_id, "when", kind, title, url, media_asset_id, "order" '

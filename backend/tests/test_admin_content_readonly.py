@@ -112,3 +112,37 @@ def test_a_course_version_cannot_be_deleted_here(who, world):
         assert listing.status_code == 200
         assert 'value="delete_selected"' not in listing.content.decode()
     assert CourseVersion.objects.filter(pk=world["version"].pk).exists()
+
+
+def test_a_course_version_form_is_read_only_and_none_can_be_added(root, world):
+    version = world["version"]
+    page = root.get(reverse("admin:catalog_courseversion_change", args=[version.pk]))
+    assert page.status_code == 200
+    html = page.content.decode()
+    assert 'name="state"' not in html and 'name="root_node"' not in html
+    # A hand-made post changes nothing either.
+    root.post(
+        reverse("admin:catalog_courseversion_change", args=[version.pk]),
+        {"state": "draft", "version": 99, "learning_order": "sequential"},
+    )
+    version.refresh_from_db()
+    assert (version.state, version.version) == (CourseVersion.State.PUBLISHED, 1)
+    assert refused(root.get(reverse("admin:catalog_courseversion_add")))
+    assert refused(root.post(reverse("admin:catalog_courseversion_add"), {"state": "draft"}))
+
+
+def test_publish_selected_uses_the_checklist(root, make_role_user):
+    from apps.catalog import services as catalog
+
+    author = make_role_user(Role.Name.TRAINER, username="bea", email="bea@e.com")
+    course = catalog.create_course(title="Empty", user=author)
+    draft = catalog.open_version(course)
+    assert draft is not None
+    response = root.post(
+        reverse("admin:catalog_courseversion_changelist"),
+        {"action": "publish_selected", "_selected_action": [draft.pk]},
+        follow=True,
+    )
+    assert "Add at least one module" in response.content.decode()
+    draft.refresh_from_db()
+    assert draft.state == CourseVersion.State.DRAFT

@@ -55,7 +55,10 @@ def _review(review_id: int, *, lock: bool = False) -> QuizReview:
     )
     if lock:
         lockorder.take(lockorder.QUIZ_REVIEW)
-        qs = qs.select_for_update(of=("self",))
+        # Lock the row on its own, then read it with its joins: locked in one query, Postgres
+        # hands a caller that waited the newest row but can keep the joined rows from before
+        # the wait (a changed claimed_by or assigned mentor loaded as the old one).
+        list(QuizReview.objects.select_for_update().filter(pk=review_id).values("pk"))
     try:
         return qs.get(pk=review_id)
     except QuizReview.DoesNotExist as exc:

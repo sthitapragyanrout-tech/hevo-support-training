@@ -138,6 +138,7 @@ def load(enrollments: list) -> Batch:
     """One query per kind of row for every learner in `enrollments` (active enrollments with
     `user`, `course`, `program` and `version` loaded)."""
     from apps.bot_sim.models import SimSession
+    from apps.catalog.models import Activity
     from apps.certification.models import Certificate
     from apps.enrollment.models import ModuleExclusion
     from apps.live.models import SessionExclusion
@@ -213,6 +214,13 @@ def load(enrollments: list) -> Batch:
     )
     every("completed_parents")
 
+    # Each quiz's config (its question bank) once, shared by every row that needs it, rather
+    # than copied into every attempt row. Only quizzes' configs are read (`release.is_held`).
+    configs = dict(
+        Activity.objects.filter(
+            content_node__course_version_id__in=versions, activity_type="mcq"
+        ).values_list("pk", "config")
+    )
     group(
         "attempts",
         ActivityAttempt.objects.filter(
@@ -226,13 +234,13 @@ def load(enrollments: list) -> Batch:
             "score",
             "activity__max_attempts",
             "activity__activity_type",
-            "activity__config",
             "results_published_at",
             "submitted_at",
             "id",
         ),
         key=lambda r: (r[0], r[1]),
-        value=lambda r: tuple(r[2:]),
+        # (activity, score, limit, type, config, published, submitted, id), as before
+        value=lambda r: (*r[2:6], configs.get(r[2]), *r[6:]),
     )
     every("attempts")
     group(
@@ -246,10 +254,9 @@ def load(enrollments: list) -> Batch:
             "activity__content_node__course_version_id",
             "activity_id",
             "activity__max_attempts",
-            "activity__config",
         ),
         key=lambda r: (r[0], r[1]),
-        value=lambda r: tuple(r[2:]),
+        value=lambda r: (r[2], r[3], configs.get(r[2])),
     )
     every("reviews_waiting")
     group(
