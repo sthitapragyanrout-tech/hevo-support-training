@@ -178,29 +178,31 @@ export function QuizDetailPage() {
         </Link>
       }
     >
-      {data.visibility && (
-        <QuizVisibilityPanel
-          key={`${data.visibility.mode}-${data.visibility.show_hours_before}`}
-          quizId={data.id}
-          visibility={data.visibility}
-          learners={data.learners}
-          canEdit={canManageExams}
-          onDone={() => reload()}
-        />
-      )}
-      {data.schedule && data.release && (
-        <ExamSchedulePanel
-          quizId={data.id}
-          schedule={data.schedule}
-          release={data.release}
-          learners={data.learners}
-          canEdit={canManageExams}
-          onDone={() => {
-            setLoadedAt(Date.now())
-            reload()
-          }}
-        />
-      )}
+      <div className={styles.settingsPair}>
+        {data.visibility && (
+          <QuizVisibilityPanel
+            key={`${data.visibility.mode}-${data.visibility.show_hours_before}`}
+            quizId={data.id}
+            visibility={data.visibility}
+            learners={data.learners}
+            canEdit={canManageExams}
+            onDone={() => reload()}
+          />
+        )}
+        {data.schedule && data.release && (
+          <ExamSchedulePanel
+            quizId={data.id}
+            schedule={data.schedule}
+            release={data.release}
+            learners={data.learners}
+            canEdit={canManageExams}
+            onDone={() => {
+              setLoadedAt(Date.now())
+              reload()
+            }}
+          />
+        )}
+      </div>
       {data.release && (
         <ReleasePanel
           quizId={data.id}
