@@ -152,6 +152,12 @@ export interface CourseTree {
 export const catalogApi = {
   courses: () => request<CourseSummary[]>('/api/v1/catalog/courses/'),
   course: (id: number | string) => request<CourseTree>(`/api/v1/catalog/courses/${id}/`),
+  /** The list, each course's tree and its progress in one response (what `courses`, `course` and
+   * `progressApi.course` give separately): one round trip instead of two. */
+  myCourses: () =>
+    request<{ course: CourseSummary; tree: CourseTree; progress: CourseProgressPayload }[]>(
+      '/api/v1/catalog/my-courses/',
+    ),
 }
 
 export const authApi = {

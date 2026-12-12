@@ -58,6 +58,31 @@ describe('My courses', () => {
   })
 })
 
+describe('Round trips', () => {
+  it('asks for a course’s progress without waiting for its tree', async () => {
+    const { calls } = mockApi()
+    const base = globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>
+    // The tree never arrives: if progress waited for it, it would never be asked for.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((u: string, i?: RequestInit) =>
+        u === '/api/v1/catalog/courses/1/' ? new Promise<Response>(() => {}) : base(u, i),
+      ),
+    )
+    renderAt('/courses/1')
+    await vi.waitFor(() =>
+      expect(calls.some((c) => c.path === '/api/v1/progress/courses/1/')).toBe(true),
+    )
+  })
+
+  it('brings My courses in one request after sign-in, not a chain', async () => {
+    const { calls } = mockApi()
+    renderAt('/')
+    await screen.findByRole('link', { name: /CX Onboarding/ })
+    expect(calls.filter((c) => c.path === '/api/v1/catalog/my-courses/')).toHaveLength(1)
+  })
+})
+
 describe('Course landing', () => {
   it('shows outcomes, a derived "Includes" fact and the module journey', async () => {
     mockApi()

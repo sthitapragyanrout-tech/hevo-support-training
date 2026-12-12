@@ -26,8 +26,9 @@ interface BaseProps {
 export function CourseRouteBase({ load, basePathFor, preview, banner, backTo }: BaseProps) {
   const { courseId = '' } = useParams()
   const { data, loading, errorStatus, error, reload } = useAsync(() => load(courseId), courseId)
-  // Real progress for learners; inert in an author's preview of a draft.
-  const progress = useProgress(data?.id ?? null, !preview)
+  // Real progress for learners; inert in an author's preview of a draft. It is asked for by the
+  // address's course id, in step with the tree rather than after it: one round trip less.
+  const progress = useProgress(/^\d+$/.test(courseId) ? Number(courseId) : null, !preview)
 
   // The course's shape depends only on the loaded tree; progress changes must
   // never rebuild it (lesson identity is what pages key their effects on).

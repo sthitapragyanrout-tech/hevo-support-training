@@ -2,6 +2,17 @@
 
 client_max_body_size 1100m;   # video uploads (MEDIA_MAX_UPLOAD_MB defaults to 1024)
 
+# Compress text on the way out. The app's script is ~500 KB and a course's data ~50 KB;
+# a far-away visitor waits for every round trip those take, so compressed they arrive in a
+# quarter of the time. Videos and images are already compressed and are left alone.
+gzip on;
+gzip_comp_level 5;
+gzip_min_length 512;
+gzip_vary on;
+gzip_proxied any;   # also what Django sends through the proxy
+gzip_types text/plain text/css text/javascript application/javascript application/json
+           image/svg+xml application/xml font/ttf;
+
 # The API, Django Admin and the health check go to Django.
 location ~ ^/(api|django-admin|healthz)(/|$) {
     proxy_pass http://web:8000;

@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -12,6 +13,9 @@ import { notificationsApi } from '../../lib/api'
 
 /** How often the unread count is refreshed while the tab is visible. */
 export const POLL_MS = 60_000
+
+/** A count asked for this recently is still good: the focus events don't ask again. */
+const FRESH_MS = 5_000
 
 interface Value {
   /** Unread notifications for the signed-in person. */
@@ -38,7 +42,10 @@ export function NotificationsProvider({
 }) {
   const [unread, setUnread] = useState(0)
 
+  const lastAsked = useRef(0)
+
   const refresh = useCallback(async () => {
+    lastAsked.current = Date.now()
     try {
       setUnread((await notificationsApi.unreadCount()).unread_count)
     } catch {
@@ -49,8 +56,12 @@ export function NotificationsProvider({
   useEffect(() => {
     if (!enabled) return
     void refresh()
+    // Coming back to the tab fires `focus` and `visibilitychange` together, and a far-away
+    // browser pays a connection for each; ask once, and only if the last answer is not fresh.
     const tick = () => {
-      if (document.visibilityState === 'visible') void refresh()
+      if (document.visibilityState !== 'visible') return
+      if (Date.now() - lastAsked.current < FRESH_MS) return
+      void refresh()
     }
     const timer = window.setInterval(tick, POLL_MS)
     window.addEventListener('focus', tick)
