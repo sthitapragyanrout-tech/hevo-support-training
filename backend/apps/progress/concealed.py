@@ -40,6 +40,9 @@ LATER = "the work before it"
 class Hidden:
     activities: frozenset[int] = field(default_factory=frozenset)
     lessons: frozenset[int] = field(default_factory=frozenset)
+    # Modules whose every lesson is hidden (and that hold nothing of their own): left out of the
+    # course tree too, so a heading with nothing under it doesn't give the test away.
+    modules: frozenset[int] = field(default_factory=frozenset)
     # Seen but not to be touched: a quiz hidden by an admin that this learner has attempted.
     locked: frozenset[int] = field(default_factory=frozenset)
 
@@ -97,10 +100,14 @@ def for_learner(user, version: CourseVersion, now=None) -> Hidden:
     if not hidden and not locked:
         return NOTHING
     whole = frozenset(hidden)
+    lessons = batch.shared(
+        "whole_lessons", (version.pk, whole), lambda: _whole_lessons(version, whole)
+    )
     return Hidden(
         activities=whole,
-        lessons=batch.shared(
-            "whole_lessons", (version.pk, whole), lambda: _whole_lessons(version, whole)
+        lessons=lessons,
+        modules=batch.shared(
+            "whole_modules", (version.pk, lessons), lambda: _whole_modules(version, lessons)
         ),
         locked=frozenset(locked),
     )
@@ -149,3 +156,22 @@ def _whole_lessons(version: CourseVersion, hidden: frozenset[int]) -> frozenset[
         if lesson in in_lessons:
             in_lessons[lesson].add(pk)
     return frozenset(lesson for lesson, items in in_lessons.items() if items <= hidden)
+
+
+def _whole_modules(version: CourseVersion, hidden_lessons: frozenset[int]) -> frozenset[int]:
+    """Modules with at least one lesson, every one of which is hidden, and no activity of their
+    own: a module that was empty to begin with, or has anything else in it, stays."""
+    if not hidden_lessons:
+        return frozenset()
+    lessons_of: dict[int, set[int]] = {}
+    for node_id, parent_id in ContentNode.objects.filter(
+        course_version=version, kind=ContentNode.Kind.TOPIC, parent__kind=ContentNode.Kind.SEGMENT
+    ).values_list("id", "parent_id"):
+        lessons_of.setdefault(parent_id, set()).add(node_id)
+    whole = {m for m, lessons in lessons_of.items() if lessons <= hidden_lessons}
+    if not whole:
+        return frozenset()
+    own = set(
+        Activity.objects.filter(content_node__in=whole).values_list("content_node_id", flat=True)
+    )
+    return frozenset(whole - own)

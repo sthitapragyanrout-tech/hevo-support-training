@@ -39,7 +39,7 @@ def _tree_for(user, version) -> dict:
         later = concealed.for_learner(user, version)
         return build_course_tree(
             version,
-            hide_node_ids=hidden | later.lessons,
+            hide_node_ids=hidden | later.lessons | later.modules,
             hide_activity_ids=later.activities,
             locked_activity_ids=later.locked,
         )
