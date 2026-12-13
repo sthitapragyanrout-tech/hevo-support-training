@@ -1,4 +1,4 @@
-"""`manage.py build_dbms_assessment`: adds the Set A / Set B quizzes to a course's draft, never
+"""`manage.py build_dbms_assessment`: adds the Set A / B / C quizzes to a course's draft, never
 publishes, and never adds them twice. The content itself must add up to 30 marks per set."""
 
 from io import StringIO
@@ -19,11 +19,13 @@ pytestmark = pytest.mark.django_db
 
 class TestTheContent:
     def test_sql_questions_put_each_table_on_its_own_line(self):
-        sql = [q["text"] for q in SETS["A"] + SETS["B"] if q["text"].startswith("Tables:")]
-        assert len(sql) == 4
+        sql = [
+            q["text"] for q in SETS["A"] + SETS["B"] + SETS["C"] if q["text"].startswith("Tables:")
+        ]
+        assert len(sql) == 6
         assert all(t.splitlines()[1].endswith(")") and t.splitlines()[3] == "" for t in sql)
 
-    @pytest.mark.parametrize("key", ["A", "B"])
+    @pytest.mark.parametrize("key", ["A", "B", "C"])
     def test_each_set_is_15_questions_worth_30_marks(self, key, make_role_user):
         make_role_user(Role.Name.MENTOR)  # the strict check wants someone who can mark
         questions = SETS[key]
@@ -33,7 +35,7 @@ class TestTheContent:
         assert quiz.total_points(quiz_config(questions, 60)) == 30
         assert validate_config("mcq", quiz_config(questions, 60), strict=True) == []
 
-    @pytest.mark.parametrize("key", ["A", "B"])
+    @pytest.mark.parametrize("key", ["A", "B", "C"])
     def test_every_question_has_its_answer_and_marking_guide(self, key):
         for q in SETS[key]:
             assert q["text"].strip()
@@ -150,6 +152,42 @@ class TestBuilding:
         q = Activity.objects.filter(content_node__course_version=draft, activity_type="mcq").first()
         assert not quiz.is_scheduled(q.config)
 
+    def test_set_c_goes_after_the_chosen_module_by_number_or_title(self, course):
+        draft = catalog.get_or_create_draft(course)
+        for title in ["Two", "Three", "Four", "Five"]:
+            catalog.add_node(draft.root_node, title=title)
+        run("--course", course.slug, "--sets", "C", "--after-module", "4")
+        assert modules_of(draft) == [
+            "Welcome",
+            "Two",
+            "Three",
+            "Four",
+            "DBMS Assessment: Set C",
+            "Five",
+        ]
+        module = ContentNode.objects.get(course_version=draft, title="DBMS Assessment: Set C")
+        lesson = module.children.get()
+        assert lesson.title == "DBMS Assessment (Set C)"
+        q = Activity.objects.get(content_node=lesson)
+        assert q.title == "DBMS Assessment, Set C" and q.config["questions"] == SETS["C"]
+        assert q.config["exam_mode"] is True and q.max_attempts == 1
+
+    def test_after_module_takes_a_title_and_sets_c_alone_leaves_a_and_b_out(self, course):
+        draft = catalog.get_or_create_draft(course)
+        catalog.add_node(draft.root_node, title="Last")
+        run("--course", course.slug, "--sets", "c", "--after-module", "welcome")
+        assert modules_of(draft) == ["Welcome", "DBMS Assessment: Set C", "Last"]
+
+    def test_set_c_can_follow_a_and_b(self, course):
+        run("--course", course.slug)
+        run("--course", course.slug, "--sets", "C")
+        draft = catalog.open_version(course)
+        assert modules_of(draft)[-3:] == [
+            "DBMS Assessment: Set A",
+            "DBMS Assessment: Set B",
+            "DBMS Assessment: Set C",
+        ]
+
     @pytest.mark.parametrize(
         "args, message",
         [
@@ -168,6 +206,16 @@ class TestBuilding:
                 "after the opening",
             ),
             (["--course", "Intern Training 2026", "--time-limit", "0"], "(?i)time limit"),
+            (["--course", "Intern Training 2026", "--sets", "D"], "--sets"),
+            (["--course", "Intern Training 2026", "--sets", "C,C"], "--sets"),
+            (
+                ["--course", "Intern Training 2026", "--sets", "C", "--after-module", "9"],
+                "no module",
+            ),
+            (
+                ["--course", "Intern Training 2026", "--sets", "C", "--after-module", "Nope"],
+                "No module called",
+            ),
         ],
     )
     def test_bad_input_is_refused(self, course, args, message):

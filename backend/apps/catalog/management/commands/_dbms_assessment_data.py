@@ -1,11 +1,12 @@
-"""The DBMS intern assessment: Set A and Set B, 15 questions and 30 marks each.
+"""The DBMS intern assessment: Sets A, B and C, 15 questions and 30 marks each.
 
 Q1–Q8 are choice questions (1 mark each, marked automatically). Q9–Q11 are short answers (2 marks),
 Q12–Q13 SQL queries (4 marks) and Q14–Q15 descriptive answers (4 marks), marked by the intern's
 mentor against `key_points` (one mark per line).
 
-Kept in step with the "DBMS Assessment: Sets A and B with Answer Key" doc. The quiz keeps line
-breaks in question text, so each SQL table definition sits on its own line.
+Kept in step with the "DBMS Assessment: Sets A and B with Answer Key" and "DBMS Assessment: Set C
+with Answer Key" docs. The quiz keeps line breaks in question text, so each SQL table definition
+sits on its own line.
 Used by `manage.py build_dbms_assessment`.
 """
 
@@ -422,4 +423,205 @@ SET_B: list[dict[str, Any]] = [
     ),
 ]
 
-SETS = {"A": SET_A, "B": SET_B}
+PRODUCTS = (
+    "Tables:\n"
+    "products(product_id, product_name, category, price)\n"
+    "sales(sale_id, product_id, sale_date, quantity)\n\n"
+)
+
+SET_C: list[dict[str, Any]] = [
+    choice(
+        "A relation R(A, B, C, D) has the functional dependencies A → B, B → C and C → D. Which "
+        "is the candidate key of R?",
+        ["A", "B", "AB", "D"],
+        0,
+        "The closure of A is ABCD, so A determines every attribute, and nothing determines A. "
+        "AB is a super key but not minimal.",
+    ),
+    choice(
+        "Which SQL command gives another user permission to run SELECT on a table?",
+        ["ALLOW", "GRANT", "REVOKE", "COMMIT"],
+        1,
+        "GRANT gives a privilege; REVOKE takes it back.",
+    ),
+    choice(
+        "Which relational algebra operator picks the rows of a table that meet a condition, for "
+        "example the employees with salary > 50000?",
+        ["Projection (π)", "Selection (σ)", "Cartesian product (×)", "Union (∪)"],
+        1,
+        "Selection (σ) filters rows; projection (π) picks columns.",
+    ),
+    choice(
+        "Which of these is an example of OLTP rather than OLAP?",
+        [
+            "An insurance company comparing the number of policies sold in each region over the "
+            "last five years",
+            "A bank deciding where a new ATM should go, based on past transaction patterns",
+            "A supermarket server recording every product bought at the checkout",
+            "A retailer studying which products sold best each festive season since 2020",
+        ],
+        2,
+        "Recording each purchase is day-to-day transaction processing (OLTP). The other three "
+        "analyse past data (OLAP).",
+    ),
+    choice(
+        "Which type of OLAP combines MOLAP and ROLAP, and can drill through from the cube into "
+        "the underlying relational data?",
+        ["MOLAP", "ROLAP", "HOLAP", "OLTP"],
+        2,
+        "HOLAP (hybrid OLAP) uses the best of MOLAP and ROLAP and can drill through from the "
+        "cube to the relational data.",
+    ),
+    choice(
+        "A report shows Location down the side and Item across the top. Swapping them, so Item "
+        "is down the side and Location across the top, is which OLAP operation?",
+        ["Slice", "Dice", "Roll-up", "Pivot"],
+        3,
+        "Pivot rotates the axes to give another view of the same data.",
+    ),
+    choice(
+        "In a schema, the Dealer dimension table is split into separate Location and Country "
+        "tables, linked by foreign keys. Which schema is this?",
+        [
+            "Star schema",
+            "Snowflake schema",
+            "Fact constellation (galaxy) schema",
+            "Flat file schema",
+        ],
+        1,
+        "A snowflake schema normalises dimension tables into further tables (dealer to location "
+        "to country).",
+    ),
+    choice(
+        'A data warehouse is called "subject-oriented". What does this mean?',
+        [
+            "Data is organised and stored by business subject, such as sales or customers, "
+            "rather than by the application that produced it.",
+            "Data can be updated by each subject team at any time.",
+            "Data is stored as snapshots, each for one period of time.",
+            "Data is kept in one table per subject, with no links between them.",
+        ],
+        0,
+        "Inmon: data is categorised and stored by business subject, not by application. "
+        "Snapshots for each period describe time-variant.",
+    ),
+    written(
+        "Explain the difference between a super key, a candidate key and a primary key. Give "
+        "one example of each from a Student(roll_no, email, name) table.",
+        2,
+        "Super key: any set of columns that identifies each row uniquely. Candidate key: a "
+        "minimal super key (no column can be removed). Primary key: the one candidate key chosen "
+        "to identify rows, with no NULLs. Example: super key {roll_no, name}; candidate keys "
+        "roll_no and email; primary key roll_no.",
+        [
+            "Super key, candidate key (minimal) and primary key (the chosen one) explained "
+            "correctly",
+            "A correct example of each",
+        ],
+    ),
+    written(
+        "In what order does the database process the clauses of a query (FROM, WHERE, GROUP BY, "
+        "HAVING, SELECT, ORDER BY, LIMIT)? Use that order to explain why a column alias defined "
+        "in SELECT can't be used in WHERE.",
+        2,
+        "FROM (with joins), WHERE, GROUP BY, HAVING, SELECT, ORDER BY, LIMIT. WHERE runs before "
+        "SELECT, so the alias doesn't exist yet when WHERE is evaluated. (ORDER BY can use the "
+        "alias because it runs after SELECT.)",
+        [
+            "The order: FROM, WHERE, GROUP BY, HAVING, SELECT, ORDER BY, LIMIT",
+            "WHERE runs before SELECT, so the alias doesn't exist yet",
+        ],
+    ),
+    written(
+        "Give two advantages of running analysis on a data warehouse instead of directly on the "
+        "operational databases.",
+        2,
+        "Any two: trends and strategic questions can be answered from historical data; data "
+        "from many separate sources is integrated in one place, so one query can span teams or "
+        "systems; queries are faster and results more accurate and stable, because the data is "
+        "cleaned and doesn't change as live transactions come in; analysis doesn't slow down or "
+        "risk the live systems.",
+        [
+            "One valid advantage",
+            "A second, different valid advantage",
+        ],
+    ),
+    written(
+        f"{PRODUCTS}Write a query that lists, for each category, the total units sold and the "
+        "total revenue (quantity × price) for sales made in 2026. Include only categories with "
+        "revenue above 100000, and sort by revenue, highest first.",
+        4,
+        "SELECT p.category, SUM(s.quantity) AS units_sold, SUM(s.quantity * p.price) AS revenue "
+        "FROM sales s JOIN products p ON p.product_id = s.product_id WHERE s.sale_date >= DATE "
+        "'2026-01-01' AND s.sale_date < DATE '2027-01-01' GROUP BY p.category HAVING "
+        "SUM(s.quantity * p.price) > 100000 ORDER BY revenue DESC; Also accept "
+        "YEAR(s.sale_date) = 2026.",
+        [
+            "Correct join on product_id, and the 2026 filter in WHERE",
+            "SUM of quantity and SUM of quantity × price, with GROUP BY category",
+            "The revenue filter is in HAVING, not WHERE",
+            "ORDER BY revenue, descending",
+        ],
+    ),
+    written(
+        f"{PRODUCTS}Write a query that lists the product name, category and price of the most "
+        "expensive product in each category. If two products tie for the highest price, show "
+        "both.",
+        4,
+        "SELECT p.product_name, p.category, p.price FROM products p WHERE p.price = (SELECT "
+        "MAX(p2.price) FROM products p2 WHERE p2.category = p.category); Also accept a join to a "
+        "grouped derived table (category, MAX(price)), or RANK() OVER (PARTITION BY category "
+        "ORDER BY price DESC) = 1 in a CTE. Don't accept ROW_NUMBER(), which drops ties.",
+        [
+            "Name, category and price in the select list",
+            "A subquery that computes MAX(price)",
+            "The subquery is correlated on category (the highest price in that product's own "
+            "category)",
+            "Ties are kept: = (or >= ALL), not LIMIT 1",
+        ],
+    ),
+    written(
+        "Compare OLTP and OLAP on at least four points, such as purpose, kind of data, typical "
+        "query and number of records accessed. Give one real example of each. Then explain how "
+        "data gets from the OLTP systems into the data warehouse.",
+        4,
+        "OLTP runs the business, with current, highly detailed data; OLAP analyses the business, "
+        "with historical, summarised data. OLTP is mostly writing and uses the ER model; OLAP is "
+        "mostly reading and uses star, snowflake or galaxy schemas. OLTP reads tens of records "
+        "per query, OLAP millions. Examples: a bank, supermarket or railway reservation server "
+        "(OLTP); an insurance company comparing policies by region, or a bank choosing an ATM "
+        "site (OLAP). ETL extracts data from the source systems, transforms it (integrates, "
+        "standardises, removes inconsistencies) and loads it into the warehouse.",
+        [
+            "Purpose and data: running the business with current detail vs analysing it with "
+            "historical, summarised data",
+            "Workload and design: writing with the ER model vs reading with star, snowflake or "
+            "galaxy schemas",
+            "Records accessed (tens vs millions), and one correct example of each",
+            "ETL: extract from the sources, transform (clean, integrate), load into the warehouse",
+        ],
+    ),
+    written(
+        "Explain the problems that can happen when transactions run at the same time: lost "
+        "update, dirty read and unrepeatable read, with a short example of each. Then explain "
+        "how lock-based concurrency control (shared and exclusive locks, and two-phase locking) "
+        "prevents them, and name one problem locking can cause.",
+        4,
+        "Lost update: two transactions read the same balance and both write, so one update is "
+        "lost. Dirty read: T2 reads a value T1 wrote, then T1 rolls back. Unrepeatable read: T1 "
+        "reads a value twice and gets different results because T2 changed it in between. "
+        "Shared locks let several transactions read; an exclusive lock is needed to write and "
+        "blocks everyone else. Two-phase locking: a growing phase (only acquire locks), then a "
+        "shrinking phase (only release), which makes schedules serialisable; strict 2PL holds "
+        "exclusive locks until commit, which prevents dirty reads. Locking can cause deadlock "
+        "(or starvation): two transactions each waiting for the other's lock.",
+        [
+            "Lost update and dirty read, each with an example",
+            "Unrepeatable read, with an example",
+            "Shared and exclusive locks, and two-phase locking (growing then shrinking phase)",
+            "One problem locking causes: deadlock or starvation, with an example",
+        ],
+    ),
+]
+
+SETS = {"A": SET_A, "B": SET_B, "C": SET_C}
