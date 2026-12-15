@@ -1,4 +1,4 @@
-"""`manage.py add_knowledge_check`: adds the week 1 knowledge check to an existing lesson in a
+"""`manage.py add_knowledge_check`: adds a weekly knowledge check to an existing lesson in a
 course's draft, never publishes, and never adds it twice."""
 
 from io import StringIO
@@ -10,20 +10,26 @@ from apps.accounts.models import Role
 from apps.activities import quiz
 from apps.activities.registry import validate_config
 from apps.catalog import services as catalog
-from apps.catalog.management.commands._knowledge_check_data import WEEK_1
+from apps.catalog.management.commands._knowledge_check_data import CHECKS, WEEK_1, WEEK_2
 from apps.catalog.models import Activity, ContentNode
 
 pytestmark = pytest.mark.django_db
 
 
-def test_week_1_is_10_choice_questions_each_with_its_answer():
-    assert len(WEEK_1) == 10
-    for q in WEEK_1:
+@pytest.mark.parametrize("questions", [WEEK_1, WEEK_2], ids=["week-1", "week-2"])
+def test_each_check_is_10_choice_questions_each_with_its_answer(questions):
+    assert len(questions) == 10
+    for q in questions:
         assert not quiz.is_written(q)
         assert len(q["choices"]) == 4 and 0 <= q["answer"] < 4 and q["explanation"].strip()
-    assert validate_config("mcq", {"questions": WEEK_1}, strict=True) == []
+    assert validate_config("mcq", {"questions": questions}, strict=True) == []
     # The correct answers are spread over the four choices, not all in one place.
-    assert {q["answer"] for q in WEEK_1} == {0, 1, 2, 3}
+    assert {q["answer"] for q in questions} == {0, 1, 2, 3}
+
+
+def test_the_checks_have_different_titles_and_questions():
+    assert CHECKS["week-2"] == ("Week 2 Knowledge Check", WEEK_2)
+    assert not {q["text"] for q in WEEK_1} & {q["text"] for q in WEEK_2}
 
 
 @pytest.fixture
@@ -86,6 +92,12 @@ def test_a_title_used_once_needs_no_module_and_the_settings_can_change(course):
     q = quizzes(catalog.open_version(course)).get()
     assert q.content_node.title == "Only here"
     assert q.config["pass_threshold"] == 0.7 and q.max_attempts == 2
+
+
+def test_check_picks_the_week_2_questions(course):
+    run("--course", course.slug, "--lesson", "Only here", "--check", "week-2")
+    q = quizzes(catalog.open_version(course)).get()
+    assert q.title == "Week 2 Knowledge Check" and q.config["questions"] == WEEK_2
 
 
 def test_it_is_not_added_twice_and_a_dry_run_changes_nothing(course):

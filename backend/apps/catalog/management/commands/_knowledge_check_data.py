@@ -1,7 +1,8 @@
 """Knowledge-check quizzes: short, easy choice questions (1 mark each, marked automatically) that
 check an intern has read the week's material.
 
-Kept in step with the "Week 1 Knowledge Check: 10 MCQs" doc. Used by
+Kept in step with the "Week 1 Knowledge Check: 10 MCQs" and "Week 2 Knowledge Check: 10 MCQs"
+docs. Used by
 `manage.py add_knowledge_check`.
 """
 
@@ -110,4 +111,101 @@ WEEK_1: list[dict[str, Any]] = [
     ),
 ]
 
-CHECKS = {"week-1": ("Week 1 Knowledge Check", WEEK_1)}
+WEEK_2: list[dict[str, Any]] = [
+    choice(
+        "In which year was Snowflake founded?",
+        ["2008", "2010", "2012", "2015"],
+        2,
+        "Snowflake was founded in 2012 in San Mateo, California, by three data warehouse "
+        "experts. (Video 01: Snowflake history, 7:46)",
+    ),
+    choice(
+        "Where can you run Snowflake?",
+        [
+            "Only in the cloud, on the major cloud platforms; there is no on-premises version",
+            "Only on servers in your own data centre",
+            "In the cloud or on-premises, whichever you prefer",
+            "Only on a laptop, as a desktop app",
+        ],
+        0,
+        "Snowflake is built only for the cloud and runs on three major cloud platforms; there is "
+        "no on-premises version. (Video 02: Snowflake architecture, 23:44)",
+    ),
+    choice(
+        'Which Snowflake layer is called the "brain" of Snowflake, handling sign-in, access '
+        "and metadata?",
+        [
+            "Storage layer",
+            "Compute layer (virtual warehouses)",
+            "Micro-partition layer",
+            "Cloud services layer",
+        ],
+        3,
+        "The cloud services layer is the brain: authentication and authorization, metadata, "
+        "query optimisation. (Video 02: Snowflake architecture, 8:50)",
+    ),
+    choice(
+        "What is Snowsight?",
+        [
+            "Snowflake's modern web interface, which replaces the legacy web UI",
+            "A command-line tool for loading files",
+            "A type of virtual warehouse",
+            "Snowflake's backup storage",
+        ],
+        0,
+        "Snowsight is the modern web UI (worksheets, dashboards, data and compute menus) that "
+        "replaces the legacy web UI. (Video 03: Snowsight, 1:10)",
+    ),
+    choice(
+        "How much does an X-Small virtual warehouse (a one-node cluster) cost to run?",
+        ["Half a credit per hour", "1 credit per hour", "2 credits per hour", "4 credits per hour"],
+        1,
+        "X-Small (1 node) costs 1 credit an hour; Small (2 nodes) costs 2. (Video 04: Snowflake "
+        "unique features, 8:41)",
+    ),
+    choice(
+        "Which of these describes Snowflake micro-partitions?",
+        [
+            "Files you can open and edit by hand",
+            "Immutable files of 50 to 500 MB (before compression), stored by column",
+            "One large file per table, rewritten on every insert",
+            "Row-based files of at most 1 MB",
+        ],
+        1,
+        "Micro-partitions are 50-500 MB uncompressed, immutable, encrypted, compressed and "
+        "columnar; new data creates new micro-partitions. (Video 05: Micro-partitions, 7:24)",
+    ),
+    choice(
+        "What is the default time travel period on Snowflake's Standard edition?",
+        ["0 days", "1 day", "7 days", "90 days"],
+        1,
+        "The default is 1 day on Standard (0 or 1 allowed); higher editions allow up to 90 days. "
+        "After it ends, data goes to fail-safe. (Video 06: Time travel, 5:12)",
+    ),
+    choice(
+        "Which table constraint does Snowflake actually enforce?",
+        ["PRIMARY KEY", "FOREIGN KEY", "UNIQUE", "NOT NULL"],
+        3,
+        "Snowflake enforces only NOT NULL; the others are kept as placeholders, for example to "
+        "ease migration. (Video 07: Information schema, 14:52)",
+    ),
+    choice(
+        "What must a SQL Server table have before change tracking can track its changes?",
+        ["An index on every column", "A trigger", "A primary key", "A timestamp column"],
+        2,
+        "Tables must have primary keys for change tracking to work. (Video 08: SQL Server change "
+        "tracking, 7:03)",
+    ),
+    choice(
+        "Which MySQL command removes old binary log files?",
+        ["DELETE BINARY LOGS", "DROP BINLOG", "TRUNCATE LOGS", "PURGE BINARY LOGS"],
+        3,
+        "PURGE BINARY LOGS TO '<file>' (or BEFORE '<date>') removes the older binlog files. "
+        "(Video 09: MySQL binary logs, 13:09)",
+    ),
+]
+
+CHECKS = {
+    "week-1": ("Week 1 Knowledge Check", WEEK_1),
+    "week-2": ("Week 2 Knowledge Check", WEEK_2),
+}
