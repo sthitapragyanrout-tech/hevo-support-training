@@ -113,23 +113,31 @@ WEEK_1: list[dict[str, Any]] = [
 
 WEEK_2: list[dict[str, Any]] = [
     choice(
-        "In which year was Snowflake founded?",
-        ["2008", "2010", "2012", "2015"],
-        2,
-        "Snowflake was founded in 2012 in San Mateo, California, by three data warehouse "
-        "experts. (Video 01: Snowflake history, 7:46)",
+        "In a data warehouse, where is data held for a short time after it is extracted from "
+        "the sources and before it is loaded into the warehouse?",
+        ["In a data mart", "In the staging area", "In an OLAP cube", "In the fact table"],
+        1,
+        "The staging area (staging database) is temporary storage between extraction and "
+        "loading. (Data warehousing video 2, 7:42; also video 1, 50:34)",
     ),
     choice(
-        "Where can you run Snowflake?",
+        "Compared with the operational systems, what kind of data does a data warehouse hold?",
         [
-            "Only in the cloud, on the major cloud platforms; there is no on-premises version",
-            "Only on servers in your own data centre",
-            "In the cloud or on-premises, whichever you prefer",
-            "Only on a laptop, as a desktop app",
+            "Historical data, not real-time data",
+            "Only today's live transactions",
+            "Only data typed in by hand",
+            "Only images and documents",
         ],
         0,
-        "Snowflake is built only for the cloud and runs on three major cloud platforms; there is "
-        "no on-premises version. (Video 02: Snowflake architecture, 23:44)",
+        "Operational systems hold current, real-time data; the warehouse holds historical data "
+        "for analysis. (Data warehousing video 1, 16:30)",
+    ),
+    choice(
+        "Which of these is a popular ETL tool named in the data warehousing webinar?",
+        ["Microsoft Word", "Snowsight", "Informatica", "Photoshop"],
+        2,
+        "Informatica and Talend were named as the most popular tools for extraction, "
+        "transformation and loading. (Data warehousing video 1, 37:55)",
     ),
     choice(
         'Which Snowflake layer is called the "brain" of Snowflake, handling sign-in, access '
@@ -155,13 +163,6 @@ WEEK_2: list[dict[str, Any]] = [
         0,
         "Snowsight is the modern web UI (worksheets, dashboards, data and compute menus) that "
         "replaces the legacy web UI. (Video 03: Snowsight, 1:10)",
-    ),
-    choice(
-        "How much does an X-Small virtual warehouse (a one-node cluster) cost to run?",
-        ["Half a credit per hour", "1 credit per hour", "2 credits per hour", "4 credits per hour"],
-        1,
-        "X-Small (1 node) costs 1 credit an hour; Small (2 nodes) costs 2. (Video 04: Snowflake "
-        "unique features, 8:41)",
     ),
     choice(
         "Which of these describes Snowflake micro-partitions?",
