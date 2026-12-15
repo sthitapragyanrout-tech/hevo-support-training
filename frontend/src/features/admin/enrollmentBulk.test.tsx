@@ -79,16 +79,26 @@ describe('selecting rows', () => {
     )
   })
 
-  it('reaches every one-person action from Manage', async () => {
+  it('puts the common actions on icons and the rest behind the three dots', async () => {
     mockApi(ENROLL, routes())
     renderAt('/admin/enrollments')
     const ben = (await screen.findByText('Ben Bell')).closest('tr')!
-    fireEvent.click(within(ben).getByRole('button', { name: /^Manage / }))
+    expect(
+      within(ben)
+        .getAllByRole('button')
+        .map((b) => b.getAttribute('aria-label')),
+    ).toEqual([
+      'Mentor for Ben Bell',
+      'Start date for Ben Bell',
+      'Modules for Ben Bell',
+      expect.stringMatching(/^More for Ben Bell/),
+    ])
+    fireEvent.click(within(ben).getByRole('button', { name: /^More for / }))
     const panel = await screen.findByRole('dialog', { name: 'Manage Ben Bell' })
     const items = within(panel)
       .getAllByRole('listitem')
       .map((i) => i.querySelector('strong')?.textContent)
-    expect(items).toEqual(['Mentor', 'Group', 'Start date', 'Modules', 'Sessions', 'Withdraw'])
+    expect(items).toEqual(['Group', 'Sessions', 'Withdraw'])
   })
 })
 
@@ -342,5 +352,59 @@ describe('bulk modules', () => {
     expect(await within(dialog).findByText(/Can’t apply/)).toBeInTheDocument()
     expect(dialog).toHaveTextContent('Ben Bell: Basics')
     expect(within(dialog).getByRole('button', { name: 'Confirm' })).toBeDisabled()
+  })
+})
+
+describe('bulk move to newest', () => {
+  it('shows who moves and who is left as they are, then moves the rest', async () => {
+    const calls = mockApi(
+      ENROLL,
+      routes({
+        'POST /api/v1/admin/enrollments/bulk/move/': (call: Call) =>
+          (call.body as { targets?: object }).targets
+            ? { body: { moved: 1, skipped: [], enrollments: [] } }
+            : {
+                body: {
+                  people: [
+                    {
+                      id: 1,
+                      name: 'Lea Learner',
+                      course: 'CX Onboarding',
+                      from: 1,
+                      to: 3,
+                      to_version_id: 30,
+                      can_apply: true,
+                      blockers: [],
+                      counts: {},
+                    },
+                    {
+                      id: 2,
+                      name: 'Ben Bell',
+                      course: 'CX Onboarding',
+                      from: 3,
+                      to: 3,
+                      to_version_id: 30,
+                      can_apply: false,
+                      blockers: ['They are already on the newest version.'],
+                      counts: null,
+                    },
+                  ],
+                },
+              },
+      }),
+    )
+    renderAt('/admin/enrollments')
+    await tick('Lea Learner')
+    await tick('Ben Bell')
+    fireEvent.click(screen.getByRole('button', { name: 'Move to newest' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByText(/version 1 → 3/)).toBeInTheDocument()
+    expect(dialog).toHaveTextContent('already on the newest version')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Move 1 person' }))
+    expect(await screen.findByText(/Moved 1 person to the newest version/)).toBeInTheDocument()
+    expect(posts(calls, '/bulk/move/')[1].body).toEqual({
+      enrollment_ids: [1],
+      targets: { 1: 30 },
+    })
   })
 })

@@ -6,6 +6,7 @@ export function BulkBar({
   onMentor,
   onStartDate,
   onModules,
+  onMove,
   oneCourse,
   onClear,
 }: {
@@ -13,6 +14,7 @@ export function BulkBar({
   onMentor: () => void
   onStartDate: () => void
   onModules: () => void
+  onMove: () => void
   /** Modules can be changed together only for people on one course. */
   oneCourse: boolean
   onClear: () => void
@@ -34,6 +36,9 @@ export function BulkBar({
         aria-describedby={oneCourse ? undefined : 'bulk-modules-why'}
       >
         Modules
+      </button>
+      <button type="button" className="btn btn-sm" onClick={onMove}>
+        Move to newest
       </button>
       {!oneCourse && (
         <span id="bulk-modules-why" className={page.muted}>

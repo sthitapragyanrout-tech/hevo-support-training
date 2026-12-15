@@ -1096,6 +1096,25 @@ export interface ProgramRow {
   courses: ProgramCourseRow[]
 }
 
+export interface ProgramMember {
+  id: number
+  name: string
+  email: string
+  courses: { enrollment_id: number; title: string }[]
+}
+
+export interface BulkMovePerson {
+  id: number
+  name: string
+  course: string
+  from: number
+  to: number | null
+  to_version_id: number | null
+  can_apply: boolean
+  blockers: string[]
+  counts: Record<string, number> | null
+}
+
 export interface ProgramBody {
   name: string
   description: string
@@ -1465,6 +1484,25 @@ export const adminApi = {
         new_modules_off: newModulesOff,
       }),
     ),
+  bulkMovePreview: (ids: number[]) =>
+    request<{ people: BulkMovePerson[] }>(
+      admin('enrollments/bulk/move/'),
+      send('POST', { enrollment_ids: ids }),
+    ),
+  bulkMove: (ids: number[], targets: Record<number, number>) =>
+    request<{
+      moved: number
+      skipped: { id: number; name: string; reason: string }[]
+      enrollments: EnrollmentRow[]
+    }>(admin('enrollments/bulk/move/'), send('POST', { enrollment_ids: ids, targets })),
+  programMembers: (id: number) =>
+    request<{ results: ProgramMember[] }>(admin(`programs/${id}/members/`)),
+  removeProgramMembers: (id: number, userIds: number[], withdraw: boolean) =>
+    request<{ people: number; enrollments: number; withdrawn: number; program: ProgramRow }>(
+      admin(`programs/${id}/members/`),
+      send('POST', { user_ids: userIds, withdraw }),
+    ),
+  deleteProgram: (id: number) => request<void>(admin(`programs/${id}/`), { method: 'DELETE' }),
   programs: (archived = false) =>
     request<{ results: ProgramRow[] }>(admin('programs/', { archived: archived ? 1 : undefined })),
   createProgram: (body: ProgramBody) => request<ProgramRow>(admin('programs/'), send('POST', body)),

@@ -5,9 +5,20 @@ import { mockApi, page, renderAt, type Call } from './testHelpers'
 
 afterEach(() => vi.unstubAllGlobals())
 
-/** Every action on a row sits behind its Manage button. */
+const ICONS: Record<string, RegExp> = {
+  Mentor: /^Mentor for /,
+  'Start date': /^Start date for /,
+  Modules: /^Modules for /,
+  'Move to newest': /^Move .* to version /,
+}
+
+/** Mentor, start date, modules and the move have an icon in the row; the rest sit behind ⋯. */
 async function manage(action: string, scope: HTMLElement = document.body) {
-  fireEvent.click(await within(scope).findByRole('button', { name: /^Manage / }))
+  if (ICONS[action]) {
+    fireEvent.click(await within(scope).findByRole('button', { name: ICONS[action] }))
+    return
+  }
+  fireEvent.click(await within(scope).findByRole('button', { name: /^More for / }))
   const panel = await screen.findByRole('dialog', { name: /^Manage / })
   fireEvent.click(within(panel).getByRole('button', { name: new RegExp(`^${action}`) }))
 }
@@ -95,11 +106,8 @@ describe('the list', () => {
     const ola = screen.getByText('Ola Other').closest('tr')!
     expect(ola).toHaveTextContent('newest is 3')
     expect(ola).toHaveTextContent('Shared pool')
-    fireEvent.click(within(ola).getByRole('button', { name: /^Manage / }))
-    expect(screen.getByRole('button', { name: /^Move to newest/ })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
-    fireEvent.click(within(lea).getByRole('button', { name: /^Manage / }))
-    expect(screen.queryByRole('button', { name: /^Move to newest/ })).not.toBeInTheDocument()
+    expect(within(ola).getByRole('button', { name: /^Move .* to version 3/ })).toBeInTheDocument()
+    expect(within(lea).queryByRole('button', { name: /^Move / })).not.toBeInTheDocument()
   })
 
   it('filters by course, group, status and older version', async () => {
@@ -1018,11 +1026,71 @@ describe('programs', () => {
       },
     })
     renderAt('/admin/programs')
-    fireEvent.click(await screen.findByRole('button', { name: 'Enroll missing' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Enroll on new courses' }))
     expect(await screen.findByText('Enrolled 3 new enrollments for 3 people.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
     expect(await screen.findByText('March cohort is archived.')).toBeInTheDocument()
     expect(posts(calls, '/5/archive/')).toHaveLength(1)
+  })
+
+  it('lists a group’s people and removes some, with or without withdrawing them', async () => {
+    const calls = mockApi(ENROLL, {
+      ...base(),
+      'GET /api/v1/admin/programs/5/members/': {
+        results: [
+          {
+            id: 7,
+            name: 'Ann Ames',
+            email: 'ann@e.com',
+            courses: [{ enrollment_id: 1, title: 'CX Onboarding' }],
+          },
+          {
+            id: 8,
+            name: 'Ben Bell',
+            email: 'ben@e.com',
+            courses: [{ enrollment_id: 2, title: 'CX Onboarding' }],
+          },
+        ],
+      },
+      'POST /api/v1/admin/programs/5/members/': {
+        people: 1,
+        enrollments: 1,
+        withdrawn: 1,
+        program: program({ members: 1 }),
+      },
+    })
+    renderAt('/admin/programs')
+    fireEvent.click(await screen.findByRole('button', { name: 'People' }))
+    const dialog = await screen.findByRole('dialog', {
+      name: 'People in March cohort',
+    })
+    expect(await within(dialog).findByText('Ann Ames')).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Select Ben Bell' }))
+    fireEvent.click(within(dialog).getByRole('radio', { name: /Also withdraw them/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove and withdraw 1' }))
+    expect(await screen.findByText(/withdrew them from 1 course enrollment/)).toBeInTheDocument()
+    expect(posts(calls, '/5/members/')[0].body).toEqual({
+      user_ids: [8],
+      withdraw: true,
+    })
+  })
+
+  it('keeps Delete off while the group has people, and deletes an empty one after confirming', async () => {
+    const calls = mockApi(ENROLL, {
+      ...base([program(), program({ id: 6, name: 'Empty', members: 0 })]),
+      'DELETE /api/v1/admin/programs/6/': { status: 204, body: null },
+    })
+    renderAt('/admin/programs')
+    const full = (await screen.findByText('March cohort')).closest('tr')!
+    expect(within(full).getByRole('button', { name: 'Delete' })).toBeDisabled()
+    const empty = screen.getByText('Empty').closest('tr')!
+    fireEvent.click(within(empty).getByRole('button', { name: 'Delete' }))
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Delete Empty?',
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete group' }))
+    expect(await screen.findByText('Empty is deleted.')).toBeInTheDocument()
+    expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(1)
   })
 
   it('shows a refusal from the server', async () => {
