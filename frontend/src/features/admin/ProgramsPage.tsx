@@ -5,7 +5,9 @@ import { PageState } from '../../components/PageState'
 import { AdminPage } from './AdminPage'
 import { adminApi, type ProgramRow } from './adminApi'
 import { formatWhen } from './format'
+import { ProgramDeleteDialog } from './ProgramDeleteDialog'
 import { ProgramDialog } from './ProgramDialog'
+import { ProgramMembersDialog } from './ProgramMembersDialog'
 import { useQuery } from './useQuery'
 import styles from './people.module.css'
 import page from './enrollment.module.css'
@@ -13,6 +15,8 @@ import page from './enrollment.module.css'
 export function ProgramsPage() {
   const [archived, setArchived] = useState(false)
   const [editing, setEditing] = useState<ProgramRow | 'new' | null>(null)
+  const [members, setMembers] = useState<ProgramRow | null>(null)
+  const [deleting, setDeleting] = useState<ProgramRow | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const programs = useQuery(() => adminApi.programs(archived), `programs:${archived}`)
   const options = useQuery(() => adminApi.enrollOptions(), 'enroll-options')
@@ -62,7 +66,12 @@ export function ProgramsPage() {
       render: (p) =>
         p.starts_on || p.ends_on ? `${formatWhen(p.starts_on)} – ${formatWhen(p.ends_on)}` : '—',
     },
-    { key: 'members', header: 'People', align: 'end', render: (p) => p.members },
+    {
+      key: 'members',
+      header: 'People',
+      align: 'end',
+      render: (p) => p.members,
+    },
     {
       key: 'actions',
       header: '',
@@ -84,11 +93,14 @@ export function ProgramsPage() {
               <button type="button" className="btn btn-sm" onClick={() => setEditing(p)}>
                 Edit
               </button>
+              <button type="button" className="btn btn-sm" onClick={() => setMembers(p)}>
+                People
+              </button>
               {p.members > 0 && (
                 <button
                   type="button"
                   className="btn btn-sm"
-                  title="Enroll its people on any course added since"
+                  title="Enroll everyone already in this group on any course added to it since they joined"
                   onClick={() =>
                     void run(async () => {
                       const r = await adminApi.enrollMissing(p.id)
@@ -98,7 +110,7 @@ export function ProgramsPage() {
                     })
                   }
                 >
-                  Enroll missing
+                  Enroll on new courses
                 </button>
               )}
               <button
@@ -111,6 +123,19 @@ export function ProgramsPage() {
                 }
               >
                 Archive
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                disabled={p.members > 0}
+                title={
+                  p.members > 0
+                    ? `Remove its ${plural(p.members, 'person', 'people')} first (People)`
+                    : 'Delete this group'
+                }
+                onClick={() => setDeleting(p)}
+              >
+                Delete
               </button>
             </>
           )}
@@ -157,6 +182,28 @@ export function ProgramsPage() {
               ? 'No archived groups.'
               : 'No groups yet. Create one (for example L1) to enroll people together.'
           }
+        />
+      )}
+      {members && (
+        <ProgramMembersDialog
+          program={members}
+          onClose={() => setMembers(null)}
+          onDone={(text) => {
+            setMembers(null)
+            setMessage(text)
+            programs.reload()
+          }}
+        />
+      )}
+      {deleting && (
+        <ProgramDeleteDialog
+          program={deleting}
+          onClose={() => setDeleting(null)}
+          onDone={(text) => {
+            setDeleting(null)
+            setMessage(text)
+            programs.reload()
+          }}
         />
       )}
       {editing && options.data && (

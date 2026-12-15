@@ -655,6 +655,74 @@ class BulkModulesView(_View):
         )
 
 
+class BulkMigrateView(_View):
+    """Move several people to the newest published version of their course. POST
+    `{"enrollment_ids": [...]}` shows, for each, what would happen (nothing changes). With
+    `"targets": {enrollment id: version id}` (the versions the preview showed) it moves everyone
+    who can be moved, with the same rules as one person's move; the rest are listed with why."""
+
+    def post(self, request: Request) -> Response:
+        body = _body(request)
+        ids = _bulk_ids(body)
+        rows = list(_queryset().filter(pk__in=ids).order_by("pk"))
+        if len(rows) != len(ids):
+            raise ConsoleError("Some of those enrollments don’t exist.", 404)
+        targets = body.get("targets")
+        if targets is None:
+            people = []
+            for row in rows:
+                p = migration.preview(row)
+                people.append(
+                    {
+                        "id": row.pk,
+                        "name": _name(row.user),
+                        "course": _title(row.version),
+                        "from": p["from"]["number"],
+                        "to": p["to"]["number"] if p.get("to") else None,
+                        "to_version_id": p["to"]["id"] if p.get("to") else None,
+                        "can_apply": p["can_apply"],
+                        "blockers": p["blockers"],
+                        "counts": p.get("counts"),
+                    }
+                )
+            return Response({"people": people})
+        if not isinstance(targets, dict):
+            raise ConsoleError("Targets must say which version each person moves to.")
+        batch = new_batch_id()
+        moved, skipped = 0, []
+        for row in rows:
+            try:
+                to_id = int(targets[str(row.pk)])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ConsoleError("Open the preview again.") from exc
+            try:
+                result = migration.apply(row, to_version_id=to_id, by=request.user)
+            except (EnrollmentError, SimError) as exc:
+                skipped.append({"id": row.pk, "name": _name(row.user), "reason": exc.message})
+                continue
+            moved += 1
+            audit.record(
+                request,
+                "enrollments.migrate",
+                target_type="enrollment",
+                target_id=row.pk,
+                target_label=_label(row),
+                changes={
+                    "from": result["from"]["number"],
+                    "to": result["to"]["number"],
+                    **result["counts"],
+                    "batch": batch,
+                },
+            )
+        return Response(
+            {
+                "moved": moved,
+                "skipped": skipped,
+                "enrollments": enrollment_rows(list(_queryset().filter(pk__in=ids))),
+            }
+        )
+
+
 class GroupView(_View):
     """Set or clear the group (program) an enrollment counts under: `{"program_id": id|null}`.
     PUT shows what changes first (modules, sessions; own settings kept) and saves with the
@@ -1029,6 +1097,52 @@ class ProgramDetailView(_View):
             },
         )
         return Response(after)
+
+    def delete(self, request: Request, pk: int) -> Response:
+        program = get_object_or_404(Program, pk=pk)
+        impact.delete_program(program)
+        audit.record(
+            request,
+            "programs.delete",
+            target_type="program",
+            target_id=pk,
+            target_label=program.name,
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ProgramMembersView(_View):
+    """The people counting under a group, and what they are enrolled on through it. POST
+    `{"user_ids": [...], "withdraw": bool}` takes them out of the group; with `withdraw`, their
+    enrollments in it are withdrawn too."""
+
+    def get(self, request: Request, pk: int) -> Response:
+        program = get_object_or_404(Program, pk=pk)
+        return Response({"results": impact.group_members(program)})
+
+    def post(self, request: Request, pk: int) -> Response:
+        program = get_object_or_404(Program, pk=pk)
+        body = _body(request)
+        raw = body.get("user_ids")
+        if (
+            not isinstance(raw, list)
+            or not raw
+            or not all(isinstance(i, int) and not isinstance(i, bool) for i in raw)
+        ):
+            raise ConsoleError("Choose at least one person.")
+        if len(raw) > MAX_BULK:
+            raise ConsoleError(f"Choose at most {MAX_BULK} at a time.")
+        withdraw = body.get("withdraw") is True
+        result = impact.remove_members(program, list(set(raw)), withdraw=withdraw, by=request.user)
+        audit.record(
+            request,
+            "programs.remove_members",
+            target_type="program",
+            target_id=program.pk,
+            target_label=program.name,
+            changes={**result, "withdrawn_too": withdraw, "batch": new_batch_id()},
+        )
+        return Response({**result, "program": _program(program)})
 
 
 class ProgramArchiveView(_View):

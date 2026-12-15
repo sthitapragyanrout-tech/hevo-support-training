@@ -829,3 +829,90 @@ def change_group(enrollment: Enrollment, program: Program | None, token: Any) ->
             "to": program.name if program else "no group",
         },
     }
+
+
+# ------------------------------------------------------------------- members of a group
+
+
+def group_members(program: Program) -> list[dict[str, Any]]:
+    """Everyone with an active enrollment counting under `program`, and what those are."""
+    rows = (
+        Enrollment.objects.filter(program=program, state=Enrollment.State.ACTIVE)
+        .select_related("user", "course", "version__root_node")
+        .order_by("user__email", "course__id")
+    )
+    people: dict[int, dict[str, Any]] = {}
+    for e in rows:
+        who = people.setdefault(
+            e.user_id,
+            {
+                "id": e.user_id,
+                "name": e.user.get_full_name() or e.user.email,
+                "email": e.user.email,
+                "courses": [],
+            },
+        )
+        who["courses"].append(
+            {
+                "enrollment_id": e.pk,
+                "title": e.version.root_node.title if e.version.root_node else e.course.slug,
+            }
+        )
+    return list(people.values())
+
+
+def remove_members(program: Program, user_ids: list[int], *, withdraw: bool, by) -> dict[str, int]:
+    """Take people out of a group, all or nothing. By default their enrollments stay (they just
+    stop counting under the group, so its module settings stop applying to them). With
+    `withdraw`, their enrollments counting under the group are withdrawn as well."""
+    from . import services
+
+    with transaction.atomic():
+        wanted = list(
+            Enrollment.objects.filter(program=program, user_id__in=user_ids)
+            .order_by("pk")
+            .values_list("pk", "course_id", "state")
+        )
+        if not wanted:
+            raise EnrollmentError("None of those people are in this group.")
+        locks.courses(sorted({c for _, c, _ in wanted}))
+        rows = locks.enrollments([pk for pk, _, _ in wanted])
+        out = {"people": len({r.user_id for r in rows}), "enrollments": 0, "withdrawn": 0}
+        for row in rows:
+            if row.state == Enrollment.State.ACTIVE:
+                if withdraw:
+                    services.withdraw(row, f"Removed from {program.name}", by=by)
+                    out["withdrawn"] += 1
+                    Enrollment.objects.filter(pk=row.pk).update(program=None)
+                else:
+                    first = change_group(row, None, None)
+                    change_group(row, None, first["preview"]["impact_token"])
+            else:
+                Enrollment.objects.filter(pk=row.pk).update(program=None)
+            out["enrollments"] += 1
+    return out
+
+
+def delete_program(program: Program) -> None:
+    """Delete a group that has no one in it. Its course list and module settings go with it;
+    withdrawn enrollments that still carry its name just lose the label."""
+    from apps.live.models import SessionGroup
+
+    with transaction.atomic():
+        tagged = list(
+            Enrollment.objects.filter(program=program).values_list("pk", "course_id", "state")
+        )
+        locks.courses(sorted({c for _, c, _ in tagged}))
+        rows = locks.enrollments([pk for pk, _, _ in tagged])
+        members = len({r.user_id for r in rows if r.state == Enrollment.State.ACTIVE})
+        if members:
+            raise Conflict(
+                f"{program.name} still has {members} "
+                f"{'person' if members == 1 else 'people'}. Remove them first."
+            )
+        if SessionGroup.objects.filter(program=program).exists():
+            raise Conflict(
+                f"{program.name} is used by live sessions. Take it off those sessions first."
+            )
+        GroupModuleSetting.objects.filter(program=program).delete()
+        program.delete()

@@ -419,3 +419,18 @@
   flex: 1 1 12rem;
   min-width: 0;
 }
+
+/* A long list inside a dialog scrolls on its own, so the buttons below stay in view. */
+.scrollList {
+  max-height: 38vh;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--sp-2);
+}
+
+/* The icon buttons on an enrollment row stay on one line: five small squares need no wrapping. */
+.iconActions {
+  flex-wrap: nowrap;
+  min-width: max-content;
+}

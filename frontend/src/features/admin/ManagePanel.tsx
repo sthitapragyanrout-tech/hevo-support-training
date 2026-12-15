@@ -2,10 +2,10 @@ import { Dialog } from '../../components/Dialog'
 import type { EnrollmentRow } from './adminApi'
 import page from './enrollment.module.css'
 
-export type ManageAction =
-  'mentor' | 'group' | 'startDate' | 'modules' | 'sessions' | 'move' | 'withdraw'
+export type ManageAction = 'group' | 'sessions' | 'withdraw'
 
-/** Everything that can be done to one active enrollment, behind one button. Each choice opens
+/** The less common things to do to one active enrollment, behind the ⋯ button (mentor, start
+ * date, modules and moving to the newest version have their own icons in the row). Each choice opens
  * the same dialog it always did. A dialog rather than a drop-down, so a table that scrolls
  * sideways never cuts it off; opened from the page, not inside the row. */
 export function ManagePanel({
@@ -18,22 +18,12 @@ export function ManagePanel({
   onClose: () => void
 }) {
   const actions: { key: ManageAction; label: string; hint: string }[] = [
-    { key: 'mentor', label: 'Mentor', hint: 'Who rates their work on this course' },
     { key: 'group', label: 'Group', hint: 'The group they count under' },
-    { key: 'startDate', label: 'Start date', hint: 'The day their weeks count from' },
-    ...(row.modules.total > 1
-      ? [{ key: 'modules' as const, label: 'Modules', hint: 'Which modules they can open' }]
-      : []),
-    { key: 'sessions', label: 'Sessions', hint: 'Live sessions they’re left out of' },
-    ...(row.version.older
-      ? [
-          {
-            key: 'move' as const,
-            label: 'Move to newest',
-            hint: `From version ${row.version.number} to ${row.version.latest_number}`,
-          },
-        ]
-      : []),
+    {
+      key: 'sessions',
+      label: 'Sessions',
+      hint: 'Live sessions they’re left out of',
+    },
     { key: 'withdraw', label: 'Withdraw', hint: 'Take them off this course' },
   ]
   return (

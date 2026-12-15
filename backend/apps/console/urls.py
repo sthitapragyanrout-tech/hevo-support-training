@@ -165,6 +165,11 @@ urlpatterns = [
         name="enrollment-bulk-mentor",
     ),
     path(
+        "enrollments/bulk/move/",
+        enrollments.BulkMigrateView.as_view(),
+        name="enrollment-bulk-move",
+    ),
+    path(
         "enrollments/start-date/",
         enrollments.StartDateView.as_view(),
         name="enrollment-start-dates",
@@ -215,6 +220,11 @@ urlpatterns = [
     ),
     path("programs/", enrollments.ProgramListView.as_view(), name="programs"),
     path("programs/<int:pk>/", enrollments.ProgramDetailView.as_view(), name="program"),
+    path(
+        "programs/<int:pk>/members/",
+        enrollments.ProgramMembersView.as_view(),
+        name="program-members",
+    ),
     path(
         "programs/<int:pk>/archive/",
         enrollments.ProgramArchiveView.as_view(),

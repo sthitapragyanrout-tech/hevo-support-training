@@ -10,6 +10,8 @@ import { BulkModulesDialog } from './BulkModulesDialog'
 import { EnrollDialog } from './EnrollDialog'
 import { formatWhen } from './format'
 import { GroupDialog } from './GroupDialog'
+import { IconButton } from '../../components/IconButton'
+import { BulkMoveDialog } from './BulkMoveDialog'
 import { ManagePanel } from './ManagePanel'
 import { MentorDialog } from './MentorDialog'
 import { ModulesDialog } from './ModulesDialog'
@@ -26,7 +28,10 @@ type Open =
   | { kind: 'enroll' }
   | { kind: 'bulk' }
   | { kind: 'startDates' }
-  | { kind: 'bulkMentor' | 'bulkStartDate' | 'bulkModules'; rows: EnrollmentRow[] }
+  | {
+      kind: 'bulkMentor' | 'bulkStartDate' | 'bulkModules' | 'bulkMove'
+      rows: EnrollmentRow[]
+    }
   | { kind: 'manage'; row: EnrollmentRow }
   | {
       kind: 'mentor' | 'group' | 'modules' | 'sessions' | 'withdraw' | 'move' | 'startDate'
@@ -165,16 +170,39 @@ export function EnrollmentsPage() {
       header: '',
       align: 'end',
       render: (e) => (
-        <span className={page.rowActions}>
+        <span className={`${page.rowActions} ${page.iconActions}`}>
           {e.state === 'active' ? (
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-label={`Manage ${e.user.name} on ${e.course.title}`}
-              onClick={() => setOpen({ kind: 'manage', row: e })}
-            >
-              Manage
-            </button>
+            <>
+              <IconButton
+                icon="user"
+                label={`Mentor for ${e.user.name}`}
+                onClick={() => setOpen({ kind: 'mentor', row: e })}
+              />
+              <IconButton
+                icon="calendar"
+                label={`Start date for ${e.user.name}`}
+                onClick={() => setOpen({ kind: 'startDate', row: e })}
+              />
+              {e.modules.total > 1 && (
+                <IconButton
+                  icon="modules"
+                  label={`Modules for ${e.user.name}`}
+                  onClick={() => setOpen({ kind: 'modules', row: e })}
+                />
+              )}
+              {e.version.older && (
+                <IconButton
+                  icon="moveUp"
+                  label={`Move ${e.user.name} to version ${e.version.latest_number}`}
+                  onClick={() => setOpen({ kind: 'move', row: e })}
+                />
+              )}
+              <IconButton
+                icon="more"
+                label={`More for ${e.user.name} on ${e.course.title}`}
+                onClick={() => setOpen({ kind: 'manage', row: e })}
+              />
+            </>
           ) : (
             <button type="button" className="btn btn-sm" onClick={() => void reenroll(e)}>
               Enroll again
@@ -300,6 +328,7 @@ export function EnrollmentsPage() {
           onMentor={() => setOpen({ kind: 'bulkMentor', rows: selected })}
           onStartDate={() => setOpen({ kind: 'bulkStartDate', rows: selected })}
           onModules={() => setOpen({ kind: 'bulkModules', rows: selected })}
+          onMove={() => setOpen({ kind: 'bulkMove', rows: selected })}
           oneCourse={new Set(selected.map((e) => e.course.id)).size === 1}
           onClear={() => pick(new Set())}
         />
@@ -382,6 +411,9 @@ export function EnrollmentsPage() {
       )}
       {open?.kind === 'bulkStartDate' && (
         <StartDateDialog rows={open.rows} onClose={() => setOpen(null)} onDone={bulkDone} />
+      )}
+      {open?.kind === 'bulkMove' && (
+        <BulkMoveDialog rows={open.rows} onClose={() => setOpen(null)} onDone={bulkDone} />
       )}
       {open?.kind === 'withdraw' && (
         <WithdrawDialog row={open.row} onClose={() => setOpen(null)} onDone={done} />
