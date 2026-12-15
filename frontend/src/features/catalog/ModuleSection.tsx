@@ -111,14 +111,37 @@ export function ModuleSection({
       <header className={styles.detailedHeader}>
         <div>
           <h3 id={`${listId}-title`} className={styles.detailedTitle}>
-            <span className="sr-only">Module {module.number}: </span>
-            {module.node.title}
+            {onToggle ? (
+              <button
+                type="button"
+                className={styles.detailedToggle}
+                aria-expanded={open}
+                aria-controls={listId}
+                onClick={onToggle}
+              >
+                <span className={`${styles.chevron} ${open ? styles.chevronOpen : ''}`}>
+                  <Icon name="chevronRight" size={16} />
+                </span>
+                <span>
+                  <span className="sr-only">Module {module.number}: </span>
+                  {module.node.title}
+                </span>
+              </button>
+            ) : (
+              <>
+                <span className="sr-only">Module {module.number}: </span>
+                {module.node.title}
+              </>
+            )}
           </h3>
           {summary && <p className={styles.summary}>{summary}</p>}
         </div>
         <p className={styles.meta}>{meta}</p>
       </header>
-      <div className={styles.lessons}>{list}</div>
+      {/* hidden, not unmounted: aria-controls keeps pointing at a real element */}
+      <div className={styles.lessons} hidden={!open}>
+        {list}
+      </div>
     </section>
   )
 }
