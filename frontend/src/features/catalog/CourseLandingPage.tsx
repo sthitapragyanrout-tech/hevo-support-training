@@ -29,6 +29,16 @@ import { hasStarted } from './useProgress'
 export function CourseLandingPage() {
   const { courseId, preview, basePath, root, modules, lessons, progress } = useCourse()
   const [query, setQuery] = useState('')
+  // Modules the learner folded away. Filtering always shows matches.
+  const [folded, setFolded] = useState<ReadonlySet<number>>(new Set())
+  const allFolded = modules.length > 0 && modules.every((m) => folded.has(m.node.id))
+  function toggleFolded(id: number) {
+    setFolded((prev) => {
+      const next = new Set(prev)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
+  }
 
   useEffect(() => {
     document.title = `${root.title} · Hevo Support Training`
@@ -244,6 +254,17 @@ export function CourseLandingPage() {
             <h2 id="curriculum-heading" className={styles.sectionHeading}>
               Your path through the course
             </h2>
+            {modules.length > 1 && !query.trim() && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() =>
+                  setFolded(allFolded ? new Set() : new Set(modules.map((m) => m.node.id)))
+                }
+              >
+                {allFolded ? 'Expand all' : 'Collapse all'}
+              </button>
+            )}
             {lessons.length > 0 && (
               <input
                 type="search"
@@ -297,6 +318,8 @@ export function CourseLandingPage() {
                       lockedHintOf={(lesson) => unlockHint(lesson, progress)}
                       markerState={moduleMarker(module, progress, target?.moduleId ?? null)}
                       variant="detailed"
+                      open={filtering || !folded.has(module.node.id)}
+                      onToggle={filtering ? undefined : () => toggleFolded(module.node.id)}
                     />
                     {!filtering &&
                       afterModule(module.node.id).map((x) => (

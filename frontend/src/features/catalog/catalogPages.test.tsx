@@ -139,6 +139,26 @@ describe('Course landing', () => {
     expect(screen.getByText(/No lessons match/)).toBeInTheDocument()
   })
 
+  it('folds a module away and back, and Collapse all folds every module', async () => {
+    mockApi()
+    renderAt('/courses/1')
+    const toggle = await screen.findByRole('button', { name: /Fundamentals/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('link', { name: /Pipelines/ })).toBeVisible()
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('link', { name: /Pipelines/, hidden: true })).not.toBeVisible()
+
+    fireEvent.click(toggle)
+    expect(screen.getByRole('link', { name: /Pipelines/ })).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse all' }))
+    expect(screen.queryByRole('link', { name: /Pipelines/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Expand all' }))
+    expect(screen.getByRole('link', { name: /Pipelines/ })).toBeVisible()
+  })
+
   it('shows the certificate card once it is earned, with a link to it', async () => {
     mockApi({ summary: { courses: [certCourse({ certificate: CERT })] } })
     renderAt('/courses/1')
