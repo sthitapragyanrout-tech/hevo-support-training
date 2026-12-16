@@ -46,7 +46,7 @@ DESCRIPTION = (
 
 # (lesson title, Debug Lab page, minutes, what it is for)
 START_HERE = [
-    ("Read the Debug Lab handbook", "guide", 15, "How the lab works, and the rules for each part."),
+    ("Read the Debug Lab handbook", "guide", 15, "How the lab works and the rules for each level."),
     (
         "Set up your destination",
         "destination",
@@ -60,6 +60,27 @@ START_HERE = [
         "Connect Pritunl and keep the helper running while you work in the lab.",
     ),
 ]
+
+
+# How many incidents Debug Lab has for each source and part (its incident sheet). Only used to
+# show learners a realistic time per lesson; keep in step when Debug Lab adds incidents.
+INCIDENTS: dict[tuple[str, str], int] = {
+    ("mysql", "A"): 13,
+    ("mysql", "B"): 4,
+    ("postgres", "A"): 13,
+    ("postgres", "B"): 4,
+    ("mssql", "A"): 8,
+    ("mssql", "B"): 2,
+    ("mongodb", "A"): 7,
+    ("mongodb", "B"): 3,
+    ("rest_api", "A"): 6,
+    ("rest_api", "B"): 2,
+    ("gsheets", "A"): 3,
+    ("gdrive", "A"): 5,
+    ("s3", "A"): 5,
+    ("platform", "A"): 3,
+    ("platform", "B"): 1,
+}
 
 
 def part_lesson_title(part: str) -> str:
@@ -84,6 +105,12 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             "--in-order", action="store_true", help="Learners go through lessons in order."
+        )
+        parser.add_argument(
+            "--minutes-per-incident",
+            type=int,
+            default=90,
+            help="Time shown per incident, in minutes (default 90: incidents take 1 to 2 hours).",
         )
         parser.add_argument(
             "--replace",
@@ -124,13 +151,21 @@ class Command(BaseCommand):
                     self.stdout.write(
                         f"Archived the existing “{TITLE}” course (slug “{old.slug}”)."
                     )
-                self._build(keys, owner, in_order=options["in_order"], dry=options["dry_run"])
+                self._build(
+                    keys,
+                    owner,
+                    in_order=options["in_order"],
+                    dry=options["dry_run"],
+                    per_incident=max(1, options["minutes_per_incident"]),
+                )
         except _DryRun:
             self.stdout.write("Dry run: nothing was changed.")
         except (services.NotEditable, services.InvalidOperation) as exc:
             raise CommandError(str(exc)) from exc
 
-    def _build(self, keys: list[str], owner, *, in_order: bool, dry: bool) -> None:
+    def _build(
+        self, keys: list[str], owner, *, in_order: bool, dry: bool, per_incident: int = 90
+    ) -> None:
         course = services.create_course(title=TITLE, description=DESCRIPTION, user=owner)
         version = services.get_or_create_draft(course)
         root = version.root_node
@@ -168,10 +203,15 @@ class Command(BaseCommand):
             )
             for key in keys_here:
                 name = SOURCES[key]
+                count = INCIDENTS.get((key, part), 1)
                 lesson = services.add_node(
                     module,
                     title=name,
-                    description=f"Build a {name} pipeline in Debug Lab and solve its incidents.",
+                    description=(
+                        f"Build a {name} pipeline in Debug Lab and solve its "
+                        f"{count} incident{'s' if count != 1 else ''}."
+                    ),
+                    estimated_minutes=count * per_incident,
                 )
                 services.add_activity(
                     lesson,
