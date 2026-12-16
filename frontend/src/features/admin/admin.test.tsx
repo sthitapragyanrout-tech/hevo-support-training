@@ -277,6 +277,24 @@ describe('Dashboard', () => {
     expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
   })
 
+  it('links trainers to Debug Lab’s trainer view, in the rail and on the dashboard', async () => {
+    const url = '/api/v1/debug-lab/launch/?as=trainer'
+    mockApi([VIEW], routes(), { debug_lab_url: url })
+    renderAt('/admin/results/dashboard')
+    const rail = await screen.findByRole('navigation', { name: 'Admin sections' })
+    const trainer = within(rail).getByRole('link', { name: /Trainer view/ })
+    expect(trainer).toHaveAttribute('href', url)
+    expect(trainer).toHaveAttribute('target', '_blank')
+    expect(screen.getByRole('link', { name: /Open Debug Lab/ })).toHaveAttribute('href', url)
+  })
+
+  it('shows no Debug Lab links when Debug Lab is not switched on', async () => {
+    mockApi([VIEW], routes())
+    renderAt('/admin/results/dashboard')
+    await screen.findByRole('heading', { name: 'Dashboard' })
+    expect(screen.queryByRole('link', { name: /Trainer view|Open Debug Lab/ })).not.toBeInTheDocument()
+  })
+
   it('is where the Admin landing page and the old Learners link now go', async () => {
     mockApi([VIEW], routes())
     renderAt('/admin')

@@ -1,0 +1,165 @@
+"""
+Create the **Debug Lab** course: its own course (its own card on My courses, next to the others),
+as a draft. Interns open everything from here, already signed in to Debug Lab.
+
+    manage.py build_debug_lab_course --dry-run
+    manage.py build_debug_lab_course
+    manage.py build_debug_lab_course --sources mysql,postgres,mongodb --in-order
+
+What it adds:
+
+* Module "Start here": readings that open Debug Lab's handbook (`?page=guide`), the destination
+  set-up page (`?page=destination`) and the helper page (`?page=helper`), each through this
+  tool's launch link, so the intern arrives signed in.
+* One module per source (MySQL, PostgreSQL...), each with a lesson per part ("Part A: Docs &
+  logs", "Part B: Internal tools"), holding that part's Debug Lab activity. An activity completes
+  when Debug Lab reports that every incident switched on for that source and part is submitted.
+
+`--sources` picks the sources (default: all of them, in Debug Lab's order). `--in-order` makes
+learners go lesson by lesson (Studio can change it later). It uses the same services Studio uses,
+never publishes and never enrols anyone: review the draft in Studio, then publish and enrol.
+Running it again while a course with this title exists is refused, so nothing is made twice.
+"""
+
+from __future__ import annotations
+
+from django.contrib.auth import get_user_model
+from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
+from django.urls import reverse
+
+from apps.activities.debug_lab import PART_A_ONLY, PARTS, SOURCES
+from apps.catalog import services
+from apps.catalog.models import Course, CourseVersion
+
+TITLE = "Debug Lab"
+DESCRIPTION = (
+    "Build real Hevo pipelines on practice databases, then investigate the incidents that break "
+    "them: find the cause in the docs, logs and internal tools, fix it, and write it up the way "
+    "you would for a customer. Trainers grade each write-up."
+)
+
+# (lesson title, Debug Lab page, minutes, what it is for)
+START_HERE = [
+    ("Read the Debug Lab handbook", "guide", 15, "How the lab works, and the rules for each part."),
+    (
+        "Set up your destination",
+        "destination",
+        10,
+        "Create the destination your pipelines load into before you build one.",
+    ),
+    (
+        "Connect the Debug Lab helper",
+        "helper",
+        10,
+        "Connect Pritunl and keep the helper running while you work in the lab.",
+    ),
+]
+
+
+def part_lesson_title(part: str) -> str:
+    return f"Part {part}: {PARTS[part]}"
+
+
+class _DryRun(Exception):
+    """Raised to roll the transaction back after a dry run has said what it would do."""
+
+
+class Command(BaseCommand):
+    help = "Create the Debug Lab course (its own course card) as a draft."
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--sources",
+            default=",".join(SOURCES),
+            help=f"Sources to add, comma-separated (default all: {', '.join(SOURCES)}).",
+        )
+        parser.add_argument(
+            "--owner", help="Email of the person shown as the course's creator (optional)."
+        )
+        parser.add_argument(
+            "--in-order", action="store_true", help="Learners go through lessons in order."
+        )
+        parser.add_argument(
+            "--dry-run", action="store_true", help="Check everything and say what would be added."
+        )
+
+    def handle(self, *args, **options):
+        keys = [k.strip() for k in options["sources"].split(",") if k.strip()]
+        unknown = [k for k in keys if k not in SOURCES]
+        if not keys or unknown or len(set(keys)) != len(keys):
+            raise CommandError(f"--sources takes some of {', '.join(SOURCES)}, each once.")
+        owner = None
+        if options.get("owner"):
+            owner = get_user_model().objects.filter(email__iexact=options["owner"]).first()
+            if owner is None:
+                raise CommandError(f"No user with the email “{options['owner']}”.")
+        live = Course.objects.filter(archived_at__isnull=True)
+        if any(c.title.strip().casefold() == TITLE.casefold() for c in live):
+            raise CommandError(
+                f"A course called “{TITLE}” already exists. Nothing was added; edit it in Studio, "
+                "or archive it first if you want to rebuild it."
+            )
+        try:
+            with transaction.atomic():
+                self._build(keys, owner, in_order=options["in_order"], dry=options["dry_run"])
+        except _DryRun:
+            self.stdout.write("Dry run: nothing was changed.")
+        except (services.NotEditable, services.InvalidOperation) as exc:
+            raise CommandError(str(exc)) from exc
+
+    def _build(self, keys: list[str], owner, *, in_order: bool, dry: bool) -> None:
+        course = services.create_course(title=TITLE, description=DESCRIPTION, user=owner)
+        version = services.get_or_create_draft(course)
+        root = version.root_node
+        if root is None:  # pragma: no cover - create_course always sets it
+            raise CommandError("The new course has no content tree.")
+        launch = reverse("debug_lab:launch")
+        self.stdout.write(f"Created “{TITLE}” (draft, version {version.version}).")
+
+        start = services.add_node(root, title="Start here", description="Do these first.")
+        for title, page, minutes, why in START_HERE:
+            lesson = services.add_node(
+                start, title=title, description=why, estimated_minutes=minutes
+            )
+            services.add_activity(
+                lesson,
+                activity_type="reading",
+                title=title,
+                config={"source_url": f"{launch}?page={page}", "estimated_read_minutes": minutes},
+            )
+        self.stdout.write(f"  Added “Start here”: {len(START_HERE)} readings.")
+
+        activities = 0
+        for key in keys:
+            name = SOURCES[key]
+            module = services.add_node(
+                root,
+                title=name,
+                description=f"Build a {name} pipeline in Debug Lab and solve its incidents.",
+            )
+            parts = ["A"] if key in PART_A_ONLY else list(PARTS)
+            for part in parts:
+                lesson = services.add_node(module, title=part_lesson_title(part))
+                services.add_activity(
+                    lesson,
+                    activity_type="debug_lab",
+                    title=f"{name}, {part_lesson_title(part)}",
+                    config={"source": key, "part": part},
+                    is_required=True,
+                )
+                activities += 1
+            self.stdout.write(f"  Added “{name}”: Part {' and Part '.join(parts)}.")
+
+        if in_order:
+            services.set_learning_order(version, CourseVersion.LearningOrder.SEQUENTIAL)
+        self.stdout.write(
+            f"{len(keys)} source modules, {activities} Debug Lab activities, learning order: "
+            f"{'in order' if in_order else 'any lesson'}."
+        )
+        if dry:
+            raise _DryRun
+        self.stdout.write(
+            f"Done (slug “{course.slug}”). Nothing is published and nobody is enrolled. Review "
+            "the draft in Studio, publish it, then enrol the interns."
+        )

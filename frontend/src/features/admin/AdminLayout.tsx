@@ -1,5 +1,7 @@
 import { NavLink, Navigate, Outlet } from 'react-router-dom'
 
+import { Icon } from '../../components/Icon'
+import { useAuth } from '../../lib/auth'
 import { useCan, useCanAny } from '../../lib/capabilities'
 import { CAN } from '../../lib/capabilityKeys'
 import styles from './AdminLayout.module.css'
@@ -20,6 +22,9 @@ export function AdminLayout() {
   const canReview = useCanAny([CAN.rateSimulations, CAN.manageReviews])
   const canEnroll = useCan(CAN.manageEnrollments)
   const canSessions = useCan(CAN.manageSessions)
+  const { user } = useAuth()
+  // Debug Lab is a separate app: trainers land in its trainer pages, signed in, in a new tab.
+  const debugLab = canResults && user?.debug_lab_url ? user.debug_lab_url : ''
 
   const groups: { title: string; items: Item[] }[] = [
     {
@@ -79,6 +84,19 @@ export function AdminLayout() {
             </ul>
           </div>
         ))}
+        {debugLab && (
+          <div className={styles.group}>
+            <p className={styles.groupTitle}>Debug Lab</p>
+            <ul>
+              <li>
+                <a href={debugLab} target="_blank" rel="noopener" className={styles.link}>
+                  Trainer view <Icon name="external" size={12} />
+                  <span className="sr-only">(opens Debug Lab in a new tab)</span>
+                </a>
+              </li>
+            </ul>
+          </div>
+        )}
       </nav>
       <div className={styles.content}>
         <Outlet />

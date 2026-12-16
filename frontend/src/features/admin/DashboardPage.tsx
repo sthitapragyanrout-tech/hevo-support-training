@@ -1,5 +1,7 @@
 import { useState } from 'react'
 
+import { useAuth } from '../../lib/auth'
+
 import { DataTable, type Column } from '../../components/DataTable'
 import { PageState } from '../../components/PageState'
 import { ProgressBar } from '../../components/ProgressBar'
@@ -161,6 +163,7 @@ function sortName(ordering: string) {
 /** Everyone on a course now: one row per person per course, sortable by how far they are and
  * how they scored, with a click through to their full record. */
 export function DashboardPage() {
+  const { user } = useAuth()
   const [search, setSearch] = useState('')
   const [course, setCourse] = useState('')
   const [group, setGroup] = useState('')
@@ -192,6 +195,11 @@ export function DashboardPage() {
           <a href={adminApi.exportUrl(course || undefined)} className="btn" download>
             Export every attempt
           </a>
+          {user?.debug_lab_url && (
+            <a href={user.debug_lab_url} target="_blank" rel="noopener" className="btn">
+              Open Debug Lab <span className="sr-only">(opens in a new tab)</span>
+            </a>
+          )}
         </>
       }
     >

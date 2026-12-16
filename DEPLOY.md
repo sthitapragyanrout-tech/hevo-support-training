@@ -161,10 +161,15 @@ the course score if a course gives Debug Lab a certificate weight).
 4. Check: open a lesson with a Debug Lab activity, click "Open Debug Lab", and you arrive signed
    in. A submitted incident shows on the lesson within a minute or so.
 
-**Course module.** Add a Debug Lab module to a course: activities of type "Debug Lab" (one per
-source and part) complete as above. A reading lesson can link straight to a Debug Lab page with
-`/api/v1/debug-lab/launch/?page=guide` (or `destination`, `helper`, `logs`); the person arrives
-signed in on that page.
+**Course.** Debug Lab gets its own course (its own card on My courses):
+`docker compose -f docker-compose.prod.yml --env-file .env.prod run --rm web python manage.py build_debug_lab_course --dry-run`,
+then again without `--dry-run`. It makes a draft "Debug Lab" course with a "Start here" module
+(readings that open Debug Lab's handbook, destination and helper pages, signed in, through
+`/api/v1/debug-lab/launch/?page=guide|destination|helper`) and one module per source with a
+Debug Lab activity for each part. `--sources mysql,postgres` limits the sources and
+`--in-order` makes lessons go in order. Review it in Studio, publish, then enrol the interns.
+Trainers open Debug Lab's trainer pages, signed in, from Admin (the rail's "Debug Lab: Trainer
+view", or "Open Debug Lab" on the dashboard).
 
 **Scores.** Learner pages and the dashboard show a staff-only points scorecard: course points
 (quizzes, practice tickets and rated items, raw points) + Debug Lab points (trainer grades) =
