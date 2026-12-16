@@ -11,9 +11,10 @@ What it adds:
 * Module "Start here": readings that open Debug Lab's handbook (`?page=guide`), the destination
   set-up page (`?page=destination`) and the helper page (`?page=helper`), each through this
   tool's launch link, so the intern arrives signed in.
-* Module "Part A: Docs & logs": a lesson per source (MySQL, PostgreSQL...), each holding that
-  source's Part A Debug Lab activity. Then module "Part B: Internal tools", the same for Part B
-  (sources that only have Part A are left out of it). An activity completes when Debug Lab reports
+* Module "Level 1: Debug like the customer" (Debug Lab's Part A): a lesson per source
+  (MySQL, PostgreSQL...), each holding that source's Debug Lab activity. Then module
+  "Level 2: Debug with internal tools" (Part B), the same; sources that only have Part A are
+  left out of it. An activity completes when Debug Lab reports
   that every incident switched on for that source and part is submitted.
 
 `--sources` picks the sources (default: all of them, in Debug Lab's order). `--in-order` makes
@@ -62,7 +63,7 @@ START_HERE = [
 
 
 def part_lesson_title(part: str) -> str:
-    return f"Part {part}: {PARTS[part]}"
+    return PARTS[part]
 
 
 class _DryRun(Exception):

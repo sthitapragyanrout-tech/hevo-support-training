@@ -146,7 +146,7 @@ class TestTheActivityType:
         )
         assert registry.validate_config(
             "debug_lab", {"source": "s3", "part": "B"}, strict=True
-        ) == ["Amazon S3 has only Part A in Debug Lab."]
+        ) == ["Amazon S3 has only Level 1 in Debug Lab."]
         assert registry.validate_config("debug_lab", {}, strict=True)
 
     def test_until_debug_lab_is_connected_it_never_holds_a_lesson_up(self, settings):

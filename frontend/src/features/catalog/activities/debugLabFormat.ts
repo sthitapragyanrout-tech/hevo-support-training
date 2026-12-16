@@ -14,21 +14,21 @@ export const DEBUG_LAB_SOURCES: Record<string, string> = {
 }
 
 export const DEBUG_LAB_PARTS: Record<string, string> = {
-  A: 'Docs & logs',
-  B: 'Internal tools',
+  A: 'Level 1: Debug like the customer',
+  B: 'Level 2: Debug with internal tools',
 }
 
 /** Sources with no Part B in Debug Lab. */
 export const PART_A_ONLY = new Set(['gsheets', 'gdrive', 's3'])
 
-/** "MySQL, Part A: Docs & logs" from an activity's config (or a reported item). */
+/** "MySQL, Level 1: Debug like the customer" from an activity's config (or a reported item). */
 export function debugLabWhere(config: { source?: unknown; part?: unknown }): string {
   const source = typeof config.source === 'string' ? config.source : ''
   const part = typeof config.part === 'string' ? config.part : ''
   const name = DEBUG_LAB_SOURCES[source] ?? source
   const partName = DEBUG_LAB_PARTS[part]
   if (!name) return 'Debug Lab'
-  return part ? `${name}, Part ${part}${partName ? `: ${partName}` : ''}` : name
+  return part ? `${name}, ${partName ?? `Part ${part}`}` : name
 }
 
 /** Where the work stands, in a few words. `undefined` = nothing reported (or not connected). */

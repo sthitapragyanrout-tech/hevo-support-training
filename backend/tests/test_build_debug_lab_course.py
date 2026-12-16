@@ -33,8 +33,8 @@ def test_builds_the_course_as_a_draft():
     )
     assert [m.title for m in modules] == [
         "Start here",
-        "Part A: Docs & logs",
-        "Part B: Internal tools",
+        "Level 1: Debug like the customer",
+        "Level 2: Debug with internal tools",
     ]
     part_a = ContentNode.objects.filter(parent=modules[1]).order_by("order")
     part_b = ContentNode.objects.filter(parent=modules[2]).order_by("order")
@@ -66,9 +66,13 @@ def test_picked_sources_and_in_order():
         .order_by("order")
         .values_list("title", flat=True)
     )
-    assert titles == ["Start here", "Part A: Docs & logs", "Part B: Internal tools"]
+    assert titles == [
+        "Start here",
+        "Level 1: Debug like the customer",
+        "Level 2: Debug with internal tools",
+    ]
     lessons = ContentNode.objects.filter(
-        course_version=version, kind="topic", parent__title__startswith="Part A"
+        course_version=version, kind="topic", parent__title__startswith="Level 1"
     )
     assert sorted(lessons.values_list("title", flat=True)) == ["MongoDB", "MySQL"]
 
@@ -118,7 +122,7 @@ def test_replace_archives_an_unused_draft():
             "title", flat=True
         )
     )
-    assert titles == ["Start here", "Part A: Docs & logs"]  # Sheets has no Part B
+    assert titles == ["Start here", "Level 1: Debug like the customer"]  # Sheets has no Part B
 
 
 def test_replace_refuses_once_people_are_enrolled(make_role_user):
