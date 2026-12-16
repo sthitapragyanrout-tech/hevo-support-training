@@ -141,3 +141,18 @@ def test_replace_refuses_once_people_are_enrolled(make_role_user):
     )
     with pytest.raises(CommandError, match="enrolled"):
         run("--replace")
+
+
+def test_lesson_times_follow_the_incident_count():
+    run("--sources", "mysql,gsheets")
+    version = catalog.open_version(the_course())
+    mysql_a = ContentNode.objects.get(
+        course_version=version, title="MySQL", parent__title__startswith="Level 1"
+    )
+    assert mysql_a.estimated_minutes == 13 * 90 and "13 incidents" in mysql_a.description
+    run("--replace", "--sources", "gsheets", "--minutes-per-incident", "60")
+    version = catalog.open_version(
+        next(c for c in Course.objects.filter(archived_at__isnull=True) if c.title == "Debug Lab")
+    )
+    sheets = ContentNode.objects.get(course_version=version, title="Google Sheets")
+    assert sheets.estimated_minutes == 3 * 60
