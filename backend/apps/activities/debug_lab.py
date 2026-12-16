@@ -29,7 +29,11 @@ SOURCES: dict[str, str] = {
     "s3": "Amazon S3",
     "platform": "Models & dbt",
 }
-PARTS: dict[str, str] = {"A": "Docs & logs", "B": "Internal tools"}
+# Shown to people as these names; Debug Lab itself calls them Part A and Part B.
+PARTS: dict[str, str] = {
+    "A": "Level 1: Debug like the customer",
+    "B": "Level 2: Debug with internal tools",
+}
 # Sources that only have Part A in Debug Lab.
 PART_A_ONLY = frozenset({"gsheets", "gdrive", "s3"})
 
@@ -40,9 +44,9 @@ def check_complete(config: Any) -> list[str]:
     if source not in SOURCES:
         problems.append("Choose the Debug Lab source.")
     if part not in PARTS:
-        problems.append("Choose Part A or Part B.")
+        problems.append("Choose Level 1 or Level 2.")
     if source in PART_A_ONLY and part == "B":
-        problems.append(f"{SOURCES[source]} has only Part A in Debug Lab.")
+        problems.append(f"{SOURCES[source]} has only Level 1 in Debug Lab.")
     return problems
 
 

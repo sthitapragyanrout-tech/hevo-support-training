@@ -31,8 +31,15 @@ def test_builds_the_course_as_a_draft():
     modules = list(
         ContentNode.objects.filter(course_version=version, kind="segment").order_by("order")
     )
-    assert [m.title for m in modules][:3] == ["Start here", "MySQL", "PostgreSQL"]
-    assert len(modules) == 10
+    assert [m.title for m in modules] == [
+        "Start here",
+        "Level 1: Debug like the customer",
+        "Level 2: Debug with internal tools",
+    ]
+    part_a = ContentNode.objects.filter(parent=modules[1]).order_by("order")
+    part_b = ContentNode.objects.filter(parent=modules[2]).order_by("order")
+    assert [n.title for n in part_a][:2] == ["MySQL", "PostgreSQL"] and part_a.count() == 9
+    assert "Google Sheets" not in [n.title for n in part_b] and part_b.count() == 6
     readings = Activity.objects.filter(
         content_node__course_version=version, activity_type="reading"
     )
@@ -59,7 +66,15 @@ def test_picked_sources_and_in_order():
         .order_by("order")
         .values_list("title", flat=True)
     )
-    assert titles == ["Start here", "MySQL", "MongoDB"]
+    assert titles == [
+        "Start here",
+        "Level 1: Debug like the customer",
+        "Level 2: Debug with internal tools",
+    ]
+    lessons = ContentNode.objects.filter(
+        course_version=version, kind="topic", parent__title__startswith="Level 1"
+    )
+    assert sorted(lessons.values_list("title", flat=True)) == ["MongoDB", "MySQL"]
 
 
 def test_owner(make_role_user):
@@ -89,3 +104,40 @@ def test_ready_to_publish(make_role_user):
     run()
     version = catalog.open_version(the_course())
     assert [i.message for i in catalog.publish_checklist(version) if i.level == "error"] == []
+
+
+def test_replace_archives_an_unused_draft():
+    run("--sources", "mysql")
+    first = the_course()
+    out = run("--replace", "--sources", "gsheets")
+    assert "Archived" in out
+    first.refresh_from_db()
+    assert first.archived_at is not None
+    fresh = next(
+        c for c in Course.objects.filter(archived_at__isnull=True) if c.title == "Debug Lab"
+    )
+    version = catalog.open_version(fresh)
+    titles = list(
+        ContentNode.objects.filter(course_version=version, kind="segment").values_list(
+            "title", flat=True
+        )
+    )
+    assert titles == ["Start here", "Level 1: Debug like the customer"]  # Sheets has no Part B
+
+
+def test_replace_refuses_once_people_are_enrolled(make_role_user):
+    from django.utils import timezone
+
+    from apps.enrollment.models import Enrollment
+
+    learner = make_role_user(Role.Name.LEARNER, username="l", email="l@e.com")
+    run("--sources", "mysql")
+    course = the_course()
+    Enrollment.objects.create(
+        user=learner,
+        course=course,
+        version=catalog.open_version(course),
+        enrolled_at=timezone.now(),
+    )
+    with pytest.raises(CommandError, match="enrolled"):
+        run("--replace")

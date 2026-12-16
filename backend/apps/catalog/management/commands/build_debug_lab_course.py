@@ -11,14 +11,18 @@ What it adds:
 * Module "Start here": readings that open Debug Lab's handbook (`?page=guide`), the destination
   set-up page (`?page=destination`) and the helper page (`?page=helper`), each through this
   tool's launch link, so the intern arrives signed in.
-* One module per source (MySQL, PostgreSQL...), each with a lesson per part ("Part A: Docs &
-  logs", "Part B: Internal tools"), holding that part's Debug Lab activity. An activity completes
-  when Debug Lab reports that every incident switched on for that source and part is submitted.
+* Module "Level 1: Debug like the customer" (Debug Lab's Part A): a lesson per source
+  (MySQL, PostgreSQL...), each holding that source's Debug Lab activity. Then module
+  "Level 2: Debug with internal tools" (Part B), the same; sources that only have Part A are
+  left out of it. An activity completes when Debug Lab reports
+  that every incident switched on for that source and part is submitted.
 
 `--sources` picks the sources (default: all of them, in Debug Lab's order). `--in-order` makes
 learners go lesson by lesson (Studio can change it later). It uses the same services Studio uses,
 never publishes and never enrols anyone: review the draft in Studio, then publish and enrol.
 Running it again while a course with this title exists is refused, so nothing is made twice.
+`--replace` archives the existing "Debug Lab" course first, but only while nobody is enrolled in
+it (an unused draft, say); archiving keeps it, hidden, and Studio can restore it.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ from django.urls import reverse
 from apps.activities.debug_lab import PART_A_ONLY, PARTS, SOURCES
 from apps.catalog import services
 from apps.catalog.models import Course, CourseVersion
+from apps.enrollment.models import Enrollment
 
 TITLE = "Debug Lab"
 DESCRIPTION = (
@@ -58,7 +63,7 @@ START_HERE = [
 
 
 def part_lesson_title(part: str) -> str:
-    return f"Part {part}: {PARTS[part]}"
+    return PARTS[part]
 
 
 class _DryRun(Exception):
@@ -81,6 +86,11 @@ class Command(BaseCommand):
             "--in-order", action="store_true", help="Learners go through lessons in order."
         )
         parser.add_argument(
+            "--replace",
+            action="store_true",
+            help="Archive the existing Debug Lab course first (only if nobody is enrolled).",
+        )
+        parser.add_argument(
             "--dry-run", action="store_true", help="Check everything and say what would be added."
         )
 
@@ -95,13 +105,25 @@ class Command(BaseCommand):
             if owner is None:
                 raise CommandError(f"No user with the email “{options['owner']}”.")
         live = Course.objects.filter(archived_at__isnull=True)
-        if any(c.title.strip().casefold() == TITLE.casefold() for c in live):
+        existing = [c for c in live if c.title.strip().casefold() == TITLE.casefold()]
+        if existing and not options["replace"]:
             raise CommandError(
                 f"A course called “{TITLE}” already exists. Nothing was added; edit it in Studio, "
-                "or archive it first if you want to rebuild it."
+                "or run again with --replace to archive it and build a fresh one."
+            )
+        enrolled = [c for c in existing if Enrollment.objects.filter(course=c).exists()]
+        if enrolled:
+            raise CommandError(
+                f"People are enrolled in the existing “{TITLE}” course, so it wasn't replaced. "
+                "Change it in Studio instead."
             )
         try:
             with transaction.atomic():
+                for old in existing:
+                    services.archive_course(old)
+                    self.stdout.write(
+                        f"Archived the existing “{TITLE}” course (slug “{old.slug}”)."
+                    )
                 self._build(keys, owner, in_order=options["in_order"], dry=options["dry_run"])
         except _DryRun:
             self.stdout.write("Dry run: nothing was changed.")
@@ -131,16 +153,26 @@ class Command(BaseCommand):
         self.stdout.write(f"  Added “Start here”: {len(START_HERE)} readings.")
 
         activities = 0
-        for key in keys:
-            name = SOURCES[key]
+        for part in PARTS:
+            keys_here = [k for k in keys if part == "A" or k not in PART_A_ONLY]
+            if not keys_here:
+                continue
             module = services.add_node(
                 root,
-                title=name,
-                description=f"Build a {name} pipeline in Debug Lab and solve its incidents.",
+                title=part_lesson_title(part),
+                description=(
+                    "Find the cause in the docs and logs, the way a customer would see it."
+                    if part == "A"
+                    else "Use Hevo's internal tools to find and confirm the cause."
+                ),
             )
-            parts = ["A"] if key in PART_A_ONLY else list(PARTS)
-            for part in parts:
-                lesson = services.add_node(module, title=part_lesson_title(part))
+            for key in keys_here:
+                name = SOURCES[key]
+                lesson = services.add_node(
+                    module,
+                    title=name,
+                    description=f"Build a {name} pipeline in Debug Lab and solve its incidents.",
+                )
                 services.add_activity(
                     lesson,
                     activity_type="debug_lab",
@@ -149,12 +181,14 @@ class Command(BaseCommand):
                     is_required=True,
                 )
                 activities += 1
-            self.stdout.write(f"  Added “{name}”: Part {' and Part '.join(parts)}.")
+            self.stdout.write(
+                f"  Added “{module.title}”: {', '.join(SOURCES[k] for k in keys_here)}."
+            )
 
         if in_order:
             services.set_learning_order(version, CourseVersion.LearningOrder.SEQUENTIAL)
         self.stdout.write(
-            f"{len(keys)} source modules, {activities} Debug Lab activities, learning order: "
+            f"{len(keys)} sources, {activities} Debug Lab activities, learning order: "
             f"{'in order' if in_order else 'any lesson'}."
         )
         if dry:

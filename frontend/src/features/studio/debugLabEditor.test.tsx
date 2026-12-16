@@ -28,7 +28,7 @@ describe('Debug Lab editor', () => {
     const save = mount({ source: 'mysql', part: 'A' })
     expect(screen.getByLabelText('Source')).toHaveDisplayValue('MySQL')
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('Part'), { target: { value: 'B' } })
+      fireEvent.change(screen.getByLabelText('Level'), { target: { value: 'B' } })
     })
     expect(save).toHaveBeenCalledWith({ config: { source: 'mysql', part: 'B' } })
   })
@@ -43,6 +43,6 @@ describe('Debug Lab editor', () => {
 
   it('offers no Part B where Debug Lab has none', () => {
     mount({ source: 'gsheets', part: 'A' })
-    expect(screen.getByRole('option', { name: 'Part B: Internal tools' })).toBeDisabled()
+    expect(screen.getByRole('option', { name: 'Level 2: Debug with internal tools' })).toBeDisabled()
   })
 })

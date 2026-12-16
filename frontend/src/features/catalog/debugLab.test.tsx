@@ -32,7 +32,7 @@ function report(over: Partial<DebugLabItem> = {}): DebugLabItem {
     source: 'mysql',
     part: 'A',
     source_label: 'MySQL',
-    part_label: 'Docs & logs',
+    part_label: 'Level 1: Debug like the customer',
     status: 'in_progress',
     done: 3,
     total: 5,
@@ -69,7 +69,7 @@ function setup(options: { item?: DebugLabItem; state?: 'completed'; preview?: bo
 describe('Debug Lab activity', () => {
   it('opens Debug Lab at this lab, signed in, in a new tab', () => {
     setup()
-    expect(screen.getByText(/Debug Lab · MySQL, Part A: Docs & logs · Not started · Required/))
+    expect(screen.getByText(/Debug Lab · MySQL, Level 1: Debug like the customer · Not started · Required/))
     const link = screen.getByRole('link', { name: 'Open Debug Lab (opens in a new tab)' })
     expect(link).toHaveAttribute('href', '/api/v1/debug-lab/launch/?activity=7')
     expect(link).toHaveAttribute('target', '_blank')
@@ -175,7 +175,7 @@ describe('Debug Lab in the scores tables', () => {
     const table = screen.getByRole('table', { name: 'Debug Lab work in Onboarding' })
     expect(within(table).getByRole('columnheader', { name: 'Score' })).toBeInTheDocument()
     expect(within(table).getByText('50%')).toBeInTheDocument()
-    expect(within(table).getByText(/MySQL, Part A: Docs & logs · MySQL/)).toBeInTheDocument()
+    expect(within(table).getByText(/MySQL, Level 1: Debug like the customer · MySQL/)).toBeInTheDocument()
   })
 
   it('a learner sees no score column unless Debug Lab shows scores', () => {

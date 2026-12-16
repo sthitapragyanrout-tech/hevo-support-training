@@ -35,7 +35,7 @@ export function DebugLabEditor({ activity, disabled, save }: EditorProps) {
             disabled={disabled}
             onChange={(e) => {
               const next = e.target.value
-              // Sources with only Part A can't keep Part B.
+              // Sources with only Level 1 can't keep Level 2.
               run(
                 write((cfg) => ({
                   ...cfg,
@@ -53,7 +53,7 @@ export function DebugLabEditor({ activity, disabled, save }: EditorProps) {
           </select>
         </div>
         <div className={styles.field}>
-          <label htmlFor={`lab-part-${activity.id}`}>Part</label>
+          <label htmlFor={`lab-part-${activity.id}`}>Level</label>
           <select
             id={`lab-part-${activity.id}`}
             className="input"
@@ -63,7 +63,7 @@ export function DebugLabEditor({ activity, disabled, save }: EditorProps) {
           >
             {Object.entries(DEBUG_LAB_PARTS).map(([key, name]) => (
               <option key={key} value={key} disabled={key === 'B' && PART_A_ONLY.has(source)}>
-                Part {key}: {name}
+                {name}
               </option>
             ))}
           </select>
