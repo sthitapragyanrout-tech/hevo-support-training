@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any
 
+from apps.activities.quiz import total_points as quiz_points
 from apps.activities.registry import is_completable
 from apps.catalog.models import Activity, ContentNode
 from apps.enrollment import access
@@ -57,13 +58,19 @@ _INTERNAL_RATED = ("last_score",)
 def public(course: dict[str, Any]) -> dict[str, Any]:
     """The learner's copy of a course summary: without the mentor scores, and without the
     per-kind breakdown of the course score (one of its parts is the mentor's average)."""
-    return {
+    from apps.debug_lab.services import public_item
+
+    out = {
         **course,
         "rated": [
             {k: v for k, v in r.items() if k not in _INTERNAL_RATED} for r in course["rated"]
         ],
+        # The trainer's Debug Lab scores, only where Debug Lab lets interns see them.
+        "debug_lab": [public_item(d) for d in course.get("debug_lab", [])],
         "certification": {k: v for k, v in course["certification"].items() if k != "parts"},
     }
+    out.pop("scorecard", None)  # the points scorecard includes mentor scores: staff only
+    return out
 
 
 def course_summary(user, enrollment: Enrollment) -> dict[str, Any]:
@@ -135,7 +142,10 @@ def _course(user, enrollment: Enrollment, *, learner: bool = False) -> dict[str,
             placed.append((activity, lesson))
     placed.sort(key=lambda pair: (position[pair[1].pk], pair[0].order, pair[0].pk))
 
-    quizzes, practice, rated = [], [], []
+    quizzes, practice, rated, debug_lab = [], [], [], []
+    lab_results = (
+        _debug_lab_results(user) if any(a.activity_type == "debug_lab" for a, _ in placed) else {}
+    )
     ticket_ids = [a.pk for a, _ in placed if a.activity_type == "bot_sim"]
     tries = _tickets(user, ticket_ids, version)
     notes = _feedback(user, [a.pk for a, _ in placed if a.activity_type == "manual_sim"], version)
@@ -160,6 +170,8 @@ def _course(user, enrollment: Enrollment, *, learner: bool = False) -> dict[str,
                     "max_attempts": activity.max_attempts,
                     "best": s["best_score"] if s and count else None,
                     "latest": s["last_score"] if s and count else None,
+                    # What the quiz is worth in points (for the scorecard's points total).
+                    "points": quiz_points(activity.config),
                     "required": activity.is_required,
                 }
             )
@@ -199,6 +211,18 @@ def _course(user, enrollment: Enrollment, *, learner: bool = False) -> dict[str,
                     "required": activity.is_required,
                 }
             )
+        elif activity.activity_type == "debug_lab":
+            from apps.debug_lab.services import item, key_of
+
+            config = activity.config or {}
+            result = lab_results.get(key_of(config))
+            debug_lab.append(
+                {
+                    **where,
+                    **item(result, config, payload["activities"].get(activity.pk)),
+                    "required": activity.is_required,
+                }
+            )
 
     required_left = sum(1 for lesson in ordered if lesson.required and lesson.id not in completed)
     # Lessons where they have done something (opened a reading, started or submitted a quiz...).
@@ -235,10 +259,14 @@ def _course(user, enrollment: Enrollment, *, learner: bool = False) -> dict[str,
         "quizzes": quizzes,
         "practice": practice,
         "rated": rated,
+        "debug_lab": debug_lab,
     }
     from apps.certification import services as certification
+    from apps.debug_lab.scorecard import scorecard
 
     course["certification"] = certification.standing(user, enrollment, course)
+    # Points scored in the course and in Debug Lab, added up (staff only: see `public`).
+    course["scorecard"] = scorecard(user, course)
     return course
 
 
@@ -383,3 +411,9 @@ def _feedback(user, activity_ids: list[int], version=None) -> dict[int, dict[str
     for activity_id, comment, at in rows:
         out[activity_id] = {"comment": comment or None, "at": at.isoformat() if at else None}
     return out
+
+
+def _debug_lab_results(user):
+    from apps.debug_lab.services import results_for
+
+    return results_for(user)

@@ -9,6 +9,7 @@ SITES = {
     "bot_sim/services.py": 5,
     "catalog/services.py": 2,  # get_or_create_draft, lock_course (both COURSE)
     "certification/services.py": 4,
+    "debug_lab/services.py": 1,  # DEBUG_LAB: one result row per source and part
     "enrollment/locks.py": 4,
     "enrollment/migration.py": 5,
     "enrollment/modules.py": 1,

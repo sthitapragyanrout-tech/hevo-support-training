@@ -33,10 +33,16 @@ ORDERINGS = {
     "progress": lambda r: (r["progress"], r["name"].lower()),
     "quiz": lambda r: (r["quiz_score"], r["name"].lower()),
     "score": lambda r: (r["course_score"], r["name"].lower()),
+    "total": lambda r: (r["total_percent"], r["name"].lower()),
     "last": lambda r: (r["last_activity"] or "", r["name"].lower()),
 }
 # Columns whose value may be missing: rows without one always sort last, either direction.
-NULLABLE = {"quiz": "quiz_score", "score": "course_score", "last": "last_activity"}
+NULLABLE = {
+    "quiz": "quiz_score",
+    "score": "course_score",
+    "total": "total_percent",
+    "last": "last_activity",
+}
 
 
 class TooMany(Exception):
@@ -107,6 +113,9 @@ def row(enrollment: Enrollment, course: dict[str, Any], last_activity) -> dict[s
         "progress": round(done / total, 4) if total else 0.0,
         "quiz_score": quiz_score(course),
         "course_score": st.get("score") if st["enabled"] else None,
+        # Points, not percentages: the course's own work and Debug Lab, added up (see scorecard).
+        "points": course["scorecard"],
+        "total_percent": course["scorecard"]["total"]["percent"],
         "certificate_on": st["enabled"],
         "threshold": st.get("threshold"),
         "certificate": st["certificate"],

@@ -106,7 +106,47 @@ services:
     depends_on:
       - web
 
+  # Debug Lab: the separate Flask simulation app (its own repo), served at /debug-lab/.
+  # Off unless COMPOSE_PROFILES=debuglab is set in .env.prod. See DEPLOY.md, "Debug Lab".
+  # Builds from a checkout of its repo next to this one (DEBUG_LAB_DIR). Its settings live in
+  # .env.debuglab; its data (SQLite file + screenshots) in the debuglab-data volume.
+  debug-lab:
+    profiles: ["debuglab"]
+    build:
+      context: ${DEBUG_LAB_DIR:-../debug-lab}
+      dockerfile_inline: |
+        FROM python:3.12-slim
+        ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+        WORKDIR /app
+        COPY requirements.txt .
+        RUN pip install --no-cache-dir -r requirements.txt
+        COPY . .
+        # Settings come from .env.debuglab and data from the volume, never from the checkout.
+        RUN rm -rf .env data venv .git \
+            && useradd --system --uid 10001 debuglab \
+            && mkdir -p /data && chown debuglab /data
+        USER debuglab
+        CMD ["gunicorn", "-w", "2", "-b", "0.0.0.0:8090", "--timeout", "120", "app:app"]
+    restart: unless-stopped
+    env_file:
+      - path: .env.debuglab
+        required: false
+    environment:
+      DATABASE: /data/sim.sqlite3
+      UPLOAD_DIR: /data/uploads
+    volumes:
+      - debuglab-data:/data
+    # Same caps as its own systemd unit: a training bug can't starve the rest of the host.
+    mem_limit: 400m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8090/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
 volumes:
   pgdata:
   media:
   static:
+  debuglab-data:

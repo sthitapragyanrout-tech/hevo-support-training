@@ -162,6 +162,12 @@ const ROWS = [
     progress: 2 / 3,
     quiz_score: 0.5,
     course_score: 0.62,
+    points: {
+      course: { earned: 80, possible: 100, items: 4 },
+      debug_lab: { earned: 150, possible: 200, incidents: 9 },
+      total: { earned: 230, possible: 300, percent: 76.7 },
+    },
+    total_percent: 76.7,
     certificate_on: true,
     threshold: 70,
     certificate: null,
@@ -181,6 +187,12 @@ const ROWS = [
     progress: 1,
     quiz_score: null,
     course_score: null,
+    points: {
+      course: { earned: 0, possible: 0, items: 0 },
+      debug_lab: { earned: 0, possible: 0, incidents: 0 },
+      total: { earned: 0, possible: 0, percent: null },
+    },
+    total_percent: null,
     certificate_on: false,
     threshold: null,
     certificate: { id: 9, code: 'ABCDEFGHJK', issued_at: '2026-10-21T10:00:00Z', score: 0.9 },
@@ -265,6 +277,24 @@ describe('Dashboard', () => {
     expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
   })
 
+  it('links trainers to Debug Lab’s trainer view, in the rail and on the dashboard', async () => {
+    const url = '/api/v1/debug-lab/launch/?as=trainer'
+    mockApi([VIEW], routes(), { debug_lab_url: url })
+    renderAt('/admin/results/dashboard')
+    const rail = await screen.findByRole('navigation', { name: 'Admin sections' })
+    const trainer = within(rail).getByRole('link', { name: /Trainer view/ })
+    expect(trainer).toHaveAttribute('href', url)
+    expect(trainer).toHaveAttribute('target', '_blank')
+    expect(screen.getByRole('link', { name: /Open Debug Lab/ })).toHaveAttribute('href', url)
+  })
+
+  it('shows no Debug Lab links when Debug Lab is not switched on', async () => {
+    mockApi([VIEW], routes())
+    renderAt('/admin/results/dashboard')
+    await screen.findByRole('heading', { name: 'Dashboard' })
+    expect(screen.queryByRole('link', { name: /Trainer view|Open Debug Lab/ })).not.toBeInTheDocument()
+  })
+
   it('is where the Admin landing page and the old Learners link now go', async () => {
     mockApi([VIEW], routes())
     renderAt('/admin')
@@ -296,6 +326,20 @@ describe('Dashboard', () => {
     expect(bob).toHaveTextContent('Not set up')
     const totals = screen.getByText('Certificates earned').closest('div')!
     expect(totals).toHaveTextContent('1')
+  })
+
+  it('shows course and Debug Lab points and their total, as points, sortable by total', async () => {
+    const calls = mockApi([VIEW], routes())
+    renderAt('/admin/results/dashboard')
+    const ann = (await screen.findByRole('link', { name: /Ann Ames/ })).closest('tr')!
+    // Never scaled: 80 of 100 and 150 of 200 add up to 230 of 300.
+    for (const text of ['Course 80 / 100', 'Debug Lab 150 / 200', '76.7%', '230 / 300']) {
+      expect(ann).toHaveTextContent(text)
+    }
+    const bob = screen.getByRole('link', { name: /bob@example.com/ }).closest('tr')!
+    expect(bob).toHaveTextContent('Course 0 / 0')
+    fireEvent.click(screen.getByRole('button', { name: 'Total' }))
+    await waitFor(() => expect(calls.some((c) => c.query.get('ordering') === 'total')).toBe(true))
   })
 
   it('says "Not started" for someone with nothing done, with no empty bar', async () => {
@@ -437,6 +481,26 @@ describe('Learner detail', () => {
     expect(
       within(attempts).getByRole('link', { name: 'View breakdown of attempt 2 at Sources quiz' }),
     ).toHaveAttribute('href', '/admin/ratings/quiz/77')
+  })
+
+  it('shows the points scorecard: course + Debug Lab = total, as points', async () => {
+    const enrolled = {
+      ...ENROLLED,
+      scorecard: {
+        course: { earned: 80, possible: 100, items: 4 },
+        debug_lab: { earned: 150, possible: 200, incidents: 9 },
+        total: { earned: 230, possible: 300, percent: 76.7 },
+      },
+    }
+    mockApi([VIEW], {
+      'GET /api/v1/admin/results/learners/11/': { body: { ...DETAIL, enrolled: [enrolled] } },
+    })
+    renderAt('/admin/results/learners/11')
+    const card = await screen.findByRole('region', { name: 'Points scorecard' })
+    const text = card.textContent?.replace(/\s+/g, ' ')
+    for (const part of ['80 / 100', '150 / 200', '230 / 300', '76.7%', '4 scored items', '9 incidents']) {
+      expect(text).toContain(part)
+    }
   })
 
   it('shows work in a switched-off module apart, as a record with no actions', async () => {

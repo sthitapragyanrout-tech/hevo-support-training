@@ -2,6 +2,7 @@ import type { ComponentType } from 'react'
 
 import { activityIcon, ACTIVITY_LABELS, isRetiredType } from '../activityTypes'
 import { ActivityShell } from './ActivityShell'
+import { DebugLabActivity } from './DebugLabActivity'
 import styles from './ActivityRunner.module.css'
 import { ManualSimActivity } from './ManualSimActivity'
 import { QuizActivity } from './QuizActivity'
@@ -18,6 +19,7 @@ const RENDERERS: Record<string, ComponentType<RendererProps>> = {
   video: VideoActivity,
   bot_sim: SimActivity,
   manual_sim: ManualSimActivity,
+  debug_lab: DebugLabActivity,
 }
 
 /** Types without a renderer keep the same frame and say so plainly: a retired type (never

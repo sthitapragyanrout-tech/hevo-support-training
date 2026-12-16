@@ -38,6 +38,7 @@ QUIZ_SETTINGS = 60
 SIM_CASE = 63
 TICKET_SESSION = 64
 QUIZ_REVIEW = 66
+DEBUG_LAB = 68
 PROGRESS = 70
 ATTEMPT = 73
 VIDEO_WATCH = 76
@@ -56,6 +57,7 @@ NAMES = {
     SIM_CASE: "SimCase/SimSubmission",
     TICKET_SESSION: "SimSession (practice ticket)",
     QUIZ_REVIEW: "QuizReview",
+    DEBUG_LAB: "DebugLabResult",
     PROGRESS: "ActivityProgress",
     ATTEMPT: "ActivityAttempt",
     VIDEO_WATCH: "VideoWatch",

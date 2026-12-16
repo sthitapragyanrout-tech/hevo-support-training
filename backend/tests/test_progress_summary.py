@@ -223,6 +223,7 @@ class TestQuizzes:
             "max_attempts": 2,
             "best": None,
             "latest": None,
+            "points": 1,  # one choice question, one point
             "required": True,
         }
 

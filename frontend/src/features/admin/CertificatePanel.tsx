@@ -8,7 +8,12 @@ import page from './enrollment.module.css'
 import people from './people.module.css'
 import styles from './results.module.css'
 
-const KIND_LABEL = { quiz: 'Quizzes', practice: 'Practice tickets', rated: 'Mentor-rated work' }
+const KIND_LABEL = {
+  quiz: 'Quizzes',
+  practice: 'Practice tickets',
+  rated: 'Mentor-rated work',
+  debug_lab: 'Debug Lab',
+}
 
 interface Props {
   learner: string
@@ -80,15 +85,17 @@ export function CertificatePanel({
               ? `No scored work yet; the pass mark is ${standing.threshold}%.`
               : `Course score so far ${percent(standing.score)} (pass mark ${standing.threshold}%).`}
             {standing.missing.length > 0 &&
-              ` Still needs a result in: ${standing.missing.map((k) => KIND_LABEL[k].toLowerCase()).join(', ')}.`}
+              ` Still needs a result in: ${standing.missing.map((k) => (k === 'debug_lab' ? KIND_LABEL[k] : KIND_LABEL[k].toLowerCase())).join(', ')}.`}
           </p>
         ) : null}
         {standing.enabled && standing.parts && (
           <ul className={styles.parts} aria-label="How the course score is made up">
-            {(['quiz', 'practice', 'rated'] as const)
-              .filter((k) => standing.parts![k].items > 0)
-              .map((k) => {
+            {(['quiz', 'practice', 'rated', 'debug_lab'] as const)
+              .flatMap((k) => {
                 const p = standing.parts![k]
+                return p && p.items > 0 ? [[k, p] as const] : []
+              })
+              .map(([k, p]) => {
                 return (
                   <li key={k}>
                     <span>{KIND_LABEL[k]}</span>

@@ -5,10 +5,11 @@ import styles from './SettingsTab.module.css'
 
 type Kind = keyof CertificatePolicy['weights']
 
-const KINDS: { key: Kind; label: string }[] = [
-  { key: 'quiz', label: 'Quizzes' },
-  { key: 'practice', label: 'Practice tickets' },
-  { key: 'rated', label: 'Mentor-rated work' },
+const KINDS: { key: Kind; label: string; name: string }[] = [
+  { key: 'quiz', label: 'Quizzes', name: 'quizzes' },
+  { key: 'practice', label: 'Practice tickets', name: 'practice tickets' },
+  { key: 'rated', label: 'Mentor-rated work', name: 'mentor-rated work' },
+  { key: 'debug_lab', label: 'Debug Lab', name: 'Debug Lab' },
 ]
 
 /** Whether finishing this course earns a certificate, and the course score it takes. A course
@@ -123,8 +124,8 @@ export function CertificateSettings({ courseId }: { courseId: number }) {
           <p className={styles.fieldLabel}>How the course score is made up</p>
           <p className={styles.hint}>
             Each kind of work is averaged (quizzes by best score, practice tickets by their average,
-            mentor-rated work by its latest rating), then combined by these weights. A kind the
-            course doesn’t have is skipped; 0 leaves it out.
+            mentor-rated work by its latest rating, Debug Lab by the trainer’s grades there), then
+            combined by these weights. A kind the course doesn’t have is skipped; 0 leaves it out.
           </p>
           <div className={styles.weights}>
             {KINDS.map((k) => (
@@ -137,7 +138,7 @@ export function CertificateSettings({ courseId }: { courseId: number }) {
                   max={100}
                   step={1}
                   value={form.weights[k.key]}
-                  aria-label={`Weight for ${k.label.toLowerCase()}`}
+                  aria-label={`Weight for ${k.name}`}
                   onChange={(e) =>
                     setForm({
                       ...form,

@@ -12,6 +12,8 @@ export interface User {
   /** Actions the server says this user may perform (from `can()`), e.g.
    * "catalog.author_content". Drives which UI is shown; the server still enforces. */
   capabilities: string[]
+  /** Where Debug Lab (the separate simulation app) is served; empty when it isn't set up. */
+  debug_lab_url?: string
 }
 
 interface SessionResponse {
@@ -236,6 +238,8 @@ export interface CourseProgressPayload {
   rated?: Record<string, RatedSummary>
   /** Scheduled quizzes with an attempt in progress or an unlock (absent when there are none). */
   quiz_runs?: Record<string, QuizRunSummary>
+  /** Debug Lab activities, from what Debug Lab last reported (absent until it is connected). */
+  debug_lab?: Record<string, DebugLabItem>
 }
 
 /** A scheduled quiz, as far as the course page needs to know. */
@@ -303,6 +307,35 @@ export interface SimSummary {
   skips_used: number
   /** Their average over finished tickets, scaled 0–1 (×5 for "out of 5"). */
   average: number | null
+}
+
+/** One incident as Debug Lab reported it. `score`/`max` only when scores may be shown. */
+export interface DebugLabIncident {
+  id: string
+  title: string
+  status: string
+  score?: number | null
+  max?: number
+  submitted_at: string | null
+  graded_at: string | null
+}
+
+/** A Debug Lab activity's standing: incidents submitted of those switched on, and the
+ * trainer's score once something is graded (null for learners unless Debug Lab shows it). */
+export interface DebugLabItem {
+  source: string
+  part: string
+  source_label: string
+  part_label: string
+  status: 'complete' | 'in_progress' | 'not_started' | 'not_open'
+  done: number
+  /** Null until Debug Lab has reported anything for this person. */
+  total: number | null
+  graded: number
+  score: number | null
+  scores_visible: boolean
+  incidents: DebugLabIncident[]
+  updated_at: string | null
 }
 
 export interface WatchSummary {
@@ -487,6 +520,8 @@ export interface ProgressCourse {
   quizzes: ProgressQuiz[]
   practice: ProgressTicket[]
   rated: ProgressRated[]
+  /** Debug Lab activities (absent from older payloads). */
+  debug_lab?: ProgressDebugLab[]
   certification: ProgressCertification
 }
 
@@ -500,7 +535,7 @@ export type ProgressCertification =
       /** The course score so far, 0–1; null until something counted has a score. */
       score: number | null
       /** Kinds of work that count but have no result yet. */
-      missing: ('quiz' | 'practice' | 'rated')[]
+      missing: ('quiz' | 'practice' | 'rated' | 'debug_lab')[]
       eligible: boolean
       certificate: ProgressCertificate | null
     }
@@ -586,6 +621,8 @@ export interface ProgressRated extends ProgressItem {
   feedback: string | null
   rated_at: string | null
 }
+
+export interface ProgressDebugLab extends ProgressItem, DebugLabItem {}
 
 export interface AttemptReport {
   history: AttemptHistoryRow[]

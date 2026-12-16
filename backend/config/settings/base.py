@@ -35,6 +35,15 @@ ENABLE_DJANGO_ADMIN = env.bool("ENABLE_DJANGO_ADMIN", default=True)
 # use anything else. Off by default while accounts are being set up and tested;
 # the flag is still recorded and the voluntary "Change password" screen still works.
 ENFORCE_PASSWORD_CHANGE = env.bool("ENFORCE_PASSWORD_CHANGE", default=False)
+
+# Debug Lab, the separate simulation app served next to this one (DEPLOY.md, "Debug Lab").
+# When set ("/debug-lab/" when it runs here, or its full address on another server), everyone
+# signed in sees it in the navigation. Empty = hidden.
+DEBUG_LAB_URL = env.str("DEBUG_LAB_URL", default="")
+# Shared with Debug Lab (its ONBOARDING_SECRET): signs the sign-in links this app hands out and
+# checks the results Debug Lab sends back. Empty = not connected: Debug Lab is only a link, and
+# Debug Lab activities never hold a lesson up.
+DEBUG_LAB_SECRET = env.str("DEBUG_LAB_SECRET", default="")
 ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=["localhost", "127.0.0.1"])
 
 INSTALLED_APPS = [
@@ -61,6 +70,7 @@ INSTALLED_APPS = [
     "apps.enrollment",
     "apps.notifications",
     "apps.certification",
+    "apps.debug_lab",
     "apps.live",
 ]
 
@@ -185,6 +195,8 @@ REST_FRAMEWORK = {
         "manual_sim_submit": "20/hour",
         # The header bell polls once a minute; a list or a click is rarer.
         "notifications": "120/min",
+        # Results sent by Debug Lab's server (signed; see apps/debug_lab).
+        "debug_lab_results": "300/min",
     },
 }
 

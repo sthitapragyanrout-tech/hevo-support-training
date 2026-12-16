@@ -1,5 +1,7 @@
 import { useState } from 'react'
 
+import { useAuth } from '../../lib/auth'
+
 import { DataTable, type Column } from '../../components/DataTable'
 import { PageState } from '../../components/PageState'
 import { ProgressBar } from '../../components/ProgressBar'
@@ -11,6 +13,8 @@ import results from './results.module.css'
 import styles from './DashboardPage.module.css'
 
 const pct = (n: number) => `${Math.round(n * 100)}%`
+/** Points as they are: whole numbers plain, otherwise up to two decimals (12.5). */
+const points = (n: number) => String(Number(n.toFixed(2)))
 
 /** The sorts people ask for most, by name; a column header click sets the same thing. */
 const SORTS: [string, string][] = [
@@ -21,6 +25,8 @@ const SORTS: [string, string][] = [
   ['quiz', 'Quiz score, lowest first'],
   ['-score', 'Course score, highest first'],
   ['score', 'Course score, lowest first'],
+  ['-total', 'Total points, highest first'],
+  ['total', 'Total points, lowest first'],
   ['-last', 'Last activity, newest first'],
 ]
 
@@ -97,6 +103,38 @@ const COLUMNS: Column<DashboardRow>[] = [
       ),
   },
   {
+    key: 'points',
+    header: 'Course + Debug Lab',
+    hideOnMobile: true,
+    render: (r) => (
+      <span className={results.person}>
+        <span>
+          Course {points(r.points.course.earned)} / {points(r.points.course.possible)}
+        </span>
+        <span className={results.sub}>
+          Debug Lab {points(r.points.debug_lab.earned)} / {points(r.points.debug_lab.possible)}
+        </span>
+      </span>
+    ),
+  },
+  {
+    key: 'total',
+    header: 'Total',
+    sort: 'total',
+    align: 'end',
+    render: (r) =>
+      r.total_percent === null ? (
+        '—'
+      ) : (
+        <span className={results.person}>
+          <strong>{r.total_percent}%</strong>
+          <span className={results.sub}>
+            {points(r.points.total.earned)} / {points(r.points.total.possible)}
+          </span>
+        </span>
+      ),
+  },
+  {
     key: 'certificate',
     header: 'Certificate',
     render: (r) =>
@@ -125,6 +163,7 @@ function sortName(ordering: string) {
 /** Everyone on a course now: one row per person per course, sortable by how far they are and
  * how they scored, with a click through to their full record. */
 export function DashboardPage() {
+  const { user } = useAuth()
   const [search, setSearch] = useState('')
   const [course, setCourse] = useState('')
   const [group, setGroup] = useState('')
@@ -156,6 +195,11 @@ export function DashboardPage() {
           <a href={adminApi.exportUrl(course || undefined)} className="btn" download>
             Export every attempt
           </a>
+          {user?.debug_lab_url && (
+            <a href={user.debug_lab_url} target="_blank" rel="noopener" className="btn">
+              Open Debug Lab <span className="sr-only">(opens in a new tab)</span>
+            </a>
+          )}
         </>
       }
     >

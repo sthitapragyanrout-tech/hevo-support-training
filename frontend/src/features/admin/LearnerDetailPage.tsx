@@ -11,6 +11,7 @@ import { formatDay } from '../../lib/scheduleDates'
 import { OutlineLayout, ProgressOutline } from '../catalog/ProgressOutline'
 import { ProgressScores } from '../catalog/ProgressScores'
 import { RATED_STATUS } from '../catalog/progressLabels'
+import { debugLabStatus, debugLabWhere } from '../catalog/activities/debugLabFormat'
 import {
   adminApi,
   type EnrolledCourse,
@@ -18,7 +19,9 @@ import {
   type LearnerDetail,
   type QuizIntegrity,
 } from './adminApi'
+import type { DebugLabItem } from '../../lib/api'
 import { CertificatePanel } from './CertificatePanel'
+import { ScorecardPanel } from './ScorecardPanel'
 import { ExamStatus } from './ExamStatus'
 import { CaseActions } from './CaseActions'
 import { formatDateTime, percent, statusLabel, typeLabel, untilText } from './format'
@@ -122,7 +125,7 @@ export function LearnerDetailPage() {
               {a.awaiting_review ? 'Awaiting review' : statusLabel(a.state, a.type)}
             </span>
           </div>
-          {(a.scored || a.watch || a.sim || a.rated) && (
+          {(a.scored || a.watch || a.sim || a.rated || a.debug_lab) && (
             <div className={styles.facts}>
               {a.scored && (
                 <span className={styles.score}>
@@ -190,6 +193,7 @@ export function LearnerDetailPage() {
                   )}
                 </span>
               )}
+              {a.debug_lab && <DebugLabFacts d={a.debug_lab} completed={a.state === 'completed'} />}
             </div>
           )}
           {a.rated?.waiting && (
@@ -517,6 +521,7 @@ function CourseView({
           </span>
         </div>
       </header>
+      {course.scorecard && <ScorecardPanel card={course.scorecard} />}
       <CertificatePanel
         learner={learner.name}
         standing={course.certification}
@@ -525,9 +530,11 @@ function CourseView({
         canManage={canManage}
         onChanged={onChanged}
       />
-      {course.quizzes.length + course.practice.length + course.rated.length > 0 && (
-        <h3 className={`${styles.blockTitle} ${styles.sectionTitle}`}>Scores</h3>
-      )}
+      {course.quizzes.length +
+        course.practice.length +
+        course.rated.length +
+        (course.debug_lab?.length ?? 0) >
+        0 && <h3 className={`${styles.blockTitle} ${styles.sectionTitle}`}>Scores</h3>}
       <ProgressScores
         course={course}
         hrefOf={(item) => `#activity-${item.activity_id}`}
@@ -536,5 +543,25 @@ function CourseView({
       />
       {children}
     </section>
+  )
+}
+
+/** A Debug Lab activity for staff: where it stands, the trainer's score, and each incident. */
+function DebugLabFacts({ d, completed }: { d: DebugLabItem; completed: boolean }) {
+  return (
+    <span className={styles.score}>
+      {debugLabStatus(d, completed)}
+      {d.score != null && ` · score ${percent(d.score)} (${d.graded} graded)`}
+      <span className={styles.sub}>
+        {debugLabWhere(d)}
+        {d.updated_at ? ` · reported ${formatDateTime(d.updated_at)}` : ' · nothing reported yet'}
+      </span>
+      {d.incidents.map((i) => (
+        <span key={i.id} className={styles.sub}>
+          {i.id} {i.title} · {i.status}
+          {i.score != null && i.max ? ` · ${Number(i.score.toFixed(2))} / ${i.max}` : ''}
+        </span>
+      ))}
+    </span>
   )
 }

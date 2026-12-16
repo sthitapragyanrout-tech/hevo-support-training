@@ -6,7 +6,12 @@ import { percent, shortDate } from './activities/quizTypes'
 import styles from './CourseLandingPage.module.css'
 import { useAsync } from './useAsync'
 
-const KIND = { quiz: 'quizzes', practice: 'practice tickets', rated: 'mentor-rated work' }
+const KIND = {
+  quiz: 'quizzes',
+  practice: 'practice tickets',
+  rated: 'mentor-rated work',
+  debug_lab: 'Debug Lab grading',
+}
 
 /** A small card on the course overview: the certificate once it's earned (with a link to it), or
  * what earning it takes. It reads the same summary as My progress, so the two never disagree.

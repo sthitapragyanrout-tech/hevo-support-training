@@ -65,11 +65,11 @@ def test_incomplete_config_messages_use_the_field_titles():
     ]
 
 
-def test_only_reading_quiz_video_and_the_two_simulations_are_completable_today():
+def test_only_reading_quiz_video_the_simulations_and_debug_lab_are_completable_today():
     # With no config given (the type alone). Where a config exists, `completable_config` also
     # decides: a simulation with no scenario or rubric can never hold a lesson up.
     completable = {k for k in registry.ACTIVITY_TYPES if registry.is_completable(k)}
-    assert completable == {"reading", "mcq", "video", "bot_sim", "manual_sim"}
+    assert completable == {"reading", "mcq", "video", "bot_sim", "manual_sim", "debug_lab"}
     assert not registry.is_completable("manual_sim", {})
     assert not registry.is_completable("hologram")
 

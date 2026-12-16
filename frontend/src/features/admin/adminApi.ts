@@ -1,4 +1,9 @@
-import { request, type ProgressCourse, type TrainerSimResult } from '../../lib/api'
+import {
+  request,
+  type DebugLabItem,
+  type ProgressCourse,
+  type TrainerSimResult,
+} from '../../lib/api'
 
 export interface Paged<T> {
   results: T[]
@@ -108,6 +113,8 @@ export interface LearnerActivity {
   max_attempts: number
   /** Mentor-rated simulations only: where the learner's work stands, for a trainer. */
   rated?: RatedOverview | null
+  /** Debug Lab only: what Debug Lab last reported, scores included (staff view). */
+  debug_lab?: DebugLabItem
   /** Practice tickets only: each go, with its score, so a trainer can open the transcript. */
   sim?: {
     best_raw: number | null
@@ -174,8 +181,8 @@ export type CertificationStanding =
       enabled: true
       threshold: number
       score: number | null
-      missing: ('quiz' | 'practice' | 'rated')[]
-      parts?: Record<'quiz' | 'practice' | 'rated', CertificationPart>
+      missing: ('quiz' | 'practice' | 'rated' | 'debug_lab')[]
+      parts?: Partial<Record<'quiz' | 'practice' | 'rated' | 'debug_lab', CertificationPart>>
       eligible: boolean
       certificate: CertificateInfo | null
     }
@@ -189,6 +196,8 @@ export interface EnrolledCourse extends Omit<ProgressCourse, 'rated' | 'certific
   required_lessons_left: number
   rated: (ProgressCourse['rated'][number] & { last_score: number | null })[]
   certification: CertificationStanding
+  /** Course + Debug Lab points (staff only). */
+  scorecard?: Scorecard
 }
 
 export interface LearnerDetail {
@@ -202,6 +211,14 @@ export interface LearnerDetail {
   enrolled: EnrolledCourse[]
   /** Every certificate they have held, revoked ones included. */
   certificates: CertificatePage[]
+}
+
+/** Points scored so far, as they are (never scaled): the course's own work, Debug Lab, and both
+ * added up. `percent` is total earned over total possible, or null before anything is scored. */
+export interface Scorecard {
+  course: { earned: number; possible: number; items: number }
+  debug_lab: { earned: number; possible: number; incidents: number }
+  total: { earned: number; possible: number; percent: number | null }
 }
 
 export interface DashboardRow {
@@ -219,6 +236,8 @@ export interface DashboardRow {
   progress: number
   quiz_score: number | null
   course_score: number | null
+  points: Scorecard
+  total_percent: number | null
   certificate_on: boolean
   threshold: number | null
   certificate: CertificateInfo | null
