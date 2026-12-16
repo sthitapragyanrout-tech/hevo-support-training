@@ -11,7 +11,7 @@ What it adds:
 * Module "Start here": readings that open Debug Lab's handbook (`?page=guide`), the destination
   set-up page (`?page=destination`) and the helper page (`?page=helper`), each through this
   tool's launch link, so the intern arrives signed in.
-* Module "Level 1: Debug like the customer" (Debug Lab's Part A): a lesson per source
+* Module "Level 1: Debug with logs and docs" (Debug Lab's Part A): a lesson per source
   (MySQL, PostgreSQL...), each holding that source's Debug Lab activity. Then module
   "Level 2: Debug with internal tools" (Part B), the same; sources that only have Part A are
   left out of it. An activity completes when Debug Lab reports

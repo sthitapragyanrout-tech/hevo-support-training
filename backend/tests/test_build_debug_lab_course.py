@@ -33,7 +33,7 @@ def test_builds_the_course_as_a_draft():
     )
     assert [m.title for m in modules] == [
         "Start here",
-        "Level 1: Debug like the customer",
+        "Level 1: Debug with logs and docs",
         "Level 2: Debug with internal tools",
     ]
     part_a = ContentNode.objects.filter(parent=modules[1]).order_by("order")
@@ -68,7 +68,7 @@ def test_picked_sources_and_in_order():
     )
     assert titles == [
         "Start here",
-        "Level 1: Debug like the customer",
+        "Level 1: Debug with logs and docs",
         "Level 2: Debug with internal tools",
     ]
     lessons = ContentNode.objects.filter(
@@ -122,7 +122,7 @@ def test_replace_archives_an_unused_draft():
             "title", flat=True
         )
     )
-    assert titles == ["Start here", "Level 1: Debug like the customer"]  # Sheets has no Part B
+    assert titles == ["Start here", "Level 1: Debug with logs and docs"]  # Sheets has no Part B
 
 
 def test_replace_refuses_once_people_are_enrolled(make_role_user):

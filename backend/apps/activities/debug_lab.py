@@ -31,7 +31,7 @@ SOURCES: dict[str, str] = {
 }
 # Shown to people as these names; Debug Lab itself calls them Part A and Part B.
 PARTS: dict[str, str] = {
-    "A": "Level 1: Debug like the customer",
+    "A": "Level 1: Debug with logs and docs",
     "B": "Level 2: Debug with internal tools",
 }
 # Sources that only have Part A in Debug Lab.
