@@ -165,9 +165,10 @@ the course score if a course gives Debug Lab a certificate weight).
 `docker compose -f docker-compose.prod.yml --env-file .env.prod run --rm web python manage.py build_debug_lab_course --dry-run`,
 then again without `--dry-run`. It makes a draft "Debug Lab" course with a "Start here" module
 (readings that open Debug Lab's handbook, destination and helper pages, signed in, through
-`/api/v1/debug-lab/launch/?page=guide|destination|helper`) and one module per source with a
-Debug Lab activity for each part. `--sources mysql,postgres` limits the sources and
-`--in-order` makes lessons go in order. Review it in Studio, publish, then enrol the interns.
+`/api/v1/debug-lab/launch/?page=guide|destination|helper`), then a "Part A: Docs & logs" module
+and a "Part B: Internal tools" module, each with a lesson per source holding its Debug Lab
+activity. `--sources mysql,postgres` limits the sources, `--in-order` makes lessons go in order,
+and `--replace` archives an existing Debug Lab course nobody is enrolled in and builds it again. Review it in Studio, publish, then enrol the interns.
 Trainers open Debug Lab's trainer pages, signed in, from Admin (the rail's "Debug Lab: Trainer
 view", or "Open Debug Lab" on the dashboard).
 
