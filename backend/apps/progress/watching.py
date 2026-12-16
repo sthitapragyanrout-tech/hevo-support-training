@@ -22,6 +22,7 @@ from typing import Any
 from django.db import transaction
 from django.utils import timezone
 
+from apps import lockorder
 from apps.activities import video
 from apps.activities.registry import get_type
 from apps.catalog.models import Activity
@@ -58,6 +59,7 @@ def _now():
 
 def _video_activity(activity_id: int, user) -> Activity:
     activity = services._activity(activity_id, user)  # usable, exists, completable
+    services.refuse_if_held(user, activity.content_node)
     descriptor = get_type(activity.activity_type)
     if descriptor is None or descriptor.completion != "tracked":
         raise services.NotCompletable("This activity isn’t a video.")
@@ -140,6 +142,7 @@ def record_watch(user, activity_id: int, raw: Any) -> dict[str, Any]:
     beat = _parse(raw, activity)
 
     now = _now()
+    lockorder.take(lockorder.VIDEO_WATCH)
     row, _ = VideoWatch.objects.select_for_update().get_or_create(
         user=user,
         activity=activity,

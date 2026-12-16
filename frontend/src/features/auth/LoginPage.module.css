@@ -150,6 +150,13 @@
   color: var(--danger);
 }
 
+.notice {
+  font-size: var(--fs-14);
+  color: var(--text);
+  border-left: 3px solid var(--border-strong, currentColor);
+  padding-left: 10px;
+}
+
 .help {
   font-size: var(--fs-13);
   color: var(--text-muted);

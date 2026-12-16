@@ -191,6 +191,26 @@ class TestLaunch:
         assert claims["role"] == "intern" and claims["next"] == "/lab/mysql/A"
         assert claims["exp"] - time.time() <= signing.TOKEN_SECONDS and claims["jti"]
 
+    @pytest.mark.parametrize(
+        "page, path",
+        [
+            ("guide", "/guide"),
+            ("destination", "/destination"),
+            ("helper", "/helper"),
+            ("logs", "/logs"),
+        ],
+    )
+    def test_a_lesson_link_can_open_a_debug_lab_page(self, connected, ann, client, page, path):
+        client.force_login(ann)
+        response = client.get(self.url(page=page))
+        assert response.status_code == 302
+        claims = self.token(response)
+        assert claims["role"] == "intern" and claims["next"] == path
+
+    def test_an_unknown_page_is_404(self, connected, ann, client):
+        client.force_login(ann)
+        assert client.get(self.url(page="admin")).status_code == 404
+
     def test_a_tampered_token_is_refused(self, connected):
         token = signing.launch_token({"sub": "1", "role": "intern"})
         body, _, sig = token.partition(".")
@@ -448,3 +468,119 @@ class TestCertificateScore:
     def test_the_policy_takes_a_debug_lab_weight(self, world):
         policy, changes = certs.set_policy(world["course"], {"weights": {"debug_lab": 2}})
         assert policy.weights["debug_lab"] == 2 and changes["debug_lab"] == [0, 2]
+
+
+# ------------------------------------------------------------------------- points scorecard
+
+
+class TestScorecard:
+    """Course points + Debug Lab points, added up as they are: no scaling or halving."""
+
+    def test_points_are_added_as_they_are_and_the_percent_is_total_over_possible(self):
+        from apps.debug_lab.scorecard import combine
+
+        card = combine(
+            {"earned": 80, "possible": 100, "items": 4},
+            {"earned": 150, "possible": 200, "incidents": 9},
+        )
+        assert card["total"] == {"earned": 230, "possible": 300, "percent": 76.7}
+        assert card["course"]["earned"] == 80 and card["debug_lab"]["earned"] == 150
+
+    def test_course_points_from_quizzes_tickets_and_ratings(self):
+        from apps.debug_lab.scorecard import course_points
+
+        course = {
+            "quizzes": [
+                {"best": 0.8, "points": 10},  # 8 of 10
+                {"best": None, "points": 5},  # not taken: not counted yet
+            ],
+            "practice": [{"average": 4.0}, {"average": None}],  # 4 of 5
+            "rated": [
+                {"status": "rated", "last_score": 3},  # 3 of 5
+                {"status": "waived", "last_score": 5},  # waived: left out
+            ],
+        }
+        assert course_points(course) == {"earned": 15.0, "possible": 20.0, "items": 3}
+
+    def test_nothing_scored_yet_has_no_percent(self):
+        from apps.debug_lab.scorecard import combine
+
+        card = combine({"earned": 0, "possible": 0, "items": 0}, None)
+        assert card["total"] == {"earned": 0, "possible": 0, "percent": None}
+
+    def test_debug_lab_points_use_what_debug_lab_counts(self, connected, world, ann, client):
+        pin(ann, world["version"])
+        payload = report(
+            ann, {**mysql(5, 5, graded=1, points=12, out_of=24), "score_sum": 30, "score_max": 48}
+        )
+        send(client, payload)
+        row = DebugLabResult.objects.get(user=ann)
+        assert (row.score_sum, row.score_max) == (30, 48)
+        enrollment = ann.enrollments.get()
+        card = summary.course_summary(ann, enrollment)["scorecard"]
+        assert card["debug_lab"] == {"earned": 30, "possible": 48, "incidents": 5}
+        assert card["total"]["percent"] == 62.5
+
+    def test_an_older_report_without_score_sum_counts_the_trainers_points(
+        self, connected, world, ann, client
+    ):
+        pin(ann, world["version"])
+        send(client, report(ann, mysql(5, 5, graded=1, points=12, out_of=24)))
+        row = DebugLabResult.objects.get(user=ann)
+        assert (row.score_sum, row.score_max) == (12, 24)
+
+    def test_learners_never_get_the_scorecard(self, connected, world, ann, client):
+        pin(ann, world["version"])
+        send(client, report(ann, mysql(5, 5, graded=1, points=12, out_of=24)))
+        enrollment = ann.enrollments.get()
+        assert "scorecard" in summary.course_summary(ann, enrollment)
+        assert "scorecard" not in summary.public(summary.course_summary(ann, enrollment))
+        assert all("scorecard" not in c for c in summary.learner_summary(ann)["courses"])
+
+    def test_the_dashboard_has_points_columns_sorted_by_total(
+        self, connected, world, ann, make_role_user, client
+    ):
+        from apps.progress import dashboard
+
+        bob = make_role_user(Role.Name.LEARNER, username="bob", email="bob@example.com")
+        pin(ann, world["version"])
+        pin(bob, world["version"])
+        send(client, report(ann, {**mysql(5, 5), "score_sum": 10, "score_max": 40}))
+        send(client, report(bob, {**mysql(5, 5), "score_sum": 30, "score_max": 40}))
+        rows = dashboard.rows(ordering="-total")
+        assert [r["email"] for r in rows] == ["bob@example.com", "ann@example.com"]
+        assert rows[0]["points"]["total"] == {"earned": 30, "possible": 40, "percent": 75.0}
+        assert rows[1]["total_percent"] == 25.0
+
+
+class TestScorecardsForDebugLab:
+    """GET /api/v1/debug-lab/scorecards/: each learner's course points, for Debug Lab's pages."""
+
+    def get(self, client, *, ts=None, secret_ok=True):
+        ts = int(time.time()) if ts is None else ts
+        sig = signing.sign_body(b"", ts) if secret_ok else "0" * 64
+        return client.get(
+            reverse("debug_lab:scorecards"),
+            HTTP_X_DEBUGLAB_TIMESTAMP=str(ts),
+            HTTP_X_DEBUGLAB_SIGNATURE=sig,
+        )
+
+    def test_only_a_signed_fresh_request_gets_them(self, connected, world, ann, client):
+        pin(ann, world["version"])
+        assert self.get(client, secret_ok=False).status_code == 401
+        assert self.get(client, ts=int(time.time()) - 3600).status_code == 401
+        assert client.get(reverse("debug_lab:scorecards")).status_code == 401
+
+    def test_nothing_without_the_secret(self, settings, world, ann, client):
+        settings.DEBUG_LAB_SECRET = ""
+        pin(ann, world["version"])
+        assert self.get(client).status_code == 401
+
+    def test_each_learner_with_their_course_points(self, connected, world, ann, client):
+        pin(ann, world["version"])
+        response = self.get(client)
+        assert response.status_code == 200
+        rows = response.json()["scorecards"]
+        mine = next(r for r in rows if r["email"] == "ann@example.com")
+        assert mine["sub"] == str(ann.pk) and mine["course_title"] == "Lab course"
+        assert mine["course_earned"] == 0 and mine["course_possible"] == 0

@@ -23,10 +23,13 @@ interface SessionResponse {
 
 export class ApiError extends Error {
   status: number
+  /** The response body, for the few callers that need more than the message. */
+  body: unknown
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, body: unknown = null) {
     super(message)
     this.status = status
+    this.body = body
     this.name = 'ApiError'
   }
 }
@@ -50,6 +53,17 @@ function describeError(body: unknown, fallback: string): string {
   return fallback
 }
 
+const signedOutListeners = new Set<() => void>()
+
+/** Run `listener` whenever the server says a request wasn't signed in: the session ended (or
+ * an admin ended it) while the page was open. Returns a function that stops listening. */
+export function onSignedOut(listener: () => void): () => void {
+  signedOutListeners.add(listener)
+  return () => {
+    signedOutListeners.delete(listener)
+  }
+}
+
 export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase()
   const headers = new Headers(options.headers)
@@ -71,13 +85,17 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
   })
 
   if (!response.ok) {
-    let detail = response.statusText
+    let body: unknown = null
     try {
-      detail = describeError(await response.json(), detail)
+      body = await response.json()
     } catch {
       // no JSON body — fall back to statusText
     }
-    throw new ApiError(response.status, detail)
+    if (response.status === 403 && (body as { signed_out?: unknown } | null)?.signed_out === true) {
+      signedOutListeners.forEach((listener) => listener())
+    }
+    const fallback = response.statusText || `The request failed (${response.status}).`
+    throw new ApiError(response.status, describeError(body, fallback), body)
   }
 
   if (response.status === 204) {
@@ -136,6 +154,12 @@ export interface CourseTree {
 export const catalogApi = {
   courses: () => request<CourseSummary[]>('/api/v1/catalog/courses/'),
   course: (id: number | string) => request<CourseTree>(`/api/v1/catalog/courses/${id}/`),
+  /** The list, each course's tree and its progress in one response (what `courses`, `course` and
+   * `progressApi.course` give separately): one round trip instead of two. */
+  myCourses: () =>
+    request<{ course: CourseSummary; tree: CourseTree; progress: CourseProgressPayload }[]>(
+      '/api/v1/catalog/my-courses/',
+    ),
 }
 
 export const authApi = {
@@ -186,10 +210,26 @@ export interface CourseProgressPayload {
   can_reset_attempts: boolean
   /** `sequential`: lessons unlock in order. `free`: everything is open. */
   learning_order?: 'free' | 'sequential'
-  /** Locked lessons only: what to finish first. */
-  locked?: Record<string, { blocked_by: number; blocked_by_title: string }>
+  /** Locked lessons only: what to finish first (both null when that isn't shown yet). */
+  locked?: Record<
+    string,
+    {
+      blocked_by: number | null
+      blocked_by_title: string | null
+      /** Set when the lesson waits for its week to open (a weekly schedule): that day. */
+      opens_on?: string
+    }
+  >
+  /** The learner's weeks, when the course has a weekly schedule. */
+  schedule?: WeekPlan
+  /** Live sessions they see (absent when there are none). Never counted in progress. */
+  live_sessions?: LearnerLiveSession[]
   /** The first open, unfinished lesson (required ones first). */
   next_lesson_id?: number | null
+  /** Everything open is done and what comes next isn't shown yet. */
+  caught_up?: boolean
+  /** Lessons left open while a quiz in them needs another try (failed, tries left). */
+  retake_lessons?: number[]
   /** Videos the learner has started: how much of each they've verifiably watched. */
   watch?: Record<string, WatchSummary>
   /** Practice tickets the learner has opened: the one in progress and the last finished. */
@@ -207,6 +247,24 @@ export interface QuizRunSummary {
   in_progress: boolean
   deadline: string | null
   unlocked_until: string | null
+  /** An administrator paused the attempt in progress. */
+  paused?: boolean
+  /** An administrator withdrew the last attempt (it didn't count); until they start again. */
+  withdrawn?: boolean
+}
+
+/** How a scheduled quiz's last attempt ended, as the learner is told. */
+export type RunEnd = 'submitted' | 'time_up' | 'ended' | 'withdrawn'
+
+/** What the learner's screen checks every few seconds while an attempt is open. */
+export interface QuizRunState {
+  state: 'running' | 'paused' | 'none'
+  deadline: string | null
+  paused_at: string | null
+  /** Why it is paused: an admin paused it, or the quiz was hidden (the screen says it neutrally). */
+  paused_reason?: 'admin' | 'hidden' | null
+  server_now: string
+  last_end: { how: RunEnd; at: string } | null
 }
 
 /** An attempt in progress at a scheduled quiz: the questions are handed out only here. */
@@ -218,6 +276,8 @@ export interface QuizRun {
   server_now: string
   questions: Record<string, unknown>[]
   answers: Answer[]
+  /** An administrator paused it: no answering until it is resumed. */
+  paused_at?: string | null
 }
 
 export type RatedStatus =
@@ -364,6 +424,80 @@ export interface AttemptHistoryRow {
   submitted_at: string
 }
 
+/** A learner's weeks on a course with a weekly schedule, counted from their start date.
+ * Days are calendar days ("2026-12-15"). Weeks whose modules are all switched off for them are
+ * left out, so their numbers run 1, 2, 3… */
+export interface WeekPlan {
+  starts_on: string
+  /** The latest week open to them (null before the first opens). */
+  current: number | null
+  weeks: {
+    number: number
+    opens_on: string
+    ends_on: string
+    open: boolean
+    modules: number[]
+    /** The course's own week number (theirs skip weeks with nothing for them). */
+    course_week?: number
+    /** Kept only for live sessions: no modules for them in it. */
+    sessions_only?: boolean
+    /** Live sessions placed in this week. */
+    sessions?: number[]
+  }[]
+}
+
+/** A link or recording before or after a live session, or (after) one of the course's own
+ * quizzes or mentor-rated activities. */
+export interface LiveMaterial {
+  id: number
+  kind: 'link' | 'video' | 'activity'
+  title: string
+  when: 'before' | 'after'
+  url?: string
+  /** An external link's line of explanation. */
+  description?: string
+  media_asset?: number
+  video_url?: string
+  poster_url?: string | null
+  duration_seconds?: number | null
+  /** An activity link: the learner's own copy, its lesson, and where they stand with it. */
+  activity_id?: number
+  activity_type?: 'mcq' | 'manual_sim'
+  lesson_id?: number
+  state?: SessionLinkState
+  /** Why its lesson isn't open yet (as on the course page). */
+  lock?: { blocked_by: number | null; blocked_by_title: string | null; opens_on: string | null }
+  opens_at?: string
+  closes_at?: string
+}
+
+/** Where a learner stands with a quiz or activity linked under a session's After. */
+export type SessionLinkState =
+  | 'open'
+  | 'locked'
+  | 'read_only'
+  | 'results_only'
+  | 'not_open'
+  | 'closed'
+
+/** A live session the learner sees, and where it goes on the course page. */
+export interface LearnerLiveSession {
+  id: number
+  title: string
+  starts_at: string
+  ends_at: string
+  status: 'upcoming' | 'in_progress' | 'ended'
+  trainer: { id: number | null; name: string } | null
+  /** Only until the session ends. */
+  join_url: string | null
+  before: LiveMaterial[]
+  after: LiveMaterial[]
+  /** Shown after this module (they have it). */
+  module_id: number | null
+  /** Else in this week of their schedule; neither: the separate list. */
+  week: number | null
+}
+
 /** One course in the learner's own progress report (facts only: no overall score or rank). */
 export interface ProgressCourse {
   course_id: number
@@ -376,6 +510,11 @@ export interface ProgressCourse {
   /** True once they have done anything in the course (opened a lesson, tried a quiz). */
   started: boolean
   next_lesson: { id: number; title: string } | null
+  /** Everything open is done; what comes next isn't shown yet. */
+  caught_up?: boolean
+  /** With a weekly schedule: their weeks, and how many lessons are open to them so far. */
+  schedule?: WeekPlan
+  lessons_so_far?: number
   /** The course's modules in order (switched-off and empty ones left out). */
   modules: ProgressModule[]
   quizzes: ProgressQuiz[]
@@ -443,7 +582,8 @@ export interface ProgressLesson {
   id: number
   title: string
   required: boolean
-  state: 'done' | 'awaiting_review' | 'next' | 'not_started'
+  /** `retake`: open but not complete, a quiz in it needs another try. */
+  state: 'done' | 'retake' | 'awaiting_review' | 'next' | 'not_started'
 }
 
 interface ProgressItem {
@@ -565,14 +705,18 @@ export const progressApi = {
     request<{ state: ActivityState | null }>(progress(`activities/${id}/complete/`), {
       method: 'DELETE',
     }),
-  submitAttempt: (id: number, answers: Answer[], session?: AttemptSession) =>
+  /** `auto`: a scheduled quiz's countdown reached zero. The server refuses it (409, `not_due`,
+   * with the deadline) if an admin has given more time since. */
+  submitAttempt: (id: number, answers: Answer[], session?: AttemptSession, auto = false) =>
     request<AttemptResult>(progress(`activities/${id}/attempts/`), {
       method: 'POST',
-      body: JSON.stringify(session ? { answers, session } : { answers }),
+      body: JSON.stringify({ answers, ...(session ? { session } : {}), ...(auto ? { auto } : {}) }),
     }),
   attempts: (id: number) => request<AttemptReport>(progress(`activities/${id}/attempts/`)),
   /** A scheduled quiz's attempt in progress (any device). */
   run: (id: number) => request<QuizRun>(progress(`activities/${id}/run/`)),
+  /** Is the open attempt still running, paused, or over (and how)? Not a reopen. */
+  runState: (id: number) => request<QuizRunState>(progress(`activities/${id}/run/state/`)),
   saveRun: (id: number, answers: Answer[], session?: AttemptSession) =>
     request<{ saved_at: string; deadline: string | null }>(progress(`activities/${id}/run/`), {
       method: 'PUT',

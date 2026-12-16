@@ -1,21 +1,26 @@
 """
-Add the DBMS intern assessment to a course's **draft**: two modules, "DBMS Assessment: Set A" and
-"DBMS Assessment: Set B", each with one lesson holding one 15-question quiz worth 30 marks
-(exam mode on, one attempt). The questions are in `_dbms_assessment_data.py`.
+Add the DBMS intern assessment to a course's **draft**: one module per set, "DBMS Assessment:
+Set A" and so on, each with one lesson, "DBMS Assessment (Set A)", holding one 15-question quiz
+worth 30 marks (exam mode on, one attempt). The questions are in `_dbms_assessment_data.py`.
+`--sets` picks the sets (default A and B, the original pair); Set C is added on its own later.
 
     manage.py build_dbms_assessment --course "Intern Training 2026" --dry-run
     manage.py build_dbms_assessment --course "Intern Training 2026" --pass-mark 60
     manage.py build_dbms_assessment --course "Intern Training 2026" \
         --opens-at 2026-12-12T10:00+05:30 --closes-at 2026-12-12T11:30+05:30 --time-limit 60
+    manage.py build_dbms_assessment --course "Intern Training 2026" --sets C --after-module 4
+
+`--after-module` takes a module's exact title or its position (4 = the fourth module), and puts
+the new modules right after it; without it they go at the end of the course.
 
 The schedule arguments are optional and simply set the quizzes' own schedule settings (the same
 ones Studio edits); they can be set or changed in Studio afterwards instead.
 
-`--course` takes the course's slug or its exact title. The modules go at the end of the course.
-If the course has no draft, one is started from the latest published version (as Studio's "Edit"
-does). It goes through the same services Studio uses, never publishes and never enrols anyone:
-review the draft in Studio, then publish. Running it again on a draft that already has these
-modules is refused, so nothing is added twice.
+`--course` takes the course's slug or its exact title. If the course has no draft, one is
+started from the latest published version (as Studio's "Edit" does). It goes through the same
+services Studio uses, never publishes and never enrols anyone: review the draft in Studio, then
+publish. Running it again on a draft that already has these modules is refused, so nothing is
+added twice.
 """
 
 from __future__ import annotations
@@ -35,6 +40,30 @@ def module_title(key: str) -> str:
     return f"DBMS Assessment: Set {key}"
 
 
+def find_module(version, ref: str) -> ContentNode:
+    """A module of `version` by its exact title (any case) or its 1-based position."""
+    modules = list(
+        ContentNode.objects.filter(course_version=version, kind=ContentNode.Kind.SEGMENT).order_by(
+            "order", "id"
+        )
+    )
+    wanted = ref.strip()
+    if wanted.isdigit():
+        position = int(wanted)
+        if 1 <= position <= len(modules):
+            return modules[position - 1]
+        raise CommandError(
+            f"The draft has {len(modules)} modules, so there's no module {position}."
+        )
+    found = [m for m in modules if m.title.strip().casefold() == wanted.casefold()]
+    if len(found) == 1:
+        return found[0]
+    names = ", ".join(f"{i}. {m.title}" for i, m in enumerate(modules, start=1))
+    if found:
+        raise CommandError(f"More than one module is called “{ref}”. Use its number: {names}.")
+    raise CommandError(f"No module called “{ref}”. The modules are: {names}.")
+
+
 def quiz_config(questions: list[dict], pass_mark: int, schedule: dict | None = None) -> dict:
     return {
         "questions": questions,
@@ -49,7 +78,7 @@ class _DryRun(Exception):
 
 
 class Command(BaseCommand):
-    help = "Add the DBMS assessment (Set A and Set B quizzes) to a course's draft."
+    help = "Add DBMS assessment quizzes (Set A, B or C) to a course's draft."
 
     def add_arguments(self, parser):
         parser.add_argument("--course", required=True, help="The course's slug or exact title.")
@@ -67,6 +96,13 @@ class Command(BaseCommand):
         )
         parser.add_argument("--time-limit", type=int, help="Minutes per attempt (1 to 600).")
         parser.add_argument(
+            "--sets", default="A,B", help="Which sets to add, comma-separated (default A,B)."
+        )
+        parser.add_argument(
+            "--after-module",
+            help="Put the new modules after this module: its exact title or its number.",
+        )
+        parser.add_argument(
             "--dry-run", action="store_true", help="Check everything and say what would be added."
         )
 
@@ -74,6 +110,10 @@ class Command(BaseCommand):
         pass_mark = options["pass_mark"]
         if not 0 <= pass_mark <= 100:
             raise CommandError("--pass-mark is a percentage from 0 to 100.")
+        keys = [k.strip().upper() for k in options["sets"].split(",") if k.strip()]
+        unknown = [k for k in keys if k not in SETS]
+        if not keys or unknown or len(set(keys)) != len(keys):
+            raise CommandError(f"--sets takes some of {', '.join(SETS)}, each once.")
         course = self._course(options["course"])
         schedule = {
             key: value
@@ -87,16 +127,23 @@ class Command(BaseCommand):
 
         # Check the content before touching anything: a mistake in the data stops here. (Not the
         # strict check: that also wants a Mentor to exist, which publishing checks, not drafting.)
-        for key, questions in SETS.items():
-            config = quiz_config(questions, pass_mark, schedule)
+        for key in keys:
+            config = quiz_config(SETS[key], pass_mark, schedule)
             problems = validate_config("mcq", config, strict=False)
-            problems += quiz._schedule_problems(config)
+            problems += quiz.schedule_problems(config)
             if problems:
                 raise CommandError(f"Set {key} isn't a valid quiz: {problems[0]}")
 
         try:
             with transaction.atomic():
-                self._build(course, pass_mark, schedule, dry=options["dry_run"])
+                self._build(
+                    course,
+                    keys,
+                    pass_mark,
+                    schedule,
+                    after_module=options.get("after_module"),
+                    dry=options["dry_run"],
+                )
         except _DryRun:
             self.stdout.write("Dry run: nothing was changed.")
         except (services.NotEditable, services.InvalidOperation) as exc:
@@ -116,7 +163,16 @@ class Command(BaseCommand):
             raise CommandError(f"More than one course is called “{ref}”. Use its slug.")
         raise CommandError(f"No course with the slug or title “{ref}”.")
 
-    def _build(self, course: Course, pass_mark: int, schedule: dict, *, dry: bool) -> None:
+    def _build(
+        self,
+        course: Course,
+        keys: list[str],
+        pass_mark: int,
+        schedule: dict,
+        *,
+        after_module: str | None,
+        dry: bool,
+    ) -> None:
         had_draft = services.open_version(course) is not None
         version = services.get_or_create_draft(course)
         services.assert_editable(version)
@@ -128,7 +184,7 @@ class Command(BaseCommand):
                 course_version=version, kind=ContentNode.Kind.SEGMENT
             ).values_list("title", flat=True)
         )
-        clash = [module_title(k) for k in SETS if module_title(k) in existing]
+        clash = [module_title(k) for k in keys if module_title(k) in existing]
         if clash:
             raise CommandError(
                 f"The draft already has {', '.join(clash)}. Nothing was added; remove or rename "
@@ -139,8 +195,16 @@ class Command(BaseCommand):
             f"{course.title}: {'using the existing' if had_draft else 'started a new'} draft "
             f"(version {version.version})."
         )
-        for key, questions in SETS.items():
-            module = services.add_node(root, title=module_title(key))
+        anchor = find_module(version, after_module) if after_module else None
+        if anchor is not None:
+            self.stdout.write(f"  Adding after “{anchor.title}”.")
+        for key in keys:
+            questions = SETS[key]
+            if anchor is None:
+                module = services.add_node(root, title=module_title(key))
+            else:
+                module = services.add_node(root, title=module_title(key), after=anchor.pk)
+                anchor = module
             lesson = services.add_node(module, title=f"DBMS Assessment (Set {key})")
             config = quiz_config(questions, pass_mark, schedule)
             services.add_activity(

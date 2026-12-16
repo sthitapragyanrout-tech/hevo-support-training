@@ -78,6 +78,31 @@ describe('Debug Lab link', () => {
   })
 })
 
+describe('Round trips', () => {
+  it('asks for a course’s progress without waiting for its tree', async () => {
+    const { calls } = mockApi()
+    const base = globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>
+    // The tree never arrives: if progress waited for it, it would never be asked for.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((u: string, i?: RequestInit) =>
+        u === '/api/v1/catalog/courses/1/' ? new Promise<Response>(() => {}) : base(u, i),
+      ),
+    )
+    renderAt('/courses/1')
+    await vi.waitFor(() =>
+      expect(calls.some((c) => c.path === '/api/v1/progress/courses/1/')).toBe(true),
+    )
+  })
+
+  it('brings My courses in one request after sign-in, not a chain', async () => {
+    const { calls } = mockApi()
+    renderAt('/')
+    await screen.findByRole('link', { name: /CX Onboarding/ })
+    expect(calls.filter((c) => c.path === '/api/v1/catalog/my-courses/')).toHaveLength(1)
+  })
+})
+
 describe('Course landing', () => {
   it('shows outcomes, a derived "Includes" fact and the module journey', async () => {
     mockApi()
@@ -132,6 +157,26 @@ describe('Course landing', () => {
 
     fireEvent.change(filter, { target: { value: 'zzz' } })
     expect(screen.getByText(/No lessons match/)).toBeInTheDocument()
+  })
+
+  it('folds a module away and back, and Collapse all folds every module', async () => {
+    mockApi()
+    renderAt('/courses/1')
+    const toggle = await screen.findByRole('button', { name: /Fundamentals/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('link', { name: /Pipelines/ })).toBeVisible()
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('link', { name: /Pipelines/, hidden: true })).not.toBeVisible()
+
+    fireEvent.click(toggle)
+    expect(screen.getByRole('link', { name: /Pipelines/ })).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse all' }))
+    expect(screen.queryByRole('link', { name: /Pipelines/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Expand all' }))
+    expect(screen.getByRole('link', { name: /Pipelines/ })).toBeVisible()
   })
 
   it('shows the certificate card once it is earned, with a link to it', async () => {

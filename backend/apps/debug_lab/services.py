@@ -29,6 +29,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from apps import lockorder
 from apps.accounts.rbac import can
 from apps.activities import debug_lab as kind
 from apps.catalog.models import Activity
@@ -97,8 +98,16 @@ def usable_activity(user, activity_id: int) -> Activity:
     return activity
 
 
-def launch_url(user, *, activity_id: int | None = None, as_trainer: bool = False) -> str:
+# Debug Lab pages a lesson may open directly (a reading whose link is `launch/?page=guide`).
+PAGES = {"guide": "/guide", "destination": "/destination", "helper": "/helper", "logs": "/logs"}
+
+
+def launch_url(
+    user, *, activity_id: int | None = None, as_trainer: bool = False, page: str | None = None
+) -> str:
     base = _base()
+    if page is not None and page not in PAGES:
+        raise NotFound("That Debug Lab page doesn’t exist.")
     if as_trainer:
         if not can(user, VIEW_RESULTS):
             raise Forbidden("Only trainers can open Debug Lab’s trainer view.")
@@ -106,6 +115,8 @@ def launch_url(user, *, activity_id: int | None = None, as_trainer: bool = False
     elif activity_id is not None:
         config = usable_activity(user, activity_id).config or {}
         role, path = "intern", f"/lab/{config.get('source', '')}/{config.get('part', '')}"
+    elif page is not None:
+        role, path = "intern", PAGES[page]
     else:
         role, path = "intern", "/"
     if not settings.DEBUG_LAB_SECRET:
@@ -200,6 +211,7 @@ def record(payload: Any) -> dict[str, int]:
             source, part = raw.get("source"), raw.get("part")
             if not isinstance(source, str) or not _KEY.match(source) or part not in kind.PARTS:
                 continue
+            lockorder.take(lockorder.DEBUG_LAB)
             existing = (
                 DebugLabResult.objects.select_for_update()
                 .filter(user=user, source=source, part=part)
@@ -214,6 +226,9 @@ def record(payload: Any) -> dict[str, int]:
             row.graded = _whole(raw.get("graded"))
             row.trainer_sum = _number(raw.get("trainer_sum"))
             row.trainer_max = _number(raw.get("trainer_max"))
+            # Older Debug Lab reports have no score_sum/score_max: use the trainer's grading.
+            row.score_sum = _number(raw.get("score_sum", raw.get("trainer_sum")))
+            row.score_max = _number(raw.get("score_max", raw.get("trainer_max")))
             row.interns_see_scores = see_scores
             row.incidents = _incidents(raw.get("incidents"))
             row.snapshot_at = taken
@@ -274,8 +289,25 @@ def _check_certificates(user_id: int) -> None:
 # ------------------------------------------------------------------------- what pages show
 
 
+def results_list(user) -> list[DebugLabResult]:
+    """This person's results. While the dashboard works out many learners at once (a batch),
+    everyone's are read in one query and shared, instead of one query per learner."""
+    from apps.progress import batch
+
+    if batch.current() is None:
+        return list(DebugLabResult.objects.filter(user=user))
+
+    def everyone() -> dict[int, list[DebugLabResult]]:
+        by_user: dict[int, list[DebugLabResult]] = {}
+        for r in DebugLabResult.objects.all():
+            by_user.setdefault(r.user_id, []).append(r)
+        return by_user
+
+    return batch.shared("debug_lab_results", "all", everyone).get(user.pk, [])
+
+
 def results_for(user) -> dict[tuple[str, str], DebugLabResult]:
-    return {(r.source, r.part): r for r in DebugLabResult.objects.filter(user=user)}
+    return {(r.source, r.part): r for r in results_list(user)}
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -334,4 +366,30 @@ def progress_items(user, activities: list[Activity], states: dict[int, str]) -> 
         config = activity.config or {}
         entry = item(results.get(key_of(config)), config, states.get(activity.pk))
         out[activity.pk] = public_item(entry)
+    return out
+
+
+# ------------------------------------------------------------------------- scorecards for Debug Lab
+
+
+def scorecards() -> list[dict[str, Any]]:
+    """Every current learner's course points, one row per course they're on (for Debug Lab's trainer
+    pages). `sub` is this app's user id, the same one the sign-in link carries."""
+    from apps.progress import dashboard
+
+    found = list(dashboard.enrollments().select_related("user", "course"))[: dashboard.MAX_ROWS]
+    out = []
+    for enrollment, course in zip(found, dashboard.summaries(found), strict=True):
+        card = course["scorecard"]
+        out.append(
+            {
+                "sub": str(enrollment.user_id),
+                "email": enrollment.user.email,
+                "course_id": enrollment.course_id,
+                "course_title": course["title"],
+                "course_earned": card["course"]["earned"],
+                "course_possible": card["course"]["possible"],
+                "course_items": card["course"]["items"],
+            }
+        )
     return out

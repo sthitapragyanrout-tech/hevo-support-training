@@ -5,29 +5,50 @@ import { adminApi, type EnrollmentRow, type Person } from './adminApi'
 import styles from './people.module.css'
 import page from './enrollment.module.css'
 
-interface Props {
-  row: EnrollmentRow
+interface Common {
   mentors: Person[]
   onClose: () => void
   onDone: (message: string) => void
 }
+type Props =
+  | (Common & { row: EnrollmentRow; rows?: undefined })
+  | (Common & { row?: undefined; rows: EnrollmentRow[] })
 
-/** Who rates this learner's mentor-rated work on this course. Blank means the shared pool. */
-export function MentorDialog({ row, mentors, onClose, onDone }: Props) {
-  const [mentor, setMentor] = useState(row.mentor ? String(row.mentor.id) : '')
+/** Who rates a learner's mentor-rated work on their course — one learner, or the ticked ones,
+ * all or nothing. Blank means the shared pool. */
+export function MentorDialog({ row, rows, mentors, onClose, onDone }: Props) {
+  const [mentor, setMentor] = useState(row?.mentor ? String(row.mentor.id) : '')
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  const learners = row ? [row] : rows
+  const learnerIds = new Set(learners.map((r) => r.user.id))
+  const chosen = mentors.find((m) => String(m.id) === mentor)?.name
+  const titles = [...new Set(learners.map((r) => r.course.title))]
+  const where = titles.length === 1 ? titles[0] : `${titles.length} courses`
+  const many = rows ? (rows.length === 1 ? '1 person' : `${rows.length} people`) : ''
 
   async function save() {
     setBusy(true)
     setProblem(null)
     try {
-      await adminApi.setMentor(row.id, mentor ? Number(mentor) : null)
-      onDone(
-        mentor
-          ? `${row.user.name}’s mentor for ${row.course.title} is now ${mentors.find((m) => String(m.id) === mentor)?.name}.`
-          : `${row.user.name}’s work on ${row.course.title} now goes to the shared pool.`,
-      )
+      if (row) {
+        await adminApi.setMentor(row.id, mentor ? Number(mentor) : null)
+        onDone(
+          mentor
+            ? `${row.user.name}’s mentor for ${row.course.title} is now ${chosen}.`
+            : `${row.user.name}’s work on ${row.course.title} now goes to the shared pool.`,
+        )
+      } else {
+        await adminApi.setMentors(
+          rows.map((r) => r.id),
+          mentor ? Number(mentor) : null,
+        )
+        onDone(
+          mentor
+            ? `${chosen} is now the mentor for ${many} on ${where}.`
+            : `Work from ${many} on ${where} now goes to the shared pool.`,
+        )
+      }
     } catch (err) {
       setProblem(err instanceof Error ? err.message : 'We couldn’t change the mentor.')
       setBusy(false)
@@ -36,7 +57,7 @@ export function MentorDialog({ row, mentors, onClose, onDone }: Props) {
 
   return (
     <Dialog
-      title={`Mentor for ${row.user.name}`}
+      title={row ? `Mentor for ${row.user.name}` : `Mentor for ${many}`}
       onClose={onClose}
       actions={
         <>
@@ -56,8 +77,9 @@ export function MentorDialog({ row, mentors, onClose, onDone }: Props) {
     >
       <div className={page.stack}>
         <p className={page.note}>
-          On <strong>{row.course.title}</strong>. Their waiting work is re-routed to the new mentor;
-          work already rated is left alone.
+          On <strong>{where}</strong>. Waiting work is re-routed to the new mentor; work already
+          rated is left alone.
+          {rows && ' If any one of them can’t have this mentor, nothing is changed for anyone.'}
         </p>
         <label className={styles.field}>
           <span>Mentor</span>
@@ -69,7 +91,7 @@ export function MentorDialog({ row, mentors, onClose, onDone }: Props) {
           >
             <option value="">No mentor — shared pool</option>
             {mentors
-              .filter((m) => m.id !== row.user.id)
+              .filter((m) => !learnerIds.has(m.id))
               .map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name}

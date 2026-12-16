@@ -14,15 +14,18 @@ export function LoginPage() {
   const auth = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
+  const signedOut = (location.state as { signedOut?: boolean } | null)?.signedOut === true
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
     setError(null)
     setSubmitting(true)
     try {
-      await auth.login(login, password)
-      const redirectTo = (location.state as { from?: string } | null)?.from ?? '/'
-      navigate(redirectTo, { replace: true })
+      const me = await auth.login(login, password)
+      const back = location.state as { from?: string; fromUser?: number | null } | null
+      // Back to where they were, unless someone else's session had ended there.
+      const samePerson = back?.fromUser == null || back.fromUser === me.id
+      navigate(back?.from && samePerson ? back.from : '/', { replace: true })
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Something went wrong.')
     } finally {
@@ -62,6 +65,12 @@ export function LoginPage() {
           </div>
           <h1>Sign in</h1>
           <p className={styles.sub}>Use your work email or username.</p>
+          {signedOut && !error && (
+            <p role="status" className={styles.notice}>
+              You’ve been signed out. Sign in again to carry on where you left off. Anything already
+              saved, including quiz answers, is kept.
+            </p>
+          )}
 
           <label className={styles.field}>
             Email or username

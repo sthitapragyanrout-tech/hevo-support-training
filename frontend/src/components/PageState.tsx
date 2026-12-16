@@ -7,10 +7,12 @@ interface Props {
   title?: string
   children?: ReactNode
   onRetry?: () => void
+  /** What the retry button says (default "Try again"). */
+  retryLabel?: string
 }
 
 /** One component for the three non-content states of any route. */
-export function PageState({ kind, title, children, onRetry }: Props) {
+export function PageState({ kind, title, children, onRetry, retryLabel = 'Try again' }: Props) {
   if (kind === 'loading') {
     return (
       <div className={styles.wrap} role="status" aria-live="polite">
@@ -28,7 +30,7 @@ export function PageState({ kind, title, children, onRetry }: Props) {
       {children && <p className={styles.body}>{children}</p>}
       {kind === 'error' && onRetry && (
         <button type="button" className="btn" onClick={onRetry}>
-          Try again
+          {retryLabel}
         </button>
       )}
     </div>

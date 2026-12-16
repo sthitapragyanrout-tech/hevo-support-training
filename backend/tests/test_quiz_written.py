@@ -271,11 +271,29 @@ class TestMarking:
         mark(world, {2: 4})
         assert LessonCompletion.objects.get().provisional is False
 
-    def test_a_fail_with_tries_left_reopens_a_lesson_that_was_complete_pending_marks(self, world):
+    def test_a_fail_with_tries_left_keeps_what_follows_open_but_the_lesson_not_complete(
+        self, make_role_user
+    ):
+        """Rule B: a failed try with tries left doesn't lock the learner out of what follows,
+        but the lesson isn't complete (nor the course) until the quiz is passed or out of
+        tries, and the lesson says a retake is needed."""
+        world = written_course(make_role_user, order="sequential", title="InOrder")
+        world.update(cast(make_role_user))
         submit(world)
         progress.complete_lesson(world["learner"], world["one"].pk)
         mark(world, {2: 0})
-        assert not LessonCompletion.objects.filter(user=world["learner"]).exists()
+        row = LessonCompletion.objects.get(user=world["learner"])
+        assert row.provisional is True
+        payload = progress.course_progress(world["learner"], world["version"].pk)
+        assert world["one"].pk not in payload["completed_lessons"]
+        assert payload["retake_lessons"] == [world["one"].pk]
+        assert world["one"].pk not in payload["awaiting_review_lessons"]
+        assert world["two"].pk not in payload["locked"]
+        submit(world)
+        mark(world, {2: 4})  # passed now
+        payload = progress.course_progress(world["learner"], world["version"].pk)
+        assert world["one"].pk in payload["completed_lessons"]
+        assert "retake_lessons" not in payload
 
     def test_running_out_of_tries_leaves_the_lesson_complete(self, make_role_user):
         w = written_course(make_role_user, max_attempts=1, title="Last")

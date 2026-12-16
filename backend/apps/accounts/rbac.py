@@ -12,6 +12,9 @@ role permissions — this is simpler and touches nothing else.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
 from django.contrib.auth.models import Permission
@@ -37,6 +40,7 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
         "manual_sim.rate_submissions",
         "manual_sim.manage_reviews",
         "enrollment.manage_enrollments",
+        "live.manage_sessions",
     ],
     Role.Name.MENTOR: ["manual_sim.rate_submissions"],
     Role.Name.ADMIN: [
@@ -52,6 +56,7 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
         "manual_sim.rate_submissions",
         "manual_sim.manage_reviews",
         "enrollment.manage_enrollments",
+        "live.manage_sessions",
     ],
 }
 
@@ -72,6 +77,7 @@ KNOWN_ACTIONS: tuple[str, ...] = (
     "manual_sim.rate_submissions",
     "manual_sim.manage_reviews",
     "enrollment.manage_enrollments",
+    "live.manage_sessions",
 )
 
 
@@ -118,6 +124,11 @@ ACTION_LABELS: dict[str, tuple[str, str]] = {
         "Manage enrollments",
         "Enroll learners on courses and programs, assign mentors, move them to a newer version.",
     ),
+    "live.manage_sessions": (
+        "Run live sessions",
+        "Schedule live sessions and add their links and recordings. A trainer manages the "
+        "sessions they lead; an admin manages all of them.",
+    ),
 }
 
 # Actions an Admin must always keep, or nobody could fix a mistake.
@@ -129,14 +140,58 @@ ADMIN_LOCKED_ACTIONS: tuple[str, ...] = (
 )
 
 
-def _effective_permissions(user: User) -> set[str]:
+# Permissions read once per request: {user id: their actions}. Only inside a request (see
+# `PermissionCacheMiddleware`); everywhere else (tasks, commands, shells, direct calls in tests)
+# there is no cache and every check reads the database. Any change to who holds which role, or to
+# what a role allows, empties it (see `forget` and the receivers in `apps.accounts.signals`), so
+# a change made earlier in the same request is seen by the checks after it.
+_request_cache: ContextVar[dict[int, frozenset[str]] | None] = ContextVar(
+    "rbac_request_cache", default=None
+)
+
+
+@contextmanager
+def request_scope() -> Iterator[None]:
+    """A fresh, empty permission cache for the length of one request."""
+    token = _request_cache.set({})
+    try:
+        yield
+    finally:
+        _request_cache.reset(token)
+
+
+def forget() -> None:
+    """Drop every permission read so far in this request (a role or assignment changed)."""
+    cache = _request_cache.get()
+    if cache is not None:
+        cache.clear()
+
+
+class PermissionCacheMiddleware:
+    """Gives each request its own permission cache (see `request_scope`)."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        with request_scope():
+            return self.get_response(request)
+
+
+def _effective_permissions(user: User) -> frozenset[str]:
     """Union of `Role.permissions` (as "<app_label>.<codename>" strings)
-    across every role `user` holds via `RoleAssignment`.
+    across every role `user` holds via `RoleAssignment`. Read once per request.
     """
+    cache = _request_cache.get()
+    if cache is not None and user.pk in cache:
+        return cache[user.pk]
     pairs = Permission.objects.filter(role__assignments__user=user).values_list(
         "content_type__app_label", "codename"
     )
-    return {f"{app_label}.{codename}" for app_label, codename in pairs}
+    found = frozenset(f"{app_label}.{codename}" for app_label, codename in pairs)
+    if cache is not None:
+        cache[user.pk] = found
+    return found
 
 
 def can(user: User | AnonymousUser, action: str, obj: models.Model | None = None) -> bool:

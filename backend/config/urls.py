@@ -18,6 +18,7 @@ urlpatterns = [
     path("api/v1/notifications/", include("apps.notifications.urls")),
     path("api/v1/certificates/", include("apps.certification.urls")),
     path("api/v1/debug-lab/", include("apps.debug_lab.urls")),
+    path("api/v1/live/", include("apps.live.urls")),
     path("api/v1/admin/", include("apps.console.urls")),
 ]
 

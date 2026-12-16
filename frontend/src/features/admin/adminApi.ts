@@ -77,6 +77,10 @@ export interface QuizRunStatus {
   deadline: string | null
   saved_at: string | null
   unlocked_until: string | null
+  /** Paused by an admin since then (an attempt in progress only). */
+  paused_at?: string | null
+  /** How their last attempt ended (none in progress). */
+  last_end?: { how: 'submitted' | 'time_up' | 'ended' | 'withdrawn'; at: string } | null
 }
 
 export type ActivityStatus = 'not_started' | 'started' | 'completed' | 'exhausted'
@@ -192,6 +196,8 @@ export interface EnrolledCourse extends Omit<ProgressCourse, 'rated' | 'certific
   required_lessons_left: number
   rated: (ProgressCourse['rated'][number] & { last_score: number | null })[]
   certification: CertificationStanding
+  /** Course + Debug Lab points (staff only). */
+  scorecard?: Scorecard
 }
 
 export interface LearnerDetail {
@@ -205,6 +211,14 @@ export interface LearnerDetail {
   enrolled: EnrolledCourse[]
   /** Every certificate they have held, revoked ones included. */
   certificates: CertificatePage[]
+}
+
+/** Points scored so far, as they are (never scaled): the course's own work, Debug Lab, and both
+ * added up. `percent` is total earned over total possible, or null before anything is scored. */
+export interface Scorecard {
+  course: { earned: number; possible: number; items: number }
+  debug_lab: { earned: number; possible: number; incidents: number }
+  total: { earned: number; possible: number; percent: number | null }
 }
 
 export interface DashboardRow {
@@ -222,6 +236,8 @@ export interface DashboardRow {
   progress: number
   quiz_score: number | null
   course_score: number | null
+  points: Scorecard
+  total_percent: number | null
   certificate_on: boolean
   threshold: number | null
   certificate: CertificateInfo | null
@@ -254,6 +270,8 @@ export interface QuizRow {
   course: string
   course_id: number
   version: number
+  /** How many live course versions this quiz's learners are spread over. */
+  versions?: number
   lesson: string
   required: boolean
   learners: number
@@ -263,10 +281,31 @@ export interface QuizRow {
   /** Attempts whose written answers are waiting to be marked. */
   awaiting_review: number
   average_best_score: number | null
+  /** Who sees it (quizzes only; see `QuizVisibility`). */
+  visibility?: QuizVisibilityMode
+}
+
+/** Who sees a quiz: everyone; nobody until it opens (a surprise test); or nobody until an admin
+ * shows it again. */
+export type QuizVisibilityMode = 'shown' | 'until_open' | 'manual'
+
+export interface QuizVisibility {
+  mode: QuizVisibilityMode
+  /** Until it opens: shown this many hours before (0: when it opens). */
+  show_hours_before: number
+  /** Until it opens: when it is shown; null with no opening time yet. */
+  shown_from: string | null
+  /** Whether the quiz has an opening time now (needed to hide it until it opens). */
+  has_opening_time: boolean
 }
 
 export interface QuizLearnerRow {
   user_id: number
+  /** The copy of the quiz this learner is on (one per course version): admin actions for them
+   * act on it. */
+  activity_id?: number
+  /** The course version that copy belongs to. */
+  version?: number
   name: string
   email: string
   state: ActivityStatus
@@ -297,16 +336,45 @@ export interface QuizRelease {
   blocking: string | null
 }
 
+/** A scheduled quiz's times as they apply now: set by an admin on the results page (`set_here`),
+ * or the course's own (`course`). */
+export interface QuizExamSchedule {
+  opens_at: string | null
+  closes_at: string | null
+  time_limit_minutes: number | null
+  set_here: boolean
+  course: { opens_at: string | null; closes_at: string | null; time_limit_minutes: number | null }
+  updated_at: string | null
+  /** Learners see no sign of the quiz until it is shown (a surprise test). */
+  hidden_until_open?: boolean
+  /** Shown this many hours before it opens (0: when it opens). */
+  show_hours_before?: number
+  /** When it is shown; null while hidden with no opening time. */
+  shown_from?: string | null
+}
+
+export interface QuizExamScheduleInput {
+  opens_at: string | null
+  closes_at: string | null
+  time_limit_minutes: number | null
+}
+
 export interface QuizDetail {
   id: number
   title: string
   course: string
   version: number
+  /** The course versions this quiz's learners are on, newest first. */
+  versions?: number[]
   lesson: string
   max_attempts: number
   learners: QuizLearnerRow[]
   /** Scheduled quizzes only. */
   release?: QuizRelease
+  /** Scheduled quizzes only. */
+  schedule?: QuizExamSchedule
+  /** Quizzes (not other scored activities). */
+  visibility?: QuizVisibility | null
 }
 
 export interface AuditEntry {
@@ -423,6 +491,16 @@ export interface VersionRow {
   submitted_by: string | null
   published_at: string | null
   published_by: string | null
+}
+
+export interface CourseSchedule {
+  has_schedule: boolean
+  days_per_week: number
+  modules: { id: number; title: string; week: number | null; placed: boolean }[]
+  /** The weeks' dates for someone starting on `starts_on`. */
+  preview: { starts_on: string; weeks: { number: number; opens_on: string; ends_on: string }[] }
+  updated_at: string | null
+  updated_by: string | null
 }
 
 export interface CourseDetail extends CourseRow {
@@ -844,6 +922,8 @@ export interface EnrollmentRow {
   state: EnrollmentState
   source: string
   enrolled_at: string
+  /** The day they start; a weekly schedule counts their weeks from it. */
+  starts_on: string | null
   withdrawn_at: string | null
   withdrawn_reason: string
 }
@@ -858,10 +938,133 @@ export interface EnrollOptions {
   mentors: Person[]
 }
 
+/** Someone in a change preview. */
+export interface ImpactPerson {
+  enrollment_id: number
+  name: string
+  email: string
+  modules: string[]
+}
+
+/** What an intern did in the modules they would lose (kept, just not counted). */
+export interface ImpactWork {
+  lessons_done: number
+  lessons_total: number
+  quiz_attempts: number
+  tickets_finished: number
+  videos_watched: number
+}
+
+/** A change to who gets which modules, shown before it is made. Confirm with `impact_token`;
+ * a 409 carries a fresh preview when something changed meanwhile. */
+export interface ImpactPreview {
+  impact_token: string
+  losing?: (ImpactPerson & { work: ImpactWork | null })[]
+  gaining?: ImpactPerson[]
+  /** Keep the module until their open practice ticket ends. */
+  held?: (ImpactPerson & { tickets: string[] })[]
+  /** A group change: how many keep their own setting. */
+  keep_own_setting?: number
+  changed_modules?: string[]
+  /** One intern's own settings: each module that changes. */
+  modules?: {
+    id: number
+    title: string
+    group_says: 'on' | 'off'
+    own_before: 'on' | 'off' | null
+    own_after: 'on' | 'off' | null
+    before: ModuleState
+    after: ModuleState
+  }[]
+  work_lost?: ImpactWork | null
+  /** An intern's group change. */
+  from?: string | null
+  to?: string | null
+  own_settings?: { title: string; own: 'on' | 'off'; matches_new_group: boolean }[]
+  sessions?: {
+    gaining: { id: number; title: string }[]
+    losing: { id: number; title: string }[]
+    kept_off: { id: number; title: string }[]
+  }
+}
+
+/** Module access for several people on one course: per module, how they stand now. */
+export interface BulkModuleStates {
+  course: { id: number; title: string }
+  people: number
+  withdrawn: number
+  modules: {
+    id: number
+    title: string
+    status: 'enabled' | 'disabled' | 'mixed' | 'missing'
+    on: number
+    off: number
+    held: number
+    missing: number
+    own_on: number
+    own_off: number
+    missing_in: { version: number; people: number }[]
+    group_off: { group: string; people: number }[]
+  }[]
+}
+
+/** What enabling or disabling modules for several people would do. Confirm with the token. */
+export interface BulkModulesPreview {
+  impact_token: string
+  modules: ({
+    id: number
+    title: string
+    already: number
+    held: number
+    /** Had the opposite own setting; it is replaced. */
+    replacing_own: number
+    /** Already had this own setting. */
+    keeping_own: number
+  } & (
+    | { action: 'on'; gaining: number }
+    | {
+        action: 'off'
+        losing: number
+        with_work: (Omit<ImpactPerson, 'modules'> & { work: ImpactWork })[]
+      }
+  ))[]
+  /** Per person, each module that changes for them (own setting before → after). */
+  people: (Omit<ImpactPerson, 'modules'> & {
+    modules: NonNullable<ImpactPreview['modules']>
+  })[]
+  /** People with a practice ticket open in a module being switched off: nothing can be saved. */
+  blocked: ImpactPerson[]
+}
+
+/** on; off; or held: off for their group, kept until their open practice ticket ends. */
+export type ModuleState = 'on' | 'off' | 'held'
+
+/** A course's modules and its groups' settings (the group × module grid). */
+export interface CourseGroupModules {
+  modules: { id: number; title: string }[]
+  groups: {
+    id: number
+    name: string
+    /** False: the group no longer includes the course; its settings are kept. */
+    linked: boolean
+    off_module_ids: number[]
+    people: number
+  }[]
+}
+
 /** One learner's modules on one course: what the course has and what is on for them. */
 export interface EnrollmentModules {
+  group?: string | null
   active: boolean
-  modules: { id: number; title: string; enabled: boolean }[]
+  modules: {
+    id: number
+    title: string
+    enabled: boolean
+    group_says?: 'on' | 'off'
+    /** Their own setting; null: they follow the group. */
+    own?: 'on' | 'off' | null
+    state?: ModuleState
+  }[]
 }
 
 export interface PickPerson extends Person {
@@ -910,6 +1113,25 @@ export interface ProgramRow {
   archived: boolean
   members: number
   courses: ProgramCourseRow[]
+}
+
+export interface ProgramMember {
+  id: number
+  name: string
+  email: string
+  courses: { enrollment_id: number; title: string }[]
+}
+
+export interface BulkMovePerson {
+  id: number
+  name: string
+  course: string
+  from: number
+  to: number | null
+  to_version_id: number | null
+  can_apply: boolean
+  blockers: string[]
+  counts: Record<string, number> | null
 }
 
 export interface ProgramBody {
@@ -984,6 +1206,9 @@ export interface MovePreview {
   left_lessons?: { id: number; title: string }[]
 }
 
+const examAction = (learnerId: number, activityId: number, action: string) =>
+  admin(`results/learners/${learnerId}/activities/${activityId}/${action}/`)
+
 const send = (method: string, body?: unknown): RequestInit => ({
   method,
   body: body === undefined ? undefined : JSON.stringify(body),
@@ -1016,6 +1241,23 @@ export const adminApi = {
       admin(`results/learners/${learnerId}/activities/${activityId}/extend/`),
       send('POST', { minutes }),
     ),
+  /** Live control of one learner's attempt in progress (each audited). */
+  pauseQuiz: (learnerId: number, activityId: number) =>
+    request<{ paused_at: string }>(examAction(learnerId, activityId, 'pause'), send('POST')),
+  resumeQuiz: (learnerId: number, activityId: number) =>
+    request<{ paused_seconds: number }>(examAction(learnerId, activityId, 'resume'), send('POST')),
+  resetQuizTime: (learnerId: number, activityId: number) =>
+    request<{ deadline: [string | null, string] }>(
+      examAction(learnerId, activityId, 'reset-time'),
+      send('POST'),
+    ),
+  endQuiz: (learnerId: number, activityId: number) =>
+    request<{ answered: number }>(examAction(learnerId, activityId, 'end'), send('POST')),
+  withdrawQuiz: (learnerId: number, activityId: number) =>
+    request<{ answers_discarded: number }>(
+      examAction(learnerId, activityId, 'withdraw'),
+      send('POST'),
+    ),
   quizzes: (q: Query) => request<Paged<QuizRow>>(admin('results/quizzes/', q)),
   quiz: (id: number | string) => request<QuizDetail>(admin(`results/quizzes/${id}/`)),
   /** Publish a scheduled quiz's fully marked results to its learners. */
@@ -1024,10 +1266,36 @@ export const adminApi = {
       admin(`results/quizzes/${id}/publish/`),
       send('POST'),
     ),
+  /** Set a scheduled quiz's times here: every learner, every version, no publishing. */
+  saveQuizSchedule: (id: number | string, body: QuizExamScheduleInput) =>
+    request<{ schedule: QuizExamSchedule }>(
+      admin(`results/quizzes/${id}/schedule/`),
+      send('PUT', body),
+    ),
+  /** Who sees the quiz: every version, at once; hiding it pauses attempts in progress. */
+  setQuizVisibility: (
+    id: number | string,
+    body: { mode: QuizVisibilityMode; show_hours_before?: number },
+  ) =>
+    request<{ visibility: QuizVisibility; schedule: QuizExamSchedule | null }>(
+      admin(`results/quizzes/${id}/visibility/`),
+      send('PUT', body),
+    ),
+  /** Go back to the course's own times. */
+  clearQuizSchedule: (id: number | string) =>
+    request<{ schedule: QuizExamSchedule }>(admin(`results/quizzes/${id}/schedule/`), {
+      method: 'DELETE',
+    }),
   /** A plain link: the browser downloads the CSV with the session cookie. */
   exportUrl: (course?: number | string) => admin('results/export/', { course }),
   courseList: (q: Query) => request<Paged<CourseRow>>(admin('courses/', q)),
   course: (id: number | string) => request<CourseDetail>(admin(`courses/${id}/`)),
+  courseSchedule: (id: number | string, start?: string) =>
+    request<CourseSchedule>(admin(`courses/${id}/schedule/`, { start })),
+  saveCourseSchedule: (id: number | string, weeks: Record<number, number>, start?: string) =>
+    request<CourseSchedule>(admin(`courses/${id}/schedule/`, { start }), send('PUT', { weeks })),
+  clearCourseSchedule: (id: number | string) =>
+    request<CourseSchedule>(admin(`courses/${id}/schedule/`), { method: 'DELETE' }),
   archiveCourse: (id: number) =>
     request<CourseRow>(admin(`courses/${id}/archive/`), { method: 'POST' }),
   restoreCourse: (id: number) =>
@@ -1135,6 +1403,7 @@ export const adminApi = {
     program_id?: number
     mentor_id?: number | null
     module_ids?: number[]
+    starts_on?: string | null
   }) => request<{ results: EnrollResult[] }>(admin('enrollments/'), send('POST', body)),
   bulkEnroll: (body: {
     text: string
@@ -1142,6 +1411,7 @@ export const adminApi = {
     program_id?: number
     mentor_id?: number | null
     module_ids?: number[]
+    starts_on?: string | null
     apply: boolean
   }) => request<BulkReply>(admin('enrollments/bulk/'), send('POST', body)),
   withdraw: (id: number, reason: string) =>
@@ -1153,10 +1423,64 @@ export const adminApi = {
       admin(`enrollments/${id}/mentor/`),
       send('POST', { mentor_id: mentorId }),
     ),
+  /** One mentor (or the shared pool) for several enrollments, all or nothing. */
+  setMentors: (ids: number[], mentorId: number | null) =>
+    request<{ enrollments: EnrollmentRow[] }>(
+      admin('enrollments/bulk/mentor/'),
+      send('POST', { enrollment_ids: ids, mentor_id: mentorId }),
+    ),
+  setStartDate: (id: number, startsOn: string) =>
+    request<{ enrollments: EnrollmentRow[] }>(
+      admin(`enrollments/${id}/start-date/`),
+      send('POST', { starts_on: startsOn }),
+    ),
+  setStartDates: (body: {
+    starts_on: string
+    course_id?: number
+    program_id?: number
+    enrollment_ids?: number[]
+  }) =>
+    request<{ enrollments: EnrollmentRow[] }>(
+      admin('enrollments/start-date/'),
+      send('POST', body),
+    ),
   setGroup: (id: number, programId: number | null) =>
     request<EnrollmentRow>(
       admin(`enrollments/${id}/group/`),
       send('POST', { program_id: programId }),
+    ),
+  /** Move them to another group: without a token, the preview. */
+  changeGroup: (id: number, programId: number | null, token?: string) =>
+    request<{ preview: ImpactPreview; saved?: boolean }>(
+      admin(`enrollments/${id}/group/`),
+      send('PUT', { program_id: programId, impact_token: token }),
+    ),
+  bulkModuleStates: (ids: number[]) =>
+    request<BulkModuleStates>(admin('enrollments/bulk/modules/', { ids: ids.join(',') })),
+  /** Always on / Always off for several people at once: without a token, the preview. */
+  setBulkModules: (ids: number[], changes: Record<number, 'on' | 'off'>, token?: string) =>
+    request<{ preview?: BulkModulesPreview; saved?: boolean; changed?: number }>(
+      admin('enrollments/bulk/modules/'),
+      send('POST', { enrollment_ids: ids, changes, impact_token: token }),
+    ),
+  /** Their own module settings, exactly (a module left out follows the group). */
+  setOwnModules: (id: number, overrides: Record<number, 'on' | 'off'>, token?: string) =>
+    request<{ preview?: ImpactPreview; saved?: boolean }>(
+      admin(`enrollments/${id}/modules/`),
+      send('PUT', { overrides, impact_token: token }),
+    ),
+  courseGroupModules: (courseId: number | string) =>
+    request<CourseGroupModules>(admin(`courses/${courseId}/groups/modules/`)),
+  /** Exactly the modules off for a group on a course: without a token, the preview. */
+  setGroupModules: (
+    courseId: number | string,
+    programId: number,
+    offModuleIds: number[],
+    token?: string,
+  ) =>
+    request<{ preview: ImpactPreview; saved?: boolean }>(
+      admin(`courses/${courseId}/groups/${programId}/modules/`),
+      send('PUT', { off_module_ids: offModuleIds, impact_token: token }),
     ),
   enrollmentModules: (id: number) =>
     request<EnrollmentModules>(admin(`enrollments/${id}/modules/`)),
@@ -1179,6 +1503,25 @@ export const adminApi = {
         new_modules_off: newModulesOff,
       }),
     ),
+  bulkMovePreview: (ids: number[]) =>
+    request<{ people: BulkMovePerson[] }>(
+      admin('enrollments/bulk/move/'),
+      send('POST', { enrollment_ids: ids }),
+    ),
+  bulkMove: (ids: number[], targets: Record<number, number>) =>
+    request<{
+      moved: number
+      skipped: { id: number; name: string; reason: string }[]
+      enrollments: EnrollmentRow[]
+    }>(admin('enrollments/bulk/move/'), send('POST', { enrollment_ids: ids, targets })),
+  programMembers: (id: number) =>
+    request<{ results: ProgramMember[] }>(admin(`programs/${id}/members/`)),
+  removeProgramMembers: (id: number, userIds: number[], withdraw: boolean) =>
+    request<{ people: number; enrollments: number; withdrawn: number; program: ProgramRow }>(
+      admin(`programs/${id}/members/`),
+      send('POST', { user_ids: userIds, withdraw }),
+    ),
+  deleteProgram: (id: number) => request<void>(admin(`programs/${id}/`), { method: 'DELETE' }),
   programs: (archived = false) =>
     request<{ results: ProgramRow[] }>(admin('programs/', { archived: archived ? 1 : undefined })),
   createProgram: (body: ProgramBody) => request<ProgramRow>(admin('programs/'), send('POST', body)),

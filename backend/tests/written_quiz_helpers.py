@@ -32,6 +32,7 @@ def written_course(
     admin = make_role_user(Role.Name.ADMIN, username=f"adm-{title}", email=f"adm-{title}@e.com")
     course = catalog.create_course(title=title, user=author)
     version = catalog.open_version(course)
+    assert version is not None and version.root_node is not None  # a new course's draft
     module = catalog.add_node(version.root_node, title="Module")
     one = catalog.add_node(module, title="One")
     quiz = Activity.objects.create(

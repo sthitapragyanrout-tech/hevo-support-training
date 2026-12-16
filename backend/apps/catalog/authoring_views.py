@@ -166,6 +166,8 @@ class NodeCreateInput(serializers.Serializer):
     description = serializers.CharField(required=False, allow_blank=True, default="")
     estimated_minutes = serializers.IntegerField(required=False, allow_null=True, min_value=0)
     is_required = serializers.BooleanField(required=False, default=True)
+    # The sibling to go right after; null: first; left out: at the end.
+    after_id = serializers.IntegerField(required=False, allow_null=True)
 
 
 class NodeUpdateInput(serializers.Serializer):
@@ -368,7 +370,8 @@ class NodeCreateView(AuthoringView):
             pk=data.pop("parent"),
             course_version__course=course,
         )
-        node = services.add_node(parent, **data)
+        after = data.pop("after_id", services.END)
+        node = services.add_node(parent, **data, after=after)
         return Response(_node_payload(node), status=status.HTTP_201_CREATED)
 
 
@@ -386,7 +389,7 @@ class NodeDetailView(AuthoringView):
         return Response(_node_payload(services.update_node(node, **changes)))
 
     def delete(self, request: Request, pk: int) -> Response:
-        services.delete_node(self._node(request, pk))
+        services.delete_node(self._node(request, pk), by=request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -449,7 +452,7 @@ class ActivityDetailView(AuthoringView):
         return Response(AuthoringActivitySerializer(updated).data)
 
     def delete(self, request: Request, pk: int) -> Response:
-        services.delete_activity(self._activity(request, pk))
+        services.delete_activity(self._activity(request, pk), by=request.user)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

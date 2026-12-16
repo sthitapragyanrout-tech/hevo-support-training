@@ -45,3 +45,10 @@ MEDIA_MIN_FREE_MB = 1  # tests must not depend on how full this machine's disk i
 SIMBOT_LLM = "fake"
 SIMBOT_ENABLED = True
 SIMBOT_RETRY_BACKOFF_SECONDS = 0
+
+# Every row lock is checked against the one lock order (apps/lockorder.py).
+LOCK_ORDER_CHECK = True
+
+# The Dashboard's batch refuses any query it doesn't expect while working rows out
+# (see apps.progress.batch), so one per learner can't creep back in unnoticed.
+BATCH_STRICT = True

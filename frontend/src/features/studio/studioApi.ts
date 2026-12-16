@@ -53,8 +53,12 @@ export const studioApi = {
   startDraft: (id: number) => request<AuthCourse>(`${BASE}/courses/${id}/draft/`, json('POST')),
   preview: (id: number | string) => request<CourseTree>(`${BASE}/courses/${id}/preview/`),
 
-  addNode: (courseId: number, parent: number, title: string) =>
-    request<AuthNode>(`${BASE}/courses/${courseId}/nodes/`, json('POST', { parent, title })),
+  /** `after`: the sibling to go right after; null: first; left out: at the end. */
+  addNode: (courseId: number, parent: number, title: string, after?: number | null) =>
+    request<AuthNode>(
+      `${BASE}/courses/${courseId}/nodes/`,
+      json('POST', after === undefined ? { parent, title } : { parent, title, after_id: after }),
+    ),
   updateNode: (id: number, changes: NodeFields) =>
     request<AuthNode>(`${BASE}/nodes/${id}/`, json('PATCH', changes)),
   deleteNode: (id: number) => request<void>(`${BASE}/nodes/${id}/`, json('DELETE')),

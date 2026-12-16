@@ -394,3 +394,20 @@
     width: 100%;
   }
 }
+
+/* A weekly schedule: a quiet label above the first module of each week. */
+.weekHeading {
+  margin: var(--sp-6) 0 var(--sp-2);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text);
+}
+
+.weekHeading:first-child {
+  margin-top: 0;
+}
+
+.weekLater {
+  color: var(--text-muted);
+}

@@ -1,0 +1,22 @@
+.note {
+  padding: var(--sp-3);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  color: var(--text-body);
+  background: var(--surface-2);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+
+.note p {
+  margin: 0;
+}
+
+.note p + p {
+  margin-top: var(--sp-2);
+}
+
+.facts {
+  font-weight: 600;
+  color: var(--text);
+}

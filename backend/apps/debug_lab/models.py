@@ -24,6 +24,11 @@ class DebugLabResult(models.Model):
     graded = models.PositiveIntegerField(default=0)
     trainer_sum = models.FloatField(default=0)
     trainer_max = models.FloatField(default=0)
+    # The points Debug Lab counts toward the intern's score (its "score_to_tool" rule: the
+    # trainer's grade, or the AI review's until the trainer grades) and the most those incidents
+    # could have scored.
+    score_sum = models.FloatField(default=0)
+    score_max = models.FloatField(default=0)
     # Debug Lab's own switch: may interns see their trainer scores?
     interns_see_scores = models.BooleanField(default=False)
     # [{id, title, status, score, max, submitted_at, graded_at}] as Debug Lab reported them.

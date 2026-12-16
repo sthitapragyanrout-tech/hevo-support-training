@@ -26,6 +26,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Count
 from django.utils import timezone
 
+from apps import lockorder
 from simbot_engine.llm import LLMError
 from simbot_engine.scenario import TOPIC_POOL, Sample
 from simbot_engine.ticket import Assessment, assess, first_duplicate, rewrite_ticket
@@ -257,6 +258,7 @@ def create_run(
         raise BadReply("Choose one of the listed topics.")
     now = timezone.now()
     with transaction.atomic():
+        lockorder.take(lockorder.TICKETS)
         busy = ScenarioImport.objects.select_for_update().filter(
             state__in=(S.QUEUED, S.RUNNING), created_at__gte=now - STALE_AFTER
         )

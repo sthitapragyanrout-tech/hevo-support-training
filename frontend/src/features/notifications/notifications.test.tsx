@@ -151,10 +151,33 @@ describe('keeping the count fresh', () => {
     // The listener is attached by the same effect that makes the first request: wait for that
     // request, or under load the event can fire before anyone is listening.
     await waitFor(() => expect(countCalls(calls)).toBe(1))
+    // A count asked for moments ago is still good (see the next test); wait it out.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
     await act(async () => {
       window.dispatchEvent(new Event('focus'))
     })
     await waitFor(() => expect(countCalls(calls)).toBe(2))
+  })
+
+  it('asks once when focus and visibility change arrive together', async () => {
+    const { calls } = serve([note(1)])
+    renderAt('/')
+    await bell()
+    await waitFor(() => expect(countCalls(calls)).toBe(1))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await waitFor(() => expect(countCalls(calls)).toBe(2))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000)
+    })
+    expect(countCalls(calls)).toBe(2)
   })
 
   it('picks up a new notification on the next poll', async () => {

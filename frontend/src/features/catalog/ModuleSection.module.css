@@ -183,3 +183,25 @@
   }
 
 }
+
+.detailedToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm, 4px);
+  cursor: pointer;
+}
+
+.detailedToggle:hover {
+  color: var(--accent, inherit);
+}
+
+.lessons[hidden] {
+  display: none;
+}

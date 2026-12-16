@@ -19,7 +19,7 @@ from apps.catalog import services
 from apps.catalog.models import Activity, ContentNode, Course, CourseVersion
 from apps.progress.models import ActivityProgress, LessonCompletion
 
-from .base import ConsoleView, paginate
+from .base import ConsoleError, ConsoleView, paginate
 
 AUTHOR = "catalog.author_content"
 PUBLISH = "catalog.publish_courseversion"
@@ -182,3 +182,137 @@ class CourseArchiveView(_ArchiveBase):
 
 class CourseRestoreView(_ArchiveBase):
     archive = False
+
+
+# --------------------------------------------------------------------- weekly schedule
+
+MANAGE_ENROLLMENTS = "enrollment.manage_enrollments"
+
+
+def _schedule_version(course: Course) -> CourseVersion | None:
+    """The version whose modules the schedule is set from: the live one, else the newest."""
+    versions = sorted(course.versions.all(), key=lambda v: -v.version)
+    live = next((v for v in versions if v.state == CourseVersion.State.PUBLISHED), None)
+    return live or (versions[0] if versions else None)
+
+
+def _schedule_payload(course: Course, start) -> dict[str, Any]:
+    from apps.progress import weeks
+    from apps.progress.models import ModuleWeek
+
+    version = _schedule_version(course)
+    modules = weeks.modules_in_order(version) if version else []
+    current = weeks.course_weeks(version) if version else None
+    root_of = weeks.node_roots([pk for pk, _ in modules])
+    placed = set(
+        ModuleWeek.objects.filter(module_id__in=set(root_of.values())).values_list(
+            "module_id", flat=True
+        )
+    )
+    last = (
+        ModuleWeek.objects.filter(module_id__in=set(root_of.values()))
+        .order_by("-updated_at")
+        .first()
+    )
+    count = max(current.values()) if current else 0
+    return {
+        "has_schedule": current is not None,
+        "days_per_week": weeks.DAYS_PER_WEEK,
+        "modules": [
+            {
+                "id": pk,
+                "title": title,
+                "week": current[pk] if current else None,
+                # False for a module added since the schedule was set: it goes with the one before.
+                "placed": root_of[pk] in placed,
+            }
+            for pk, title in modules
+        ],
+        "preview": {
+            "starts_on": start.isoformat(),
+            "weeks": [
+                {
+                    "number": n,
+                    "opens_on": weeks.week_opens_on(start, n).isoformat(),
+                    "ends_on": weeks.week_ends_on(start, n).isoformat(),
+                }
+                for n in range(1, count + 1)
+            ],
+        },
+        "updated_at": last.updated_at.isoformat() if last else None,
+        "updated_by": _who(last.updated_by) if last else None,
+    }
+
+
+class CourseScheduleView(ConsoleView):
+    """The course's weekly schedule: which week each module opens in, counted from each
+    learner's start date. GET (`?start=` for the preview's dates), PUT `{"weeks": {module id:
+    week}}`, DELETE to remove it. Applies at once to every version, without publishing."""
+
+    required_any = (PUBLISH, MANAGE_ENROLLMENTS)
+
+    def _course(self, course_id: int) -> Course:
+        return get_object_or_404(_queryset(), pk=course_id)
+
+    def _start(self, request: Request):
+        import datetime
+
+        from apps.progress import weeks
+
+        raw = request.query_params.get("start")
+        try:
+            return datetime.date.fromisoformat(raw) if raw else weeks.local_date()
+        except ValueError as exc:
+            raise ConsoleError("Dates must look like 2026-03-31.") from exc
+
+    def get(self, request: Request, course_id: int) -> Response:
+        return Response(_schedule_payload(self._course(course_id), self._start(request)))
+
+    def put(self, request: Request, course_id: int) -> Response:
+        from apps.progress import weeks
+
+        course = self._course(course_id)
+        version = _schedule_version(course)
+        if version is None:
+            raise ConsoleError("This course has no modules yet.")
+        body = request.data if isinstance(request.data, dict) else {}
+        raw = body.get("weeks")
+        if not isinstance(raw, dict):
+            raise ConsoleError("Give every module a week.")
+        try:
+            chosen = {int(k): v for k, v in raw.items()}
+        except (TypeError, ValueError) as exc:
+            raise ConsoleError("Give every module a week.") from exc
+        before = _schedule_payload(course, weeks.local_date())
+        try:
+            weeks.save(version, chosen, request.user)
+        except weeks.ScheduleProblem as exc:
+            raise ConsoleError(str(exc)) from exc
+        after = _schedule_payload(course, self._start(request))
+        audit.record(
+            request,
+            "courses.schedule",
+            target_type="course",
+            target_id=course.pk,
+            target_label=_title(course),
+            changes={
+                "before": {m["title"]: m["week"] for m in before["modules"]},
+                "after": {m["title"]: m["week"] for m in after["modules"]},
+            },
+        )
+        return Response(after)
+
+    def delete(self, request: Request, course_id: int) -> Response:
+        from apps.progress import weeks
+
+        course = self._course(course_id)
+        version = _schedule_version(course)
+        if version is not None and weeks.clear(version):
+            audit.record(
+                request,
+                "courses.schedule_cleared",
+                target_type="course",
+                target_id=course.pk,
+                target_label=_title(course),
+            )
+        return Response(_schedule_payload(course, self._start(request)))

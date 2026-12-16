@@ -386,3 +386,18 @@ fieldset:disabled .choice[data-picked]:hover {
   font-size: var(--fs-13);
   color: var(--text-muted);
 }
+
+.pausedNote {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.pausedNote p {
+  margin: 0;
+  font-size: var(--fs-14);
+  color: var(--text-body);
+}

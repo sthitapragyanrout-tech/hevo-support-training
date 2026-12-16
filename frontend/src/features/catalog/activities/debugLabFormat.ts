@@ -10,7 +10,7 @@ export const DEBUG_LAB_SOURCES: Record<string, string> = {
   gsheets: 'Google Sheets',
   gdrive: 'Google Drive',
   s3: 'Amazon S3',
-  platform: 'Platform',
+  platform: 'Models & dbt',
 }
 
 export const DEBUG_LAB_PARTS: Record<string, string> = {

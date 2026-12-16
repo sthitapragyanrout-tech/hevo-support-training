@@ -5,6 +5,7 @@ import { adminApi, type EnrollOptions, type EnrollResult, type Person } from './
 import { hasTarget, targetBody, type Target } from './targetModel'
 import { EnrollTarget } from './EnrollTarget'
 import { ModuleChecklist, moduleBody } from './ModuleChecklist'
+import { StartDateField } from './StartDateField'
 import { useDebounced, useQuery } from './useQuery'
 import styles from './people.module.css'
 import page from './enrollment.module.css'
@@ -25,6 +26,7 @@ const OUTCOME: Record<string, string> = {
 export function EnrollDialog({ options, onClose, onDone }: Props) {
   const [target, setTarget] = useState<Target>({ kind: 'course', id: '' })
   const [mentor, setMentor] = useState('')
+  const [startsOn, setStartsOn] = useState('')
   const [search, setSearch] = useState('')
   // null = every module (the default); otherwise the ticked module ids.
   const [picked, setPicked] = useState<number[] | null>(null)
@@ -59,6 +61,7 @@ export function EnrollDialog({ options, onClose, onDone }: Props) {
         user_ids: chosen.map((p) => p.id),
         ...targetBody(target),
         mentor_id: mentor ? Number(mentor) : null,
+        ...(startsOn ? { starts_on: startsOn } : {}),
         ...(target.kind === 'course' ? moduleBody(modules, ticked) : {}),
       })
       setResults(reply.results)
@@ -157,6 +160,7 @@ export function EnrollDialog({ options, onClose, onDone }: Props) {
           onMentor={setMentor}
         />
         <ModuleChecklist modules={modules} ticked={ticked} onChange={setPicked} />
+        <StartDateField value={startsOn} onChange={setStartsOn} />
         <div className={page.stack}>
           <label className={styles.field}>
             <span>Find people</span>

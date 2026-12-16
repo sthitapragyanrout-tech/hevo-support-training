@@ -42,6 +42,15 @@ const DEFAULTS: Record<string, unknown> = {
   'GET /api/v1/admin/roles/options/': ROLE_OPTIONS,
   // The header bell polls this on every page that renders the shell.
   'GET /api/v1/notifications/unread-count/': { unread_count: 0 },
+  // The course page's weekly schedule panel.
+  'GET /api/v1/admin/courses/1/schedule/': {
+    has_schedule: false,
+    days_per_week: 5,
+    modules: [],
+    preview: { starts_on: '2026-12-07', weeks: [] },
+    updated_at: null,
+    updated_by: null,
+  },
 }
 
 export function mockApi(

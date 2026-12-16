@@ -7,6 +7,7 @@ import { CAN } from '../../lib/capabilityKeys'
 import { ConfirmDialog } from '../studio/ConfirmDialog'
 import { AdminPage } from './AdminPage'
 import { ProgressBar } from '../../components/ProgressBar'
+import { formatDay } from '../../lib/scheduleDates'
 import { OutlineLayout, ProgressOutline } from '../catalog/ProgressOutline'
 import { ProgressScores } from '../catalog/ProgressScores'
 import { RATED_STATUS } from '../catalog/progressLabels'
@@ -20,6 +21,7 @@ import {
 } from './adminApi'
 import type { DebugLabItem } from '../../lib/api'
 import { CertificatePanel } from './CertificatePanel'
+import { ScorecardPanel } from './ScorecardPanel'
 import { ExamStatus } from './ExamStatus'
 import { CaseActions } from './CaseActions'
 import { formatDateTime, percent, statusLabel, typeLabel, untilText } from './format'
@@ -488,6 +490,12 @@ function CourseView({
           <p className={styles.sub}>
             Version {course.version}
             {course.group ? ` · Group ${course.group.name}` : ' · No group'}
+            {course.schedule &&
+              ` · Start date ${formatDay(course.schedule.starts_on)} · ${
+                course.schedule.current
+                  ? `week ${course.schedule.current} of ${course.schedule.weeks.length}`
+                  : 'no week open yet'
+              }`}
           </p>
         </div>
         <div className={styles.courseStats}>
@@ -513,6 +521,7 @@ function CourseView({
           </span>
         </div>
       </header>
+      {course.scorecard && <ScorecardPanel card={course.scorecard} />}
       <CertificatePanel
         learner={learner.name}
         standing={course.certification}

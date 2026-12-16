@@ -10,6 +10,8 @@ interface Props {
   activityId: number
   config: Config
   disabled: boolean
+  /** An admin set this quiz's times on its results page: these aren't the ones used. */
+  setByAdmin?: boolean
   /** Apply a change to the latest working copy of the config (see `useConfigWriter`). */
   write: (change: (cfg: Config) => Config) => Promise<void>
 }
@@ -23,7 +25,7 @@ function zoneName(): string {
 
 /** When a quiz may be started and how long an attempt lasts. Every part is optional; with any of
  * them set, learners get the questions only when they start, and the server keeps the time. */
-export function ScheduleSettings({ activityId, config, disabled, write }: Props) {
+export function ScheduleSettings({ activityId, config, disabled, setByAdmin, write }: Props) {
   const [problem, setProblem] = useState<string | null>(null)
   const zone = zoneName()
 
@@ -71,6 +73,12 @@ export function ScheduleSettings({ activityId, config, disabled, write }: Props)
         start, refreshing doesn’t reset their time, and their answers are saved as they go. Times
         are in {zone}.
       </p>
+      {setByAdmin && (
+        <p role="note" className={styles.hint}>
+          An admin has set this quiz’s schedule on its results page, so these times aren’t used.
+          They apply again if the admin goes back to the course’s times.
+        </p>
+      )}
       <div className={styles.row}>
         {(['opens_at', 'closes_at'] as const).map((key) => (
           <div className={styles.field} key={key}>

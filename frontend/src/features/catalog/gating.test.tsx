@@ -33,7 +33,9 @@ describe('A course that goes in order — the sidebar', () => {
     mockLearnerApi({ learningOrder: 'sequential' })
     renderAt('/courses/1/lessons/3')
     await screen.findByRole('heading', { level: 1, name: 'Pipelines' })
-    await waitFor(() => expect(within(sidebar()).getByRole('link', { name: /Pipelines/ })).toBeInTheDocument())
+    await waitFor(() =>
+      expect(within(sidebar()).getByRole('link', { name: /Pipelines/ })).toBeInTheDocument(),
+    )
     openTroubleshooting()
 
     const row = await within(sidebar()).findByText('Failures')
@@ -172,7 +174,10 @@ describe('The landing page and My courses', () => {
 
 describe('The author’s preview of a course that goes in order', () => {
   it('stays open, and says so', async () => {
-    mockLearnerApi({ learningOrder: 'sequential', user: { capabilities: ['catalog.author_content'] } })
+    mockLearnerApi({
+      learningOrder: 'sequential',
+      user: { capabilities: ['catalog.author_content'] },
+    })
     const base = globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>
     vi.stubGlobal(
       'fetch',
@@ -184,5 +189,56 @@ describe('The author’s preview of a course that goes in order', () => {
     expect(await screen.findByRole('note')).toHaveTextContent('set to go in order')
     expect(await screen.findByRole('heading', { level: 1, name: 'Failures' })).toBeInTheDocument()
     expect(screen.queryByText('This lesson isn’t open yet')).not.toBeInTheDocument()
+  })
+})
+
+describe('Behind something not shown yet (a test hidden until it opens)', () => {
+  const unnamed = { locked: { 7: { blocked_by: null, blocked_by_title: null } } }
+
+  it('says only that the lesson opens after the work before it, naming nothing', async () => {
+    mockLearnerApi({ learningOrder: 'sequential', completedLessons: [3], progressExtra: unnamed })
+    renderAt('/courses/1/lessons/7')
+    expect(await screen.findByText('This lesson isn’t open yet')).toBeInTheDocument()
+    expect(screen.getByText(/It opens after the work before it/)).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Go to/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to the course' })).toHaveAttribute(
+      'href',
+      '/courses/1',
+    )
+  })
+
+  it('shows the same neutral reason in the sidebar and the footer', async () => {
+    mockLearnerApi({ learningOrder: 'sequential', completedLessons: [3], progressExtra: unnamed })
+    renderAt('/courses/1/lessons/3')
+    const upNext = await screen.findByRole('link', { name: /Up next/ })
+    await waitFor(() => expect(upNext).toHaveTextContent('Opens after the work before it.'))
+    openTroubleshooting()
+    const row = await within(sidebar()).findByText('Failures')
+    expect(row.closest('[aria-disabled="true"]')).toHaveAttribute(
+      'title',
+      'Opens after the work before it',
+    )
+  })
+
+  it('tells a learner who has done everything open that they are caught up', async () => {
+    mockLearnerApi({
+      completedLessons: [3, 7],
+      progressExtra: { caught_up: true, next_lesson_id: null },
+    })
+    renderAt('/courses/1')
+    expect(await screen.findByText('You’re all caught up.')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Review course|Continue learning/ })).toBeNull()
+    // Not "Completed": something is still to come.
+    expect(screen.getByRole('region', { name: 'At a glance' })).toHaveTextContent('All caught up')
+  })
+})
+
+describe('A failed quiz with tries left', () => {
+  it('lets them move on but says the lesson completes once they pass', async () => {
+    mockLearnerApi({ learningOrder: 'sequential', progressExtra: { retake_lessons: [3] } })
+    renderAt('/courses/1/lessons/3')
+    expect(
+      await screen.findByText(/complete once you pass the quiz above or use your last try/),
+    ).toBeInTheDocument()
   })
 })

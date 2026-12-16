@@ -99,6 +99,13 @@ It needs to reach the practice databases, so it runs wherever those are reachabl
   its own files. Here, only add its address to `.env.prod`, e.g.
   `DEBUG_LAB_URL=http://<that server>/training/`, and restart `web`. "Debug Lab" then appears
   in everyone's navigation and opens it in a new tab.
+- **On this server, on its own port** (what we use): Debug Lab's repo is cloned into
+  `/opt/hevo-support-training/debug-lab` and runs as its own Compose project on port 8093,
+  without touching this stack or any other nginx:
+  `cd /opt/hevo-support-training/debug-lab && DEBUG_LAB_BIND=0.0.0.0 docker compose -f deploy/docker-compose.debug-lab.yml up -d --build`.
+  Check with `curl -s http://127.0.0.1:8093/health`. Port 8093 must be open in the security
+  group. Then here, in `.env.prod`: `DEBUG_LAB_URL=http://<this server>:8093/` and restart `web`.
+  Nothing uses host ports 8090 or 8092 (8090 is only inside Debug Lab's container).
 - **On this server**, as one more container served at `/debug-lab/`, if this server can reach
   the practice databases. Steps below.
 
@@ -153,6 +160,17 @@ the course score if a course gives Debug Lab a certificate weight).
    comes through the tool.
 4. Check: open a lesson with a Debug Lab activity, click "Open Debug Lab", and you arrive signed
    in. A submitted incident shows on the lesson within a minute or so.
+
+**Course module.** Add a Debug Lab module to a course: activities of type "Debug Lab" (one per
+source and part) complete as above. A reading lesson can link straight to a Debug Lab page with
+`/api/v1/debug-lab/launch/?page=guide` (or `destination`, `helper`, `logs`); the person arrives
+signed in on that page.
+
+**Scores.** Learner pages and the dashboard show a staff-only points scorecard: course points
+(quizzes, practice tickets and rated items, raw points) + Debug Lab points (trainer grades) =
+total, and total % = points secured / points possible. Debug Lab reads each intern's course
+points from `/api/v1/debug-lab/scorecards/` (signed with the same secret) for its own admin
+scoreboard.
 
 Debug Lab sends results to `/api/v1/debug-lab/results/` on this app, so when it runs on another
 server, that server must be able to reach this one. Each report is signed with the secret and

@@ -55,6 +55,8 @@ interface Options {
   learningOrder?: 'free' | 'sequential'
   /** What My progress returns; the course overview reads its certificate from here. */
   summary?: { courses: unknown[] }
+  /** Laid over the course progress reply (e.g. a lock that names nothing, `caught_up`). */
+  progressExtra?: Record<string, unknown>
 }
 
 const USER = {
@@ -154,6 +156,7 @@ export function mockLearnerApi(options: Options = {}) {
           learning_order: order,
           locked: lockOf(7) ? { 7: lockOf(7) } : {},
           next_lesson_id: nextLesson(),
+          ...options.progressExtra,
         })
       }
 
@@ -281,6 +284,22 @@ export function mockLearnerApi(options: Options = {}) {
         }
         completed.add(id)
         return reply(200, { completed: true })
+      }
+      if (path === '/api/v1/catalog/my-courses/') {
+        // The list, each tree and each progress together: built from the three separate replies.
+        const get = async (u: string) =>
+          (await (globalThis.fetch as unknown as (u: string) => Promise<Response>)(u)).json()
+        const courses = (await get('/api/v1/catalog/courses/')) as { id: number }[]
+        return reply(
+          200,
+          await Promise.all(
+            courses.map(async (course) => ({
+              course,
+              tree: await get(`/api/v1/catalog/courses/${course.id}/`),
+              progress: await get(`/api/v1/progress/courses/${course.id}/`),
+            })),
+          ),
+        )
       }
       if (path === '/api/v1/notifications/unread-count/') return reply(200, { unread_count: 0 })
       if (path === '/api/v1/progress/summary/')

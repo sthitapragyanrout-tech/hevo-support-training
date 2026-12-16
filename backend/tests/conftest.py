@@ -5,6 +5,14 @@ from apps.accounts.models import Role, RoleAssignment, User
 from apps.accounts.rbac import ROLE_PERMISSIONS
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _lock_order():
+    """Check the lock order (apps/lockorder.py) in every test."""
+    from apps import lockorder
+
+    lockorder.install()
+
+
 @pytest.fixture
 def make_role_user(db):
     """Factory fixture: make_role_user("trainer") -> a User holding that
@@ -100,3 +108,39 @@ def _enroll_on_first_use(request, monkeypatch):
 
     monkeypatch.setattr(access, "can_use", can_use)
     monkeypatch.setattr(access, "usable_versions", usable_versions)
+
+
+@pytest.fixture(autouse=True)
+def _dashboard_parity(request):
+    """With DASHBOARD_PARITY=1: after every database test, the Dashboard's batched summaries
+    (`dashboard.summaries`) must equal working each enrollment out on its own, for whatever the
+    test left behind (P2's exact-parity check, run across the whole suite's states)."""
+    yield
+    import os
+
+    if not os.environ.get("DASHBOARD_PARITY"):
+        return
+    if not (
+        request.node.get_closest_marker("django_db")
+        or {"db", "transactional_db"} & set(request.fixturenames)
+    ):
+        return
+    from django.db import connection
+
+    if connection.needs_rollback:
+        return
+    from apps.progress import dashboard, summary
+
+    try:
+        found = list(dashboard.enrollments())
+    except RuntimeError:  # no database access in this test
+        return
+    if not found:
+        return
+    batched = dashboard.summaries(found)
+    one_by_one = [summary.course_summary(e.user, e) for e in found]
+    for e, b, o in zip(found, batched, one_by_one, strict=True):
+        assert b == o, f"Dashboard batch differs for enrollment {e.pk}:\n{b}\n!=\n{o}"
+    if os.environ["DASHBOARD_PARITY"] == "count":
+        with open(os.environ.get("DASHBOARD_PARITY_LOG", "/dev/null"), "a") as log:
+            log.write(f"{request.node.nodeid} {len(found)}\n")

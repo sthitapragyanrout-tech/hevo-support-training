@@ -11,6 +11,8 @@ import results from './results.module.css'
 import styles from './DashboardPage.module.css'
 
 const pct = (n: number) => `${Math.round(n * 100)}%`
+/** Points as they are: whole numbers plain, otherwise up to two decimals (12.5). */
+const points = (n: number) => String(Number(n.toFixed(2)))
 
 /** The sorts people ask for most, by name; a column header click sets the same thing. */
 const SORTS: [string, string][] = [
@@ -21,6 +23,8 @@ const SORTS: [string, string][] = [
   ['quiz', 'Quiz score, lowest first'],
   ['-score', 'Course score, highest first'],
   ['score', 'Course score, lowest first'],
+  ['-total', 'Total points, highest first'],
+  ['total', 'Total points, lowest first'],
   ['-last', 'Last activity, newest first'],
 ]
 
@@ -93,6 +97,38 @@ const COLUMNS: Column<DashboardRow>[] = [
         <span className={results.person}>
           <span>{pct(r.course_score)}</span>
           <span className={results.sub}>pass mark {r.threshold}%</span>
+        </span>
+      ),
+  },
+  {
+    key: 'points',
+    header: 'Course + Debug Lab',
+    hideOnMobile: true,
+    render: (r) => (
+      <span className={results.person}>
+        <span>
+          Course {points(r.points.course.earned)} / {points(r.points.course.possible)}
+        </span>
+        <span className={results.sub}>
+          Debug Lab {points(r.points.debug_lab.earned)} / {points(r.points.debug_lab.possible)}
+        </span>
+      </span>
+    ),
+  },
+  {
+    key: 'total',
+    header: 'Total',
+    sort: 'total',
+    align: 'end',
+    render: (r) =>
+      r.total_percent === null ? (
+        '—'
+      ) : (
+        <span className={results.person}>
+          <strong>{r.total_percent}%</strong>
+          <span className={results.sub}>
+            {points(r.points.total.earned)} / {points(r.points.total.possible)}
+          </span>
         </span>
       ),
   },

@@ -76,6 +76,36 @@ describe('Debug Lab activity', () => {
     expect(screen.queryByRole('button', { name: /complete|done/i })).toBeNull()
   })
 
+  it('has a details box: what it is, the three steps, what to set up first', () => {
+    setup()
+    expect(screen.getByText(/Build a real Hevo pipeline on your own practice database/))
+    const steps = screen.getByRole('list', { name: 'How it works' })
+    expect(within(steps).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'BuildSet up your sandbox and pipeline to Snowflake',
+      'InvestigateEach incident breaks something real on your pipeline',
+      'Write it upCause, fix, screenshots and the customer reply',
+    ])
+    expect(screen.getByText(/connect Pritunl and keep Debug Lab’s laptop helper running/))
+    // Nothing reported yet: no progress bar, no incident list.
+    expect(screen.queryByRole('progressbar')).toBeNull()
+  })
+
+  it('shows incident progress and where each incident stands, in plain words', () => {
+    setup({
+      item: report({
+        incidents: [
+          { id: 'MY-A1', title: 'Pipeline failing since this morning', status: 'graded', score: null, max: 0, submitted_at: null, graded_at: null },
+          { id: 'MY-A2', title: 'Rows missing', status: 'injected', score: null, max: 0, submitted_at: null, graded_at: null },
+        ],
+      }),
+    })
+    expect(screen.getByText('Incidents: 3 / 5')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '3')
+    const list = screen.getByRole('list', { name: 'Incidents in MySQL incidents' })
+    expect(list).toHaveTextContent('Pipeline failing since this morningReviewed')
+    expect(list).toHaveTextContent('Rows missingIn progress')
+  })
+
   it('says how many incidents are submitted, and nothing about a score it may not show', () => {
     setup({ item: report({ graded: 2, score: null }) })
     expect(screen.getByText(/3 of 5 incidents submitted/)).toBeInTheDocument()

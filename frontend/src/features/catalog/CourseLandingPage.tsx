@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { Icon } from '../../components/Icon'
@@ -10,6 +10,10 @@ import { useCourse } from './courseContext'
 import { parseCourseIntro } from './courseIntro'
 import styles from './CourseLandingPage.module.css'
 import { lessonStatus, moduleMarker, unlockHint } from './lessonState'
+import { LiveSessionCard } from './LiveSessionCard'
+import { nextWeek, weekByModule, weekHeading } from './weekText'
+import type { LearnerLiveSession, WeekPlan } from '../../lib/api'
+import { formatDay } from '../../lib/scheduleDates'
 import { ModuleSection } from './ModuleSection'
 import {
   firstIncompleteLesson,
@@ -25,6 +29,16 @@ import { hasStarted } from './useProgress'
 export function CourseLandingPage() {
   const { courseId, preview, basePath, root, modules, lessons, progress } = useCourse()
   const [query, setQuery] = useState('')
+  // Modules the learner folded away. Filtering always shows matches.
+  const [folded, setFolded] = useState<ReadonlySet<number>>(new Set())
+  const allFolded = modules.length > 0 && modules.every((m) => folded.has(m.node.id))
+  function toggleFolded(id: number) {
+    setFolded((prev) => {
+      const next = new Set(prev)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
+  }
 
   useEffect(() => {
     document.title = `${root.title} · Hevo Support Training`
@@ -35,7 +49,9 @@ export function CourseLandingPage() {
 
   const started = hasStarted(progress)
   const doneCount = lessons.filter((l) => progress.completed.has(l.node.id)).length
-  const allDone = lessons.length > 0 && doneCount === lessons.length
+  // Caught up: everything open is done and what comes next isn't shown yet (not "completed").
+  const caughtUp = progress.caughtUp === true
+  const allDone = lessons.length > 0 && doneCount === lessons.length && !caughtUp
   const minutes = totalMinutes(lessons)
   const serverNext = lessons.find((l) => l.node.id === progress.nextLessonId)
   const target =
@@ -46,11 +62,31 @@ export function CourseLandingPage() {
   const { lead, outcomes } = parseCourseIntro(root.description)
   const mix = activityMix(lessons)
 
+  // A weekly schedule: what has opened for them so far, and when the next week opens.
+  const plan = progress.schedule ?? null
+  const upcoming = nextWeek(plan)
+  const weekOf = weekByModule(plan)
+  const sessions = progress.liveSessions ?? []
+  const afterModule = (id: number) => sessions.filter((x) => x.module_id === id)
+  const inWeek = (n: number) => sessions.filter((x) => x.module_id === null && x.week === n)
+  const loose = sessions.filter((x) => x.module_id === null && x.week === null)
+  // Weeks kept only for live sessions, between module weeks `after` and `before` (exclusive).
+  const sessionWeeks = (after: number, before: number) =>
+    (plan?.weeks ?? []).filter((w) => w.sessions_only && w.number > after && w.number < before)
+  const soFar = lessons.filter((l) => !progress.lockOf(l.node.id)?.opensOn).length
+  const counting = plan && soFar < lessons.length
+
   const statusText = allDone
     ? 'Completed'
-    : started
-      ? `${doneCount} of ${pluralize(lessons.length, 'lesson')} completed`
-      : 'Not started'
+    : caughtUp
+      ? upcoming
+        ? 'All caught up for this week'
+        : 'All caught up'
+      : started
+        ? counting
+          ? `${doneCount} of ${pluralize(soFar, 'lesson')} open so far`
+          : `${doneCount} of ${pluralize(lessons.length, 'lesson')} completed`
+        : 'Not started'
   const duration = minutes != null ? `~${formatMinutes(minutes)}` : null
   // One quiet line for small screens (the "At a glance" column is desktop-only).
   const metaLine = [
@@ -93,11 +129,26 @@ export function CourseLandingPage() {
                 />
                 <span>
                   {doneCount} of {lessons.length}
+                  {counting && ` · ${soFar} open so far`}
                 </span>
               </div>
             )}
 
-            {target ? (
+            {caughtUp && upcoming ? (
+              <div className={styles.start}>
+                <p className={styles.startsWith}>
+                  <strong>You’re all caught up for this week.</strong> Week {upcoming.number} opens{' '}
+                  {formatDay(upcoming.opens_on)}. Until then you can revisit any lesson below.
+                </p>
+              </div>
+            ) : caughtUp ? (
+              <div className={styles.start}>
+                <p className={styles.startsWith}>
+                  <strong>You’re all caught up.</strong> More of the course opens soon, and it will
+                  appear here. Until then you can revisit any lesson below.
+                </p>
+              </div>
+            ) : target ? (
               <div className={styles.start}>
                 <Link
                   to={`${basePath}/lessons/${target.node.id}`}
@@ -203,6 +254,17 @@ export function CourseLandingPage() {
             <h2 id="curriculum-heading" className={styles.sectionHeading}>
               Your path through the course
             </h2>
+            {modules.length > 1 && !query.trim() && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() =>
+                  setFolded(allFolded ? new Set() : new Set(modules.map((m) => m.node.id)))
+                }
+              >
+                {allFolded ? 'Expand all' : 'Collapse all'}
+              </button>
+            )}
             {lessons.length > 0 && (
               <input
                 type="search"
@@ -223,22 +285,101 @@ export function CourseLandingPage() {
             </p>
           ) : (
             <div>
-              {visible.map(({ module, lessons: shown }) => (
-                <ModuleSection
-                  key={module.node.id}
-                  basePath={basePath}
-                  module={module}
-                  lessons={shown}
-                  statusOf={statusOf}
-                  lockedHintOf={(lesson) => unlockHint(lesson, progress)}
-                  markerState={moduleMarker(module, progress, target?.moduleId ?? null)}
-                  variant="detailed"
-                />
-              ))}
+              {visible.map(({ module, lessons: shown }, i) => {
+                const week = weekOf.get(module.node.id)
+                const before = i > 0 ? weekOf.get(visible[i - 1].module.node.id) : undefined
+                const next =
+                  i < visible.length - 1 ? weekOf.get(visible[i + 1].module.node.id) : undefined
+                const lastOfWeek = week !== undefined && week !== next
+                return (
+                  <Fragment key={module.node.id}>
+                    {plan &&
+                      !filtering &&
+                      week &&
+                      week !== before &&
+                      sessionWeeks(before?.number ?? 0, week.number).map((w) => (
+                        <SessionWeek
+                          key={`w${w.number}`}
+                          week={w}
+                          plan={plan}
+                          sessions={inWeek(w.number)}
+                        />
+                      ))}
+                    {plan && week && week !== before && (
+                      <h3 className={`${styles.weekHeading} ${week.open ? '' : styles.weekLater}`}>
+                        {weekHeading(week, plan)}
+                      </h3>
+                    )}
+                    <ModuleSection
+                      basePath={basePath}
+                      module={module}
+                      lessons={shown}
+                      statusOf={statusOf}
+                      lockedHintOf={(lesson) => unlockHint(lesson, progress)}
+                      markerState={moduleMarker(module, progress, target?.moduleId ?? null)}
+                      variant="detailed"
+                      open={filtering || !folded.has(module.node.id)}
+                      onToggle={filtering ? undefined : () => toggleFolded(module.node.id)}
+                    />
+                    {!filtering &&
+                      afterModule(module.node.id).map((x) => (
+                        <LiveSessionCard key={x.id} session={x} />
+                      ))}
+                    {!filtering &&
+                      lastOfWeek &&
+                      inWeek(week.number).map((x) => <LiveSessionCard key={x.id} session={x} />)}
+                  </Fragment>
+                )
+              })}
+              {plan &&
+                !filtering &&
+                sessionWeeks(
+                  weekOf.get(visible[visible.length - 1].module.node.id)?.number ?? 0,
+                  Infinity,
+                ).map((w) => (
+                  <SessionWeek
+                    key={`w${w.number}`}
+                    week={w}
+                    plan={plan}
+                    sessions={inWeek(w.number)}
+                  />
+                ))}
             </div>
+          )}
+          {!filtering && loose.length > 0 && (
+            <section aria-labelledby="live-heading">
+              <h3 id="live-heading" className={styles.weekHeading}>
+                Live sessions
+              </h3>
+              {loose.map((x) => (
+                <LiveSessionCard key={x.id} session={x} />
+              ))}
+            </section>
           )}
         </section>
       </div>
     </div>
+  )
+}
+
+/** A week of their schedule kept only for live sessions: its heading and its sessions. */
+function SessionWeek({
+  week,
+  plan,
+  sessions,
+}: {
+  week: WeekPlan['weeks'][number]
+  plan: WeekPlan
+  sessions: LearnerLiveSession[]
+}) {
+  return (
+    <>
+      <h3 className={`${styles.weekHeading} ${week.open ? '' : styles.weekLater}`}>
+        {weekHeading(week, plan)}
+      </h3>
+      {sessions.map((x) => (
+        <LiveSessionCard key={x.id} session={x} />
+      ))}
+    </>
   )
 }

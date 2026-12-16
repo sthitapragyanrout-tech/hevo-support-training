@@ -9,14 +9,19 @@ refuses to build more than `MAX_ROWS` at once rather than slowing to a crawl.
 
 from __future__ import annotations
 
+import logging
+import time
 from typing import Any
 
+from django.db import transaction
 from django.db.models import Q
 
 from apps.enrollment import access
 from apps.enrollment.models import Enrollment
 
-from . import reporting, summary
+from . import batch, locks, reporting, summary
+
+log = logging.getLogger(__name__)
 
 MAX_ROWS = 1000
 
@@ -28,10 +33,16 @@ ORDERINGS = {
     "progress": lambda r: (r["progress"], r["name"].lower()),
     "quiz": lambda r: (r["quiz_score"], r["name"].lower()),
     "score": lambda r: (r["course_score"], r["name"].lower()),
+    "total": lambda r: (r["total_percent"], r["name"].lower()),
     "last": lambda r: (r["last_activity"] or "", r["name"].lower()),
 }
 # Columns whose value may be missing: rows without one always sort last, either direction.
-NULLABLE = {"quiz": "quiz_score", "score": "course_score", "last": "last_activity"}
+NULLABLE = {
+    "quiz": "quiz_score",
+    "score": "course_score",
+    "total": "total_percent",
+    "last": "last_activity",
+}
 
 
 class TooMany(Exception):
@@ -102,6 +113,9 @@ def row(enrollment: Enrollment, course: dict[str, Any], last_activity) -> dict[s
         "progress": round(done / total, 4) if total else 0.0,
         "quiz_score": quiz_score(course),
         "course_score": st.get("score") if st["enabled"] else None,
+        # Points, not percentages: the course's own work and Debug Lab, added up (see scorecard).
+        "points": course["scorecard"],
+        "total_percent": course["scorecard"]["total"]["percent"],
         "certificate_on": st["enabled"],
         "threshold": st.get("threshold"),
         "certificate": st["certificate"],
@@ -117,18 +131,57 @@ def rows(
     no_group: bool = False,
     certified: str = "",
     ordering: str = "name",
+    report: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     qs = enrollments(search=search, course_id=course_id, group_id=group_id, no_group=no_group)
     found = list(qs[: MAX_ROWS + 1])
     if len(found) > MAX_ROWS:
         raise TooMany()
     latest = reporting.last_activity_for(list({e.user_id for e in found}))
-    out = [row(e, summary.course_summary(e.user, e), latest.get(e.user_id)) for e in found]
+    out = [
+        row(e, course, latest.get(e.user_id))
+        for e, course in zip(found, summaries(found, report=report), strict=True)
+    ]
     if certified == "yes":
         out = [r for r in out if r["certificate"]]
     elif certified == "no":
         out = [r for r in out if not r["certificate"]]
     return order(out, ordering)
+
+
+def summaries(found: list[Enrollment], *, report: dict[str, Any] | None = None) -> list[dict]:
+    """`summary.course_summary` of each enrollment, worked out together (see `progress.batch`):
+    the same answers as one at a time, with a fixed number of queries rather than ~30 each."""
+    if not found:
+        return []
+    started = time.perf_counter()
+    settled = batch.settle_expired(found)
+    versions = {e.version_id: e.version for e in found}
+    # The rows are read after the quizzes are held, so a hide, schedule change or reset can't
+    # land between reading attempts and reading the rules that apply to them (never a mix).
+    # Only an admin changing a quiz's visibility or schedule waits for this; learners take the
+    # same shared lock. How long it is held is in the report as `locked_ms`.
+    with transaction.atomic(), locks.visibility_snapshots(versions.values()):
+        locked = time.perf_counter()
+        many = batch.load(found)
+        loaded = time.perf_counter()
+        with many.computing():
+            out = [summary.course_summary(e.user, e) for e in found]
+        done = time.perf_counter()
+    stats = {
+        **many.report(),
+        "rows": len(found),
+        "settled_first": settled,
+        "load_ms": round((loaded - locked) * 1000, 1),
+        "compute_ms": round((done - loaded) * 1000, 1),
+        "locked_ms": round((done - locked) * 1000, 1),
+        "total_ms": round((done - started) * 1000, 1),
+    }
+    if report is not None:
+        report.update(stats)
+    if many.fallbacks or many.unexpected:
+        log.info("dashboard batch: %s", stats)
+    return out
 
 
 def order(out: list[dict[str, Any]], ordering: str) -> list[dict[str, Any]]:

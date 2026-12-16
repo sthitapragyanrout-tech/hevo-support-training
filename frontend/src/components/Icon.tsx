@@ -21,6 +21,28 @@ const PATHS: Record<string, ReactNode> = {
     </>
   ),
   plus: <path d="M8 3v10M3 8h10" />,
+  // --- exam controls ---
+  pause: <path d="M5.75 3.5v9M10.25 3.5v9" />,
+  stop: <rect x="4" y="4" width="8" height="8" rx="1.5" />,
+  unlock: (
+    <>
+      <rect x="3.5" y="7" width="9" height="6.5" rx="1.5" />
+      <path d="M5.5 7V5.25a2.5 2.5 0 0 1 4.9-.7" />
+    </>
+  ),
+  retake: <path d="M13 8a5 5 0 1 1-1.46-3.54M13 2.5v3h-3" />,
+  clockPlus: (
+    <>
+      <path d="M13.2 7.4A5.75 5.75 0 1 0 8.6 13.7" />
+      <path d="M7.5 4.75V8l2 1.3M12.5 10v4.5M10.25 12.25h4.5" />
+    </>
+  ),
+  clockReset: (
+    <>
+      <path d="M2.75 8A5.25 5.25 0 1 0 4.3 4.3" />
+      <path d="M2.5 2.25v2.5H5M8 5.25V8l2 1.25" />
+    </>
+  ),
   bell: (
     <>
       <path d="M3.5 11.5h9l-1.1-1.6V7A3.4 3.4 0 0 0 8 3.6 3.4 3.4 0 0 0 4.6 7v2.9L3.5 11.5z" />
@@ -95,6 +117,34 @@ const PATHS: Record<string, ReactNode> = {
   ),
   tool: <path d="M10.5 2.5a3 3 0 0 0-2.8 4L2.8 11.4a1.2 1.2 0 0 0 1.7 1.7L9.4 8.2a3 3 0 0 0 4-2.8l-2 2-1.8-.5-.5-1.8z" />,
   external: <path d="M9 2.5h4.5V7M13.5 2.5l-6 6M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3" />,
+  user: (
+    <>
+      <circle cx="8" cy="5.5" r="2.5" />
+      <path d="M3 13.5c.5-2.6 2.5-4 5-4s4.5 1.4 5 4" />
+    </>
+  ),
+  calendar: (
+    <>
+      <rect x="2.5" y="3.5" width="11" height="10" rx="1.5" />
+      <path d="M2.5 6.5h11M5.5 2v3M10.5 2v3" />
+    </>
+  ),
+  modules: (
+    <>
+      <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" />
+      <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" />
+      <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" />
+      <rect x="9" y="9" width="4.5" height="4.5" rx="1" />
+    </>
+  ),
+  moveUp: <path d="M3.5 2.5h9M8 13.5V5.5m-3.5 3L8 5l3.5 3.5" />,
+  more: (
+    <>
+      <circle cx="3.5" cy="8" r="0.9" fill="currentColor" />
+      <circle cx="8" cy="8" r="0.9" fill="currentColor" />
+      <circle cx="12.5" cy="8" r="0.9" fill="currentColor" />
+    </>
+  ),
   file: (
     <>
       <path d="M4 2h5l3 3v9H4z" />

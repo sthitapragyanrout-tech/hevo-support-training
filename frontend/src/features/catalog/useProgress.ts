@@ -14,6 +14,8 @@ import {
   type SimSummary,
   type WatchSummary,
   type DebugLabItem,
+  type LearnerLiveSession,
+  type WeekPlan,
 } from '../../lib/api'
 
 export interface Progress {
@@ -45,8 +47,17 @@ export interface Progress {
   canResetAttempts: boolean
   /** `sequential`: lessons unlock in order. */
   learningOrder: 'free' | 'sequential'
-  /** What stands between the learner and this lesson, or null if it is open. */
-  lockOf: (lessonId: number) => { blockedBy: number; title: string } | null
+  /** What stands between the learner and this lesson, or null if it is open. A lock with no
+   * lesson named waits on something not shown yet. */
+  lockOf: (lessonId: number) => LessonLock | null
+  /** Everything open is done; what comes next isn't shown yet. */
+  caughtUp?: boolean
+  /** Lessons open but not complete: a quiz in them needs another try. */
+  retake?: Set<number>
+  /** The learner's weeks, when the course has a weekly schedule. */
+  schedule?: WeekPlan | null
+  /** Live sessions they see, each placed (module, week, or neither). */
+  liveSessions?: LearnerLiveSession[]
   /** The server's idea of what to do next (open, unfinished, required first). */
   nextLessonId: number | null
   /** A plain-language problem from the last action, if any. */
@@ -55,7 +66,12 @@ export interface Progress {
   completeActivity: (id: number) => Promise<void>
   uncompleteActivity: (id: number) => Promise<void>
   /** Judged by the server; resolves with the result, rejects with a readable message. */
-  submitAttempt: (id: number, answers: Answer[], session?: AttemptSession) => Promise<AttemptResult>
+  submitAttempt: (
+    id: number,
+    answers: Answer[],
+    session?: AttemptSession,
+    auto?: boolean,
+  ) => Promise<AttemptResult>
   /** Forget the learner's tries so the activity can be taken again. */
   resetAttempts: (id: number) => Promise<void>
   /** Send a player heartbeat. The server alone decides what counts, and when a
@@ -65,6 +81,13 @@ export interface Progress {
   completeLesson: (id: number) => Promise<void>
   uncompleteLesson: (id: number) => Promise<void>
   clearError: () => void
+}
+
+export interface LessonLock {
+  blockedBy: number | null
+  title: string | null
+  /** The day its week opens, when it waits for a weekly schedule ("2026-12-15"). */
+  opensOn?: string | null
 }
 
 interface Snapshot {
@@ -80,8 +103,12 @@ interface Snapshot {
   debugLab: Record<number, DebugLabItem>
   canReset: boolean
   learningOrder: 'free' | 'sequential'
-  locked: Record<number, { blockedBy: number; title: string }>
+  locked: Record<number, LessonLock>
   nextLessonId: number | null
+  caughtUp: boolean
+  retake: Set<number>
+  schedule: WeekPlan | null
+  liveSessions: LearnerLiveSession[]
   loaded: boolean
 }
 
@@ -100,6 +127,10 @@ const EMPTY: Snapshot = {
   learningOrder: 'free',
   locked: {},
   nextLessonId: null,
+  caughtUp: false,
+  retake: new Set(),
+  schedule: null,
+  liveSessions: [],
   loaded: false,
 }
 
@@ -171,10 +202,14 @@ export function useProgress(versionId: number | null, enabled = true): Progress 
       locked: Object.fromEntries(
         Object.entries(data.locked ?? {}).map(([id, l]) => [
           Number(id),
-          { blockedBy: l.blocked_by, title: l.blocked_by_title },
+          { blockedBy: l.blocked_by, title: l.blocked_by_title, opensOn: l.opens_on ?? null },
         ]),
       ),
       nextLessonId: data.next_lesson_id ?? null,
+      caughtUp: data.caught_up === true,
+      retake: new Set(data.retake_lessons ?? []),
+      schedule: data.schedule ?? null,
+      liveSessions: data.live_sessions ?? [],
       loaded: true,
     })
   }, [versionId])
@@ -230,6 +265,10 @@ export function useProgress(versionId: number | null, enabled = true): Progress 
       learningOrder: state.learningOrder,
       lockOf: (lessonId) => state.locked[lessonId] ?? null,
       nextLessonId: state.nextLessonId,
+      caughtUp: state.caughtUp,
+      retake: state.retake,
+      schedule: state.schedule,
+      liveSessions: state.liveSessions,
       error,
       clearError: () => setError(null),
       startActivity: (id) =>
@@ -247,9 +286,9 @@ export function useProgress(versionId: number | null, enabled = true): Progress 
         attempt(setActivity(id, 'started'), () => progressApi.uncompleteActivity(id), {
           reconcile: true,
         }),
-      submitAttempt: async (id, answers, session) => {
+      submitAttempt: async (id, answers, session, auto) => {
         // No optimistic guess: the server decides whether this passed.
-        const result = await progressApi.submitAttempt(id, answers, session)
+        const result = await progressApi.submitAttempt(id, answers, session, auto)
         setState((s) => {
           const before = s.attempts[id]
           // Written answers still to be marked: a try is taken, but there is no score yet.

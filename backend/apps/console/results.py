@@ -17,7 +17,7 @@ from apps.catalog.models import Activity
 from apps.certification import services as cert_services
 from apps.certification.models import Certificate
 from apps.enrollment.models import Program
-from apps.progress import dashboard, reporting, runs, services, summary
+from apps.progress import dashboard, reporting, runs, schedules, services, summary
 
 from .base import ConsoleError, ConsoleView, optional_int, paginate
 
@@ -152,6 +152,51 @@ class ExtendQuizView(_QuizOverrideView):
         return runs.extend(learner, activity, body.get("minutes"))
 
 
+class PauseQuizView(_QuizOverrideView):
+    """Stop the clock on one learner's attempt in progress."""
+
+    action = "quiz.pause"
+
+    def apply(self, learner, activity, body) -> dict:
+        return runs.pause_run(learner, activity)
+
+
+class ResumeQuizView(_QuizOverrideView):
+    """Restart a paused attempt; the time paused is given back."""
+
+    action = "quiz.resume"
+
+    def apply(self, learner, activity, body) -> dict:
+        return runs.resume_run(learner, activity)
+
+
+class ResetTimeQuizView(_QuizOverrideView):
+    """Give an attempt in progress the quiz's full time limit again."""
+
+    action = "quiz.reset_time"
+
+    def apply(self, learner, activity, body) -> dict:
+        return runs.reset_run_time(learner, activity)
+
+
+class EndQuizView(_QuizOverrideView):
+    """Submit one learner's attempt now, from their saved answers."""
+
+    action = "quiz.end"
+
+    def apply(self, learner, activity, body) -> dict:
+        return runs.end_run(learner, activity)
+
+
+class WithdrawQuizView(_QuizOverrideView):
+    """Throw one learner's attempt away: not scored, not counted as a try."""
+
+    action = "quiz.withdraw"
+
+    def apply(self, learner, activity, body) -> dict:
+        return runs.withdraw_run(learner, activity)
+
+
 class DashboardView(ConsoleView):
     """One row per active enrollment, sortable by progress, quiz score, course score, ...
     `?export=csv` downloads the same rows (logged, like every export)."""
@@ -169,6 +214,13 @@ class DashboardView(ConsoleView):
         "Progress %",
         "Quiz score %",
         "Course score %",
+        "Course points",
+        "Course points possible",
+        "Debug Lab points",
+        "Debug Lab points possible",
+        "Total points",
+        "Total points possible",
+        "Total %",
         "Pass mark %",
         "Certificate",
         "Certificate issued",
@@ -233,6 +285,13 @@ class DashboardView(ConsoleView):
                 pct(r["progress"]),
                 pct(r["quiz_score"]),
                 pct(r["course_score"]),
+                r["points"]["course"]["earned"],
+                r["points"]["course"]["possible"],
+                r["points"]["debug_lab"]["earned"],
+                r["points"]["debug_lab"]["possible"],
+                r["points"]["total"]["earned"],
+                r["points"]["total"]["possible"],
+                "" if r["total_percent"] is None else r["total_percent"],
                 r["threshold"] if r["certificate_on"] else "",
                 r["certificate"]["code"] if r["certificate"] else "",
                 r["certificate"]["issued_at"] if r["certificate"] else "",
@@ -299,6 +358,91 @@ class PublishResultsView(ConsoleView):
             changes={"published": outcome["published"], "learners": outcome["learners"]},
         )
         return Response({**outcome, "release": release.readiness(activity)})
+
+
+class QuizScheduleView(ConsoleView):
+    """Set (PUT) or clear (DELETE) a scheduled quiz's opening time, closing time and time limit
+    here, instead of in the course: it applies at once to every learner in every version, with no
+    publishing. Attempts under way keep their deadline. Always audited."""
+
+    required_action = MANAGE_EXAMS
+
+    def _quiz(self, activity_id: int) -> Activity:
+        return get_object_or_404(
+            Activity.objects.select_related("content_node__course_version"),
+            pk=activity_id,
+            activity_type="mcq",
+        )
+
+    def _done(self, request: Request, activity: Activity, changes: dict) -> Response:
+        audit.record(
+            request,
+            "quiz.schedule",
+            target_type="activity",
+            target_id=activity.pk,
+            target_label=activity.title,
+            changes=changes,
+        )
+        return Response({"schedule": schedules.describe(activity)})
+
+    def put(self, request: Request, activity_id: int) -> Response:
+        activity = self._quiz(activity_id)
+        try:
+            changes = schedules.save(activity, request.data, request.user)
+        except services.ProgressError as exc:
+            raise ConsoleError(exc.message, exc.status_code) from exc
+        return self._done(request, activity, changes)
+
+    def delete(self, request: Request, activity_id: int) -> Response:
+        activity = self._quiz(activity_id)
+        try:
+            changes = schedules.clear(activity)
+        except services.ProgressError as exc:
+            raise ConsoleError(exc.message, exc.status_code) from exc
+        return self._done(request, activity, changes)
+
+
+class QuizVisibilityView(ConsoleView):
+    """Who sees a quiz (PUT {mode, show_hours_before}): shown; hidden until it opens; or hidden
+    until an admin shows it, which pauses attempts in progress (they carry on when it is
+    shown). Applies to every version at once. Always audited."""
+
+    required_action = MANAGE_EXAMS
+
+    def put(self, request: Request, activity_id: int) -> Response:
+        from apps.progress import visibility
+
+        activity = get_object_or_404(
+            Activity.objects.select_related("content_node__course_version"),
+            pk=activity_id,
+            activity_type="mcq",
+        )
+        try:
+            changes = visibility.set_mode(activity, request.data, request.user)
+        except visibility.Problem as exc:
+            raise ConsoleError(exc.message) from exc
+        audit.record(
+            request,
+            "quiz.visibility",
+            target_type="activity",
+            target_id=activity.pk,
+            target_label=activity.title,
+            changes=changes,
+        )
+        return Response(
+            {
+                "visibility": visibility.describe(activity),
+                "schedule": schedules.describe(activity)
+                if activity_is_scheduled(activity)
+                else None,
+            }
+        )
+
+
+def activity_is_scheduled(activity: Activity) -> bool:
+    from apps.activities import quiz
+
+    return quiz.is_scheduled(activity.config)
 
 
 class _Echo:

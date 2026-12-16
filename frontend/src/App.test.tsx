@@ -10,6 +10,15 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('App', () => {
   it('redirects an unauthenticated visitor to the login page', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({ authenticated: false, user: null }),
+      })),
+    )
     render(
       <MemoryRouter initialEntries={['/']}>
         <AuthProvider>
@@ -17,10 +26,7 @@ describe('App', () => {
         </AuthProvider>
       </MemoryRouter>,
     )
-    // The session check (GET /api/v1/auth/session/) has nothing real to
-    // hit in this test environment and resolves to "not authenticated" —
-    // ProtectedRoute should redirect to /login rather than render the
-    // dashboard.
+    // The server answers "not signed in": ProtectedRoute sends them to /login.
     expect(await screen.findByRole('button', { name: /sign in/i })).toBeInTheDocument()
   })
 

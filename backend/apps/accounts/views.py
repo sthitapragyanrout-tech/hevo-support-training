@@ -12,6 +12,7 @@ from rest_framework.views import APIView
 
 from apps.audit import services as audit
 
+from . import signin
 from .models import User
 from .serializers import LoginSerializer, UserSerializer
 
@@ -54,6 +55,11 @@ class LoginView(APIView):
         username = user_obj.username if user_obj else identifier
 
         user = authenticate(request, username=username, password=password)
+        # django-axes flags a locked-out sign-in on the request it is given (this DRF request),
+        # which its middleware never sees: say so here, or the person is told "Invalid
+        # credentials" even with the right password.
+        if getattr(request, "axes_locked_out", False):
+            return Response(signin.lockout_body(), status=signin.LOCKOUT_STATUS)
         if user is None:
             return Response({"detail": "Invalid credentials."}, status=status.HTTP_400_BAD_REQUEST)
         if not user.is_active:
@@ -94,7 +100,23 @@ class ChangePasswordView(APIView):
         user = request.user
         assert isinstance(user, User)  # IsAuthenticated: never anonymous
 
-        if authenticate(request, username=user.username, password=current) is None:
+        checked = authenticate(request, username=user.username, password=current)
+        # Too many wrong tries locks this person out for a while (django-axes): even the right
+        # password is refused then, so say that rather than "isn't right".
+        if getattr(request, "axes_locked_out", False):
+            minutes = signin.lockout_minutes()
+            return Response(
+                {
+                    "detail": (
+                        "Too many wrong attempts. Try again in "
+                        f"{minutes} minute{'s' if minutes != 1 else ''}, "
+                        "or ask an admin to unlock your account."
+                    ),
+                    "locked_out": True,
+                },
+                status=signin.LOCKOUT_STATUS,
+            )
+        if checked is None:
             return Response(
                 {"detail": "Your current password isn’t right."}, status=status.HTTP_400_BAD_REQUEST
             )

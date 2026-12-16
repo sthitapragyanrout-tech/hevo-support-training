@@ -14,6 +14,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from apps import lockorder
 from simbot_engine.llm import LLMError
 
 from .errors import Unavailable
@@ -40,6 +41,7 @@ class GateWait(Exception):
 
 
 def _budget() -> LLMBudget:
+    lockorder.take(lockorder.TICKETS)
     budget, _ = LLMBudget.objects.select_for_update().get_or_create(id=1)
     return budget
 

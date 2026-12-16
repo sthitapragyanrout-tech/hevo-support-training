@@ -5,6 +5,7 @@ import { adminApi, type BulkReply, type EnrollOptions } from './adminApi'
 import { hasTarget, targetBody, type Target } from './targetModel'
 import { EnrollTarget } from './EnrollTarget'
 import { ModuleChecklist, moduleBody } from './ModuleChecklist'
+import { StartDateField } from './StartDateField'
 import styles from './people.module.css'
 import page from './enrollment.module.css'
 
@@ -23,6 +24,7 @@ export function BulkEnrollDialog({ options, onClose, onDone }: Props) {
   const [text, setText] = useState('')
   // null = every module (the default); otherwise the ticked module ids, for everyone on the list.
   const [picked, setPicked] = useState<number[] | null>(null)
+  const [startsOn, setStartsOn] = useState('')
   const [reply, setReply] = useState<BulkReply | null>(null)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
@@ -35,6 +37,7 @@ export function BulkEnrollDialog({ options, onClose, onDone }: Props) {
     text,
     ...targetBody(target),
     mentor_id: mentor ? Number(mentor) : null,
+    ...(startsOn ? { starts_on: startsOn } : {}),
     ...(target.kind === 'course' ? moduleBody(modules, ticked) : {}),
     apply,
   })
@@ -145,6 +148,13 @@ export function BulkEnrollDialog({ options, onClose, onDone }: Props) {
               legend="Modules for everyone newly enrolled"
               onChange={(ids) => {
                 setPicked(ids)
+                setReply(null)
+              }}
+            />
+            <StartDateField
+              value={startsOn}
+              onChange={(v) => {
+                setStartsOn(v)
                 setReply(null)
               }}
             />

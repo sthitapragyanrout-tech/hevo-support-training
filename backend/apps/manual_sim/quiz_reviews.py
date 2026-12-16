@@ -24,6 +24,7 @@ from typing import Any
 from django.db import transaction
 from django.utils import timezone
 
+from apps import lockorder
 from apps.activities import manual_sim as cfg
 from apps.activities import quiz
 from apps.catalog.models import Activity
@@ -53,7 +54,11 @@ def _review(review_id: int, *, lock: bool = False) -> QuizReview:
         "claimed_by",
     )
     if lock:
-        qs = qs.select_for_update(of=("self",))
+        lockorder.take(lockorder.QUIZ_REVIEW)
+        # Lock the row on its own, then read it with its joins: locked in one query, Postgres
+        # hands a caller that waited the newest row but can keep the joined rows from before
+        # the wait (a changed claimed_by or assigned mentor loaded as the old one).
+        list(QuizReview.objects.select_for_update().filter(pk=review_id).values("pk"))
     try:
         return qs.get(pk=review_id)
     except QuizReview.DoesNotExist as exc:
@@ -247,6 +252,7 @@ def rate(rater, review_id: int, marks, comments=None, overall=None, *, now=None)
     needed = quiz.required_points(possible, quiz.pass_threshold(config))
     passed = possible > 0 and earned >= needed
 
+    lockorder.take(lockorder.PROGRESS)
     row, _ = ActivityProgress.objects.select_for_update().get_or_create(
         user=learner, activity=activity, defaults={"started_at": now}
     )
@@ -291,8 +297,9 @@ def rate(rater, review_id: int, marks, comments=None, overall=None, *, now=None)
     review.claimed_at = None
     review.save()
     # Passed or out of tries: the quiz is finished and the lesson settles. Failed with tries
-    # left: it is something to do again, so a lesson that was complete "pending marks" reopens.
-    progress.settle_lesson(learner, progress._lesson_of(activity), reopen=True)
+    # left: the lesson stays open-but-not-complete (provisional), so what follows stays open and
+    # the course can't complete until the quiz is passed or out of tries.
+    progress.settle_lesson(learner, progress._lesson_of(activity))
     events.work_done("quiz", review.pk)
     from apps.progress import release
 

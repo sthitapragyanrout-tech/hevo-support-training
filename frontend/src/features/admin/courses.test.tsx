@@ -209,3 +209,134 @@ describe('Course detail', () => {
     expect(await screen.findByText('Course not found')).toBeInTheDocument()
   })
 })
+
+describe('Weekly schedule', () => {
+  const modules = [
+    { id: 11, title: 'Basics', week: null, placed: false },
+    { id: 12, title: 'Databases', week: null, placed: false },
+  ]
+  const none = {
+    has_schedule: false,
+    days_per_week: 5,
+    modules,
+    preview: { starts_on: '2026-12-09', weeks: [] },
+    updated_at: null,
+    updated_by: null,
+  }
+  const set = {
+    ...none,
+    has_schedule: true,
+    modules: [
+      { id: 11, title: 'Basics', week: 1, placed: true },
+      { id: 12, title: 'Databases', week: 2, placed: true },
+    ],
+    preview: {
+      starts_on: '2026-12-09',
+      weeks: [
+        { number: 1, opens_on: '2026-12-09', ends_on: '2026-12-15' },
+        { number: 2, opens_on: '2026-12-16', ends_on: '2026-12-22' },
+      ],
+    },
+  }
+
+  it('sets one up: a week for each module', async () => {
+    const calls = mockApi([PUBLISH], {
+      'GET /api/v1/admin/courses/1/': { body: DETAIL },
+      'GET /api/v1/admin/courses/1/schedule/': none,
+      'PUT /api/v1/admin/courses/1/schedule/': set,
+    })
+    renderAt('/admin/courses/1')
+    expect(await screen.findByText(/No weekly schedule/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Set up a weekly schedule…' }))
+    fireEvent.change(screen.getByLabelText(/Databases/), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save schedule' }))
+    expect(await screen.findByText('Saved. It applies to every learner now.')).toBeInTheDocument()
+    expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({ weeks: { 11: 1, 12: 2 } })
+    const weeks = screen.getByRole('list', { name: 'Weeks' })
+    expect(weeks).toHaveTextContent('Week 1Opens on their start date · 9–15 Dec')
+    expect(weeks).toHaveTextContent('Week 2Opens Wed 16 Dec · 16–22 Dec')
+  })
+
+  it('shows the server’s reason when a schedule doesn’t fit', async () => {
+    mockApi([PUBLISH], {
+      'GET /api/v1/admin/courses/1/': { body: DETAIL },
+      'GET /api/v1/admin/courses/1/schedule/': none,
+      'PUT /api/v1/admin/courses/1/schedule/': {
+        status: 400,
+        body: { detail: 'The first module must be in Week 1.' },
+      },
+    })
+    renderAt('/admin/courses/1')
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up a weekly schedule…' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save schedule' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('The first module must be in Week 1.')
+  })
+
+  it('is read-only for someone who may only author', async () => {
+    mockApi([AUTHOR], {
+      'GET /api/v1/admin/courses/1/': { body: DETAIL },
+      'GET /api/v1/admin/courses/1/schedule/': set,
+    })
+    renderAt('/admin/courses/1')
+    expect(await screen.findByRole('list', { name: 'Weeks' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change weeks…' })).toBeNull()
+  })
+})
+
+describe('Modules by group', () => {
+  const ENROLL = 'enrollment.manage_enrollments'
+  const GRID = {
+    modules: [
+      { id: 11, title: 'Basics' },
+      { id: 12, title: 'Advanced SQL' },
+    ],
+    groups: [
+      { id: 5, name: 'L1', linked: true, off_module_ids: [], people: 2 },
+      { id: 7, name: 'Old', linked: false, off_module_ids: [12], people: 0 },
+    ],
+  }
+  const preview = (token: string) => ({
+    impact_token: token,
+    losing: [
+      {
+        enrollment_id: 1,
+        name: 'Ann',
+        email: 'ann@example.com',
+        modules: ['Advanced SQL'],
+        work: { lessons_done: 3, lessons_total: 5, quiz_attempts: 1, tickets_finished: 0, videos_watched: 0 },
+      },
+    ],
+    gaining: [],
+    held: [],
+    keep_own_setting: 1,
+  })
+
+  it('shows what changes, refreshes it when something changed, then saves', async () => {
+    let tries = 0
+    const calls = mockApi([PUBLISH, ENROLL], {
+      'GET /api/v1/admin/courses/1/': { body: DETAIL },
+      'GET /api/v1/admin/courses/1/groups/modules/': { body: GRID },
+      'PUT /api/v1/admin/courses/1/groups/5/modules/': (call: { body: Record<string, unknown> | null }) => {
+        if (!call.body?.impact_token) return { body: { preview: preview('one') } }
+        tries += 1
+        if (tries === 1) return { status: 409, body: { detail: 'Something changed', preview: preview('two') } }
+        return { body: { saved: true, preview: preview('two') } }
+      },
+    })
+    renderAt('/admin/courses/1')
+    const region = await screen.findByRole('region', { name: 'Modules by group' })
+    expect(region).toHaveTextContent('No longer includes this course; its settings are kept.')
+    fireEvent.click(within(region).getByRole('button', { name: 'Change…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Modules for L1' })
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Advanced SQL' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Review changes' }))
+    expect(await within(dialog).findByText(/3 of 5 lessons done, 1 quiz attempt/)).toBeInTheDocument()
+    expect(dialog).toHaveTextContent('1 person keeps their own setting')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+    expect(await within(dialog).findByText(/Something changed since you looked/)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+    expect(await screen.findByText('Saved the modules for L1.')).toBeInTheDocument()
+    const tokens = calls.filter((c) => c.method === 'PUT').map((c) => (c.body as Record<string, unknown>).impact_token)
+    expect(tokens).toEqual([undefined, 'one', 'two'])
+  })
+})

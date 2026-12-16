@@ -185,20 +185,20 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('capabilities', () => {
   it('shows Studio in the nav only to people who can author', async () => {
-    mockApi([], { 'GET /api/v1/catalog/courses/': () => ({ body: [] }) })
+    mockApi([], { 'GET /api/v1/catalog/my-courses/': () => ({ body: [] }) })
     renderAt('/')
     await screen.findByText(/You aren’t enrolled in a course yet/)
     expect(screen.queryByRole('link', { name: 'Studio' })).not.toBeInTheDocument()
   })
 
   it('shows Studio to an author', async () => {
-    mockApi(AUTHOR, { 'GET /api/v1/catalog/courses/': () => ({ body: [] }) })
+    mockApi(AUTHOR, { 'GET /api/v1/catalog/my-courses/': () => ({ body: [] }) })
     renderAt('/')
     expect(await screen.findByRole('link', { name: 'Studio' })).toHaveAttribute('href', '/studio')
   })
 
   it('points staff on no course to their own work instead of a trainer', async () => {
-    mockApi(AUTHOR, { 'GET /api/v1/catalog/courses/': () => ({ body: [] }) })
+    mockApi(AUTHOR, { 'GET /api/v1/catalog/my-courses/': () => ({ body: [] }) })
     renderAt('/')
     expect(await screen.findByRole('link', { name: 'Open Studio' })).toHaveAttribute(
       'href',
@@ -214,7 +214,7 @@ describe('capabilities', () => {
   })
 
   it('gives people who manage users the Admin console, not the emergency back-office', async () => {
-    mockApi(['accounts.manage_users'], { 'GET /api/v1/catalog/courses/': () => ({ body: [] }) })
+    mockApi(['accounts.manage_users'], { 'GET /api/v1/catalog/my-courses/': () => ({ body: [] }) })
     renderAt('/')
     expect(await screen.findByRole('link', { name: 'Admin' })).toHaveAttribute('href', '/admin')
     fireEvent.click(screen.getByRole('button', { name: 'Account menu' }))

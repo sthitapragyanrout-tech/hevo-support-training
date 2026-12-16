@@ -11,6 +11,9 @@ export interface AuthActivity {
   mastery_threshold: number | null
   order: number
   needs_setup: boolean
+  /** A scheduled quiz whose times an admin set on its results page: these settings' times are
+   * not the ones used. */
+  schedule_set_by_admin?: boolean
   completable: boolean
 }
 

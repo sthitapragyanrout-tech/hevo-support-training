@@ -28,7 +28,11 @@ class ActivitySummarySerializer(serializers.ModelSerializer):
         ]
 
     def get_config(self, obj: Activity) -> dict:
-        return learner_config(obj.activity_type, obj.config)
+        # A scheduled quiz's times as they apply now: an admin may have moved them since the
+        # version was published (`progress.schedules`).
+        from apps.progress import schedules
+
+        return learner_config(obj.activity_type, schedules.effective_config(obj))
 
     def get_completable(self, obj: Activity) -> bool:
         return is_completable(obj.activity_type, obj.config)
@@ -39,6 +43,7 @@ class AuthoringActivitySerializer(serializers.ModelSerializer):
 
     needs_setup = serializers.SerializerMethodField()
     completable = serializers.SerializerMethodField()
+    schedule_set_by_admin = serializers.SerializerMethodField()
 
     class Meta:
         model = Activity
@@ -47,6 +52,7 @@ class AuthoringActivitySerializer(serializers.ModelSerializer):
             "activity_type",
             "title",
             "config",
+            "schedule_set_by_admin",
             "completable",
             "is_required",
             "points",
@@ -58,6 +64,16 @@ class AuthoringActivitySerializer(serializers.ModelSerializer):
 
     def get_completable(self, obj: Activity) -> bool:
         return is_completable(obj.activity_type, obj.config)
+
+    def get_schedule_set_by_admin(self, obj: Activity) -> bool:
+        """A scheduled quiz whose times an admin has set on its results page: the times in its
+        settings are not the ones used."""
+        from apps.activities import quiz
+        from apps.progress import schedules
+
+        if obj.activity_type != "mcq" or not quiz.is_scheduled(obj.config):
+            return False
+        return obj.pk in schedules.overrides([obj.pk])
 
     def get_needs_setup(self, obj: Activity) -> bool:
         return bool(validate_config(obj.activity_type, obj.config, strict=True))
@@ -76,11 +92,24 @@ class CourseSummarySerializer(serializers.ModelSerializer):
         fields = ["id", "course_id", "title", "description", "version", "published_at"]
 
 
+def _locked(item: dict) -> dict:
+    """A quiz an admin hid, for a learner who has attempted it: it shows as it was, with no
+    questions and nothing to start (`progress.concealed`)."""
+    config = dict(item.get("config") or {})
+    count = config.get("question_count")
+    if count is None:
+        count = len(config.get("questions") or [])
+    config.update({"questions": [], "locked_by_admin": True, "question_count": count})
+    return {**item, "config": config}
+
+
 def build_course_tree(
     course_version: CourseVersion,
     *,
     authoring: bool = False,
     hide_node_ids: frozenset[int] = frozenset(),
+    hide_activity_ids: frozenset[int] = frozenset(),
+    locked_activity_ids: frozenset[int] = frozenset(),
 ) -> dict:
     """Assemble the nested tree in Python from two queries (all nodes +
     their activities) instead of a recursive serializer, which would issue
@@ -92,7 +121,8 @@ def build_course_tree(
     and each node's `order`/`slug`.
 
     `hide_node_ids` are modules switched off for this learner: they (and everything under them)
-    are left out, so the sidebar, the landing page and the progress figures all agree.
+    are left out, so the sidebar, the landing page and the progress figures all agree. Lessons
+    and quizzes hidden until they open (`progress.concealed`) are left out the same way.
     """
     activity_serializer = AuthoringActivitySerializer if authoring else ActivitySummarySerializer
     nodes = list(
@@ -112,7 +142,12 @@ def build_course_tree(
             "description": node.description,
             "is_required": node.is_required,
             "estimated_minutes": node.estimated_minutes,
-            "activities": activity_serializer(node.activities.all(), many=True).data,
+            "activities": [
+                _locked(item) if item["id"] in locked_activity_ids else item
+                for item in activity_serializer(
+                    [a for a in node.activities.all() if a.pk not in hide_activity_ids], many=True
+                ).data
+            ],
             "children": [],
         }
         if authoring:

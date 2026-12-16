@@ -44,6 +44,21 @@ class ActivityProgress(models.Model):
     run_saved_at = models.DateTimeField(null=True, blank=True)
     # An admin let this learner start a scheduled quiz outside its window, until this time.
     unlocked_until = models.DateTimeField(null=True, blank=True)
+    # An admin paused the attempt in progress at this time: the clock is stopped and the learner
+    # can't answer until it is resumed (which moves the deadline on by the time paused).
+    run_paused_at = models.DateTimeField(null=True, blank=True)
+    # Why it is paused: an admin paused this learner's attempt, or the quiz was hidden from
+    # learners (`QuizVisibility.Mode.MANUAL`), which pauses every attempt in progress. Showing the
+    # quiz again resumes only the attempts the hiding paused.
+    run_pause_reason = models.CharField(
+        max_length=8,
+        blank=True,
+        default="",
+        choices=[("", "Not paused"), ("admin", "Paused by an admin"), ("hidden", "Quiz hidden")],
+    )
+    # How the last attempt ended, so the learner's screen (and a later visit) can say so:
+    # {"how": "submitted" | "time_up" | "ended" | "withdrawn", "at"}. Cleared on the next start.
+    run_last_end = models.JSONField(null=True, blank=True)
 
     class Meta:
         constraints = [
@@ -83,8 +98,8 @@ class ActivityAttempt(models.Model):
     # A scheduled quiz's attempt: how many times the learner reopened it while it was running (a
     # page reload, another device, or closing and continuing). Null for other attempts.
     reopen_count = models.PositiveIntegerField(null=True, blank=True)
-    # A scheduled quiz's attempt: when it started, and how it ended ("learner" submitted it, or
-    # "time_up" when the deadline passed). Blank for other attempts.
+    # A scheduled quiz's attempt: when it started, and how it ended ("learner" submitted it,
+    # "time_up" when the deadline passed, or "admin" ended it). Blank for other attempts.
     started_at = models.DateTimeField(null=True, blank=True)
     ended_by = models.CharField(max_length=10, blank=True)
     # A scheduled quiz's result is held from the learner until an admin publishes it
@@ -187,3 +202,82 @@ class VideoWatch(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user} · {self.activity} · {self.credited_seconds:.0f}s"
+
+
+class ModuleWeek(models.Model):
+    """Which week of a course's weekly schedule a module opens in, set by an admin on the
+    course's page. Like `QuizSchedule` it lives outside the course version, so it applies to
+    every version at once with no publishing: `module` is the first copy of the module, the one
+    later versions' copies lead back to through `ContentNode.origin` (see `progress.weeks`).
+    A course with no rows has no schedule."""
+
+    module = models.OneToOneField(
+        "catalog.ContentNode", on_delete=models.CASCADE, related_name="schedule_week"
+    )
+    week = models.PositiveSmallIntegerField()
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"Week {self.week} · {self.module}"
+
+
+class QuizVisibility(models.Model):
+    """Whether learners see a quiz (every version of it: `quiz` is its first copy, as for
+    `QuizSchedule`). No row: shown. See `progress.visibility` and `progress.concealed`.
+
+    * `until_open`: a surprise test. Hidden until `show_hours_before` hours before it opens (its
+      opening time as it stands now, from the schedule or the quiz's settings); with no opening
+      time, until one is set. A learner who has opened it, been let in early or attempted it
+      sees it all along.
+    * `manual`: hidden by an admin until they show it. A learner who has attempted it still sees
+      it and their results, but can't start, carry on with or submit an attempt; attempts in
+      progress are paused (`ActivityProgress.run_pause_reason`). Everyone else sees nothing.
+    """
+
+    class Mode(models.TextChoices):
+        SHOWN = "shown", "Shown"
+        UNTIL_OPEN = "until_open", "Hidden until it opens"
+        MANUAL = "manual", "Hidden by an admin"
+
+    quiz = models.OneToOneField(
+        "catalog.Activity", on_delete=models.CASCADE, related_name="visibility"
+    )
+    mode = models.CharField(max_length=12, choices=Mode.choices, default=Mode.SHOWN)
+    show_hours_before = models.PositiveSmallIntegerField(default=0)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"{self.get_mode_display()} · {self.quiz}"
+
+
+class QuizSchedule(models.Model):
+    """When a scheduled quiz opens and closes, and its time limit, as set by an admin on the
+    quiz's results page. It replaces the times in the quiz's settings (which live in the course
+    version and can't change once published) for every learner, whichever version they are on:
+    `quiz` is the first copy of the quiz, the one every later version's copy leads back to through
+    `Activity.origin` (see `progress.schedules`)."""
+
+    quiz = models.OneToOneField(
+        "catalog.Activity", on_delete=models.CASCADE, related_name="exam_schedule"
+    )
+    opens_at = models.DateTimeField(null=True, blank=True)
+    closes_at = models.DateTimeField(null=True, blank=True)
+    time_limit_minutes = models.PositiveIntegerField(null=True, blank=True)
+    # A surprise test: learners don't see the quiz at all (not in the course, not in their
+    # progress) until `show_hours_before` hours before it opens; with no opening time, until an
+    # admin sets one. Someone who has started it, or been let in early, always sees it.
+    hidden_until_open = models.BooleanField(default=False)
+    show_hours_before = models.PositiveSmallIntegerField(default=0)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"Schedule · {self.quiz}"

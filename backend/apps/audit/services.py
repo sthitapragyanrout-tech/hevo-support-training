@@ -23,9 +23,9 @@ def _scrub(value: Any) -> Any:
 
 
 def _client_ip(request) -> str | None:
-    if request is None:
-        return None
-    return request.META.get("REMOTE_ADDR") or None
+    from apps.accounts.signin import client_ip
+
+    return client_ip(request)
 
 
 def record(
