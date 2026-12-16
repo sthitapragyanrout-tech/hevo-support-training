@@ -14,14 +14,14 @@ export const DEBUG_LAB_SOURCES: Record<string, string> = {
 }
 
 export const DEBUG_LAB_PARTS: Record<string, string> = {
-  A: 'Level 1: Debug like the customer',
+  A: 'Level 1: Debug with logs and docs',
   B: 'Level 2: Debug with internal tools',
 }
 
 /** Sources with no Part B in Debug Lab. */
 export const PART_A_ONLY = new Set(['gsheets', 'gdrive', 's3'])
 
-/** "MySQL, Level 1: Debug like the customer" from an activity's config (or a reported item). */
+/** "MySQL, Level 1: Debug with logs and docs" from an activity's config (or a reported item). */
 export function debugLabWhere(config: { source?: unknown; part?: unknown }): string {
   const source = typeof config.source === 'string' ? config.source : ''
   const part = typeof config.part === 'string' ? config.part : ''
