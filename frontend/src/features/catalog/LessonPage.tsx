@@ -40,12 +40,12 @@ export function LessonPage() {
 
   useEffect(() => {
     if (!lesson) return
-    document.title = `${lesson.node.title} · Hevo Support Training`
+    document.title = `${lesson.node.title} · Hevo Sphere`
     const target = hash ? document.getElementById(hash.slice(1)) : null
     if (target) target.scrollIntoView?.()
     else document.documentElement.scrollTop = 0 // jsdom-safe: no scrollTo
     return () => {
-      document.title = 'Hevo Support Training Platform'
+      document.title = 'Hevo Sphere'
     }
   }, [lesson?.node.id, lesson?.node.title, hash])
 

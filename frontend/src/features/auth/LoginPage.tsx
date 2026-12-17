@@ -39,7 +39,7 @@ export function LoginPage() {
         <div className={styles.lockup}>
           <Logo size={32} />
           <span>
-            <strong>Hevo</strong> Support Training
+            <strong>Hevo</strong> Sphere
           </span>
         </div>
         <div className={styles.pitch}>
