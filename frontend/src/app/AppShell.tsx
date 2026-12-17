@@ -33,10 +33,10 @@ export function AppShell() {
           Skip to content
         </a>
         <header className={`ink ${styles.header}`}>
-          <Link to="/" className={styles.brand} aria-label="Hevo Support Training — home">
+          <Link to="/" className={styles.brand} aria-label="Hevo Sphere — home">
             <Logo size={26} />
             <span className={styles.name}>
-              <span className={styles.hevo}>Hevo</span> Support Training
+              <span className={styles.hevo}>Hevo</span> Sphere
             </span>
           </Link>
           {!forcedChange && (

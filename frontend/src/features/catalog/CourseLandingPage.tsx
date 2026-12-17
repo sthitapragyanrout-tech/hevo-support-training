@@ -41,9 +41,9 @@ export function CourseLandingPage() {
   }
 
   useEffect(() => {
-    document.title = `${root.title} · Hevo Support Training`
+    document.title = `${root.title} · Hevo Sphere`
     return () => {
-      document.title = 'Hevo Support Training Platform'
+      document.title = 'Hevo Sphere'
     }
   }, [root.title])
 

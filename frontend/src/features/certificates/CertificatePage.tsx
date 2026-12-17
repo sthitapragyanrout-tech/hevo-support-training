@@ -41,7 +41,7 @@ export function CertificatePage() {
       <article className={styles.sheet} aria-label="Certificate">
         <div className={styles.brand}>
           <Logo size={28} />
-          <span>Hevo Support Training</span>
+          <span>Hevo Sphere</span>
         </div>
         <p className={styles.kicker}>Certificate of completion</p>
         <p className={styles.presented}>This certifies that</p>
