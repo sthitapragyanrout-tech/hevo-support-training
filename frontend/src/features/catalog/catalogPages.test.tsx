@@ -59,18 +59,8 @@ describe('My courses', () => {
 })
 
 describe('Debug Lab link', () => {
-  it('appears in the navigation when the server says where Debug Lab is, in a new tab', async () => {
+  it('stays out of the navigation even when Debug Lab is set up (lessons open it)', async () => {
     mockApi({ user: { debug_lab_url: '/api/v1/debug-lab/launch/' } })
-    renderAt('/')
-    const nav = await screen.findByRole('navigation', { name: 'Main' })
-    const link = await within(nav).findByRole('link', { name: /Debug Lab/ })
-    expect(link).toHaveAttribute('href', '/api/v1/debug-lab/launch/')
-    expect(link).toHaveAttribute('target', '_blank')
-    expect(link).toHaveAccessibleName('Debug Lab (WIP) (opens in a new tab)')
-  })
-
-  it('is hidden when Debug Lab is not set up here', async () => {
-    mockApi()
     renderAt('/')
     const nav = await screen.findByRole('navigation', { name: 'Main' })
     await within(nav).findByRole('link', { name: 'My courses' })
