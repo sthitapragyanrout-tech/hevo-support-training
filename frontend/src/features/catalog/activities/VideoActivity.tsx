@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { Icon } from '../../../components/Icon'
 import { useCourse } from '../courseContext'
@@ -99,6 +99,37 @@ export function VideoActivity({ activity }: RendererProps) {
     .join(' · ')
 
   // Nothing real behind it yet (a draft's placeholder, an unfinished upload).
+  // Bigger views, as on YouTube: theatre mode fills the window with the page dimmed; full screen
+  // fills the screen. Both resize the same player in place, so playback and tracking carry on.
+  const frameRef = useRef<HTMLDivElement>(null)
+  const [theatre, setTheatre] = useState(false)
+  const [fullScreen, setFullScreen] = useState(false)
+  const canFullScreen = typeof document !== 'undefined' && document.fullscreenEnabled === true
+
+  useEffect(() => {
+    const changed = () =>
+      setFullScreen(frameRef.current !== null && document.fullscreenElement === frameRef.current)
+    document.addEventListener('fullscreenchange', changed)
+    return () => document.removeEventListener('fullscreenchange', changed)
+  }, [])
+
+  useEffect(() => {
+    if (!theatre) return
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setTheatre(false)
+    document.addEventListener('keydown', key)
+    const overflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.removeEventListener('keydown', key)
+      document.body.style.overflow = overflow
+    }
+  }, [theatre])
+
+  function toggleFullScreen() {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined)
+    else void frameRef.current?.requestFullscreen().catch(() => undefined)
+  }
+
   if (!playable) {
     return (
       <ActivityShell
@@ -145,8 +176,13 @@ export function VideoActivity({ activity }: RendererProps) {
   }
 
   const player = open ? (
-    <div className={styles.stage}>
-      <div className={styles.frame}>
+    <div
+      className={`${styles.stage} ${theatre ? styles.theatre : ''}`}
+      role={theatre ? 'dialog' : undefined}
+      aria-modal={theatre ? true : undefined}
+      aria-label={theatre ? `${activity.title}, theatre mode` : undefined}
+    >
+      <div ref={frameRef} className={styles.frame}>
         {source === 'upload' && mediaUrl ? (
           <video
             ref={attach}
@@ -184,15 +220,37 @@ export function VideoActivity({ activity }: RendererProps) {
           />
         ) : null}
       </div>
-      <p
-        className={`${styles.status} ${
-          status?.tone === 'problem' ? styles.problem : status?.tone === 'note' ? styles.note : ''
-        }`}
-        role={status?.tone === 'problem' ? 'alert' : 'status'}
-        aria-live="polite"
-      >
-        {status?.text}
-      </p>
+      <div className={styles.bar}>
+        <p
+          className={`${styles.status} ${
+            status?.tone === 'problem' ? styles.problem : status?.tone === 'note' ? styles.note : ''
+          }`}
+          role={status?.tone === 'problem' ? 'alert' : 'status'}
+          aria-live="polite"
+        >
+          {status?.text}
+        </p>
+        <div className={styles.sizes}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            aria-pressed={theatre}
+            onClick={() => setTheatre((on) => !on)}
+          >
+            {theatre ? 'Exit theatre mode' : 'Theatre mode'}
+          </button>
+          {canFullScreen && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              aria-pressed={fullScreen}
+              onClick={toggleFullScreen}
+            >
+              Full screen
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   ) : null
 
@@ -201,7 +259,12 @@ export function VideoActivity({ activity }: RendererProps) {
       type="button"
       className={`btn btn-sm ${done || selfReported ? (done ? 'btn-ghost' : '') : 'btn-primary'}`}
       aria-expanded={open}
-      onClick={() => (open ? setOpen(false) : begin())}
+      onClick={() => {
+        if (open) {
+          setTheatre(false)
+          setOpen(false)
+        } else begin()
+      }}
     >
       {open ? (
         'Hide video'
