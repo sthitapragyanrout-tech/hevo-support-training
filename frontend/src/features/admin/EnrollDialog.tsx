@@ -14,6 +14,8 @@ interface Props {
   options: EnrollOptions
   onClose: () => void
   onDone: (message: string) => void
+  /** Adding people to this group (from the Groups page): the target is fixed to it. */
+  group?: { id: number; name: string }
 }
 
 const OUTCOME: Record<string, string> = {
@@ -23,8 +25,10 @@ const OUTCOME: Record<string, string> = {
 }
 
 /** Pick people, pick a course or program (and a mentor), enrol them. */
-export function EnrollDialog({ options, onClose, onDone }: Props) {
-  const [target, setTarget] = useState<Target>({ kind: 'course', id: '' })
+export function EnrollDialog({ options, onClose, onDone, group }: Props) {
+  const [target, setTarget] = useState<Target>(
+    group ? { kind: 'program', id: String(group.id) } : { kind: 'course', id: '' },
+  )
   const [mentor, setMentor] = useState('')
   const [startsOn, setStartsOn] = useState('')
   const [search, setSearch] = useState('')
@@ -74,23 +78,25 @@ export function EnrollDialog({ options, onClose, onDone }: Props) {
 
   if (results) {
     const failed = results.filter((r) => r.outcome === 'failed')
-    const fresh = results.filter(
-      (r) => r.outcome === 'enrolled' || r.outcome === 'reactivated' || r.outcome === 'program',
+    // Adding to a group counts only people who are now in it and weren't before.
+    const fresh = results.filter((r) =>
+      group
+        ? (r.courses ?? []).some(
+            (c) => c.outcome === 'enrolled' || c.outcome === 'reactivated' || c.group === 'joined',
+          )
+        : r.outcome === 'enrolled' || r.outcome === 'reactivated' || r.outcome === 'program',
     )
+    const doneText = group
+      ? fresh.length === 0
+        ? `No one new was added to ${group.name}.`
+        : `Added ${fresh.length} ${fresh.length === 1 ? 'person' : 'people'} to ${group.name}.`
+      : `Enrolled ${fresh.length} ${fresh.length === 1 ? 'person' : 'people'}.`
     return (
       <Dialog
         title="Enrollment finished"
-        onClose={() =>
-          onDone(`Enrolled ${fresh.length} ${fresh.length === 1 ? 'person' : 'people'}.`)
-        }
+        onClose={() => onDone(doneText)}
         actions={
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() =>
-              onDone(`Enrolled ${fresh.length} ${fresh.length === 1 ? 'person' : 'people'}.`)
-            }
-          >
+          <button type="button" className="btn btn-primary" onClick={() => onDone(doneText)}>
             Done
           </button>
         }
@@ -103,7 +109,15 @@ export function EnrollDialog({ options, onClose, onDone }: Props) {
                 ? r.detail
                 : r.outcome === 'program'
                   ? (r.courses ?? [])
-                      .map((c) => (c.outcome === 'skipped' ? c.detail : OUTCOME[c.outcome]))
+                      .map(
+                        (c) =>
+                          c.detail ||
+                          (c.group === 'joined'
+                            ? 'Already enrolled; now in the group'
+                            : c.group === 'same'
+                              ? 'Already in the group'
+                              : OUTCOME[c.outcome]),
+                      )
                       .filter((v, i, all) => all.indexOf(v) === i)
                       .join('; ')
                   : OUTCOME[r.outcome]}
@@ -119,7 +133,7 @@ export function EnrollDialog({ options, onClose, onDone }: Props) {
 
   return (
     <Dialog
-      title="Enroll people"
+      title={group ? `Add people to ${group.name}` : 'Enroll people'}
       width={560}
       onClose={onClose}
       actions={
@@ -140,7 +154,7 @@ export function EnrollDialog({ options, onClose, onDone }: Props) {
           >
             {busy
               ? 'Enrolling…'
-              : `Enroll ${chosen.length || ''} ${chosen.length === 1 ? 'person' : 'people'}`.replace(
+              : `${group ? 'Add' : 'Enroll'} ${chosen.length || ''} ${chosen.length === 1 ? 'person' : 'people'}`.replace(
                   '  ',
                   ' ',
                 )}
@@ -149,6 +163,13 @@ export function EnrollDialog({ options, onClose, onDone }: Props) {
       }
     >
       <div className={page.stack}>
+        {group && (
+          <p className={page.note}>
+            They are enrolled on this group’s courses and put in {group.name}. Anyone already on one
+            of those courses in no group joins it; anyone in another group stays there (move them
+            with the group icon on Enrollments).
+          </p>
+        )}
         <EnrollTarget
           options={options}
           target={target}
@@ -158,6 +179,7 @@ export function EnrollDialog({ options, onClose, onDone }: Props) {
           }}
           mentor={mentor}
           onMentor={setMentor}
+          fixed={group !== undefined}
         />
         <ModuleChecklist modules={modules} ticked={ticked} onChange={setPicked} />
         <StartDateField value={startsOn} onChange={setStartsOn} />

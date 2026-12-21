@@ -423,7 +423,14 @@ def _program_result(request, user, program, steps) -> dict[str, Any]:
                 user=user, course=step.course
             )
             _audit_enroll(request, row, step.outcome)
-        out.append({"course_id": step.course.pk, "outcome": step.outcome, "detail": step.detail})
+        out.append(
+            {
+                "course_id": step.course.pk,
+                "outcome": step.outcome,
+                "detail": step.detail,
+                "group": step.group,
+            }
+        )
     return {"user": _who(user), "outcome": "program", "courses": out}
 
 

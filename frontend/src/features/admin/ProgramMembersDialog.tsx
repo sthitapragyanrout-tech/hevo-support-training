@@ -86,7 +86,8 @@ export function ProgramMembersDialog({ program, onClose, onDone }: Props) {
         </PageState>
       ) : all.length === 0 ? (
         <p className={page.note}>
-          No one is in this group now. You can delete it from the Groups list.
+          No one is in this group now. Add people with Add people on the Groups list, or delete the
+          group there.
         </p>
       ) : (
         <div className={page.stack}>

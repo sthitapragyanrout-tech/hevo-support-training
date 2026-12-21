@@ -1033,6 +1033,73 @@ describe('programs', () => {
     expect(posts(calls, '/5/archive/')).toHaveLength(1)
   })
 
+  it('adds people to an existing group, counting only those now in it', async () => {
+    const calls = mockApi(ENROLL, {
+      ...base(),
+      'GET /api/v1/admin/enrollments/people/': {
+        results: [
+          { id: 4, name: 'Lea Learner', email: 'lea@e.com', on_course: false },
+          { id: 6, name: 'Una Grouped', email: 'una@e.com', on_course: false },
+          { id: 7, name: 'Otto Other', email: 'otto@e.com', on_course: false },
+        ],
+      },
+      'POST /api/v1/admin/enrollments/': {
+        results: [
+          {
+            user: { id: 4, name: 'Lea Learner', email: 'lea@e.com' },
+            outcome: 'program',
+            courses: [{ course_id: 1, outcome: 'enrolled', detail: '', group: '' }],
+          },
+          {
+            user: { id: 6, name: 'Una Grouped', email: 'una@e.com' },
+            outcome: 'program',
+            courses: [{ course_id: 1, outcome: 'already', detail: '', group: 'joined' }],
+          },
+          {
+            user: { id: 7, name: 'Otto Other', email: 'otto@e.com' },
+            outcome: 'program',
+            courses: [
+              {
+                course_id: 1,
+                outcome: 'already',
+                detail: 'Already on CX Onboarding in L2; not moved',
+                group: 'other',
+              },
+            ],
+          },
+        ],
+      },
+    })
+    renderAt('/admin/programs')
+    fireEvent.click(await screen.findByRole('button', { name: 'Add people' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add people to March cohort' })
+    // The group is already decided: no course/group choice, only the mentor.
+    expect(within(dialog).queryByLabelText('Course')).not.toBeInTheDocument()
+    expect(within(dialog).queryByLabelText('Group')).not.toBeInTheDocument()
+    expect(within(dialog).getByLabelText(/^Mentor/)).toBeInTheDocument()
+    for (const name of [/Lea Learner/, /Una Grouped/, /Otto Other/])
+      fireEvent.click(await within(dialog).findByRole('checkbox', { name }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add 3 people' }))
+    expect(await screen.findByText('Enrollment finished')).toBeInTheDocument()
+    expect(posts(calls, '/enrollments/')[0].body).toEqual({
+      user_ids: [4, 6, 7],
+      program_id: 5,
+      mentor_id: null,
+    })
+    const done = screen.getByRole('dialog')
+    expect(done).toHaveTextContent('Lea Learner: Enrolled')
+    expect(done).toHaveTextContent('Una Grouped: Already enrolled; now in the group')
+    expect(done).toHaveTextContent('Otto Other: Already on CX Onboarding in L2; not moved')
+    fireEvent.click(within(done).getByRole('button', { name: 'Done' }))
+    expect(await screen.findByText('Added 2 people to March cohort.')).toBeInTheDocument()
+  })
+
+  it('offers Add people only once the group has a course', async () => {
+    mockApi(ENROLL, base([program({ courses: [], members: 0 })]))
+    renderAt('/admin/programs')
+    expect(await screen.findByRole('button', { name: 'Add people' })).toBeDisabled()
+  })
+
   it('lists a group’s people and removes some, with or without withdrawing them', async () => {
     const calls = mockApi(ENROLL, {
       ...base(),

@@ -4,6 +4,7 @@ import { DataTable, type Column } from '../../components/DataTable'
 import { PageState } from '../../components/PageState'
 import { AdminPage } from './AdminPage'
 import { adminApi, type ProgramRow } from './adminApi'
+import { EnrollDialog } from './EnrollDialog'
 import { formatWhen } from './format'
 import { ProgramDeleteDialog } from './ProgramDeleteDialog'
 import { ProgramDialog } from './ProgramDialog'
@@ -16,6 +17,7 @@ export function ProgramsPage() {
   const [archived, setArchived] = useState(false)
   const [editing, setEditing] = useState<ProgramRow | 'new' | null>(null)
   const [members, setMembers] = useState<ProgramRow | null>(null)
+  const [adding, setAdding] = useState<ProgramRow | null>(null)
   const [deleting, setDeleting] = useState<ProgramRow | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const programs = useQuery(() => adminApi.programs(archived), `programs:${archived}`)
@@ -95,6 +97,19 @@ export function ProgramsPage() {
               </button>
               <button type="button" className="btn btn-sm" onClick={() => setMembers(p)}>
                 People
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={p.courses.length === 0 || !options.data}
+                title={
+                  p.courses.length === 0
+                    ? 'Add a course to this group first (Edit)'
+                    : `Enroll people on this group’s courses and put them in ${p.name}`
+                }
+                onClick={() => setAdding(p)}
+              >
+                Add people
               </button>
               {p.members > 0 && (
                 <button
@@ -190,6 +205,18 @@ export function ProgramsPage() {
           onClose={() => setMembers(null)}
           onDone={(text) => {
             setMembers(null)
+            setMessage(text)
+            programs.reload()
+          }}
+        />
+      )}
+      {adding && options.data && (
+        <EnrollDialog
+          options={options.data}
+          group={{ id: adding.id, name: adding.name }}
+          onClose={() => setAdding(null)}
+          onDone={(text) => {
+            setAdding(null)
             setMessage(text)
             programs.reload()
           }}

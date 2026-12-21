@@ -263,6 +263,9 @@ class CourseResult:
     course: Course
     outcome: str  # ENROLLED | REACTIVATED | ALREADY | "skipped"
     detail: str = ""
+    # For ALREADY: "joined" (was in no group, now in this one), "same" (already in this
+    # group) or "other" (in another group, left there). Empty otherwise.
+    group: str = ""
 
 
 def program_courses(program: Program) -> list[Course]:
@@ -280,8 +283,13 @@ def enroll_program(
     targets = list(program_courses(program))
     locks.courses_ahead(c.pk for c in targets)
     for course in targets:
+        before = (
+            Enrollment.objects.filter(user=user, course=course)
+            .values_list("program_id", flat=True)
+            .first()
+        )
         try:
-            _, outcome = enroll(
+            row, outcome = enroll(
                 user,
                 course,
                 mentor=mentor,
@@ -291,7 +299,20 @@ def enroll_program(
                 now=now,
                 starts_on=starts_on,
             )
-            out.append(CourseResult(course, outcome))
+            # Someone already on the course through another group stays there: moving them
+            # can switch modules, so it is done on its own (the group icon on Enrollments).
+            # Say so, rather than a plain "already enrolled" that reads as "in this group".
+            group, detail = "", ""
+            if outcome == ALREADY:
+                if before is None:
+                    group = "joined"
+                elif before == program.pk:
+                    group = "same"
+                else:
+                    group = "other"
+                    where = row.program.name if row.program else "another group"
+                    detail = f"Already on {course.title} in {where}; not moved"
+            out.append(CourseResult(course, outcome, detail, group))
         except Conflict as exc:
             out.append(CourseResult(course, "skipped", exc.message))
     return out

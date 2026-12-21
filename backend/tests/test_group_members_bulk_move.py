@@ -174,3 +174,47 @@ class TestDeleteGroup:
         r = client.delete(u("program", world["program"].pk))
         assert r.status_code == 204, r.content
         assert all(e.program_id is None for e in Enrollment.objects.all())
+
+
+class TestAddingToAGroup:
+    """Enrolling people on a group from the Groups page: someone already on the course joins
+    the group if they were in none, and is left (and reported) if they are in another."""
+
+    def test_each_case_is_reported_and_only_no_group_people_join(self, client, world):
+        new, loose, other = world["people"]
+        services.enroll(loose, world["course"])
+        l2 = services.save_program(
+            None,
+            name="L2",
+            description="",
+            starts_on=None,
+            ends_on=None,
+            courses=[(world["course"].pk, True)],
+            by=world["admin"],
+        )
+        services.enroll(other, world["course"], program=l2)
+        client.force_login(world["admin"])
+        body = {"user_ids": [new.pk, loose.pk, other.pk], "program_id": world["program"].pk}
+        reply = post(client, u("enrollments"), body)
+        assert reply.status_code in (200, 201), reply.content
+        by_user = {r["user"]["id"]: r["courses"][0] for r in reply.json()["results"]}
+        assert by_user[new.pk]["outcome"] == "enrolled" and by_user[new.pk]["group"] == ""
+        assert by_user[loose.pk] == {
+            "course_id": world["course"].pk,
+            "outcome": "already",
+            "detail": "",
+            "group": "joined",
+        }
+        assert by_user[other.pk]["group"] == "other"
+        assert "in L2; not moved" in by_user[other.pk]["detail"]
+        program_of = dict(
+            Enrollment.objects.filter(course=world["course"]).values_list("user_id", "program_id")
+        )
+        assert program_of[new.pk] == world["program"].pk
+        assert program_of[loose.pk] == world["program"].pk
+        assert program_of[other.pk] == l2.pk
+
+        again = post(
+            client, u("enrollments"), {"user_ids": [new.pk], "program_id": world["program"].pk}
+        )
+        assert again.json()["results"][0]["courses"][0]["group"] == "same"

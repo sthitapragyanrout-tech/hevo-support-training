@@ -1078,7 +1078,13 @@ export interface EnrollResult {
   user: Person
   outcome: 'enrolled' | 'reactivated' | 'already' | 'failed' | 'program'
   detail?: string
-  courses?: { course_id: number; outcome: string; detail: string }[]
+  courses?: {
+    course_id: number
+    outcome: string
+    detail: string
+    /** For "already": joined (was in no group), same (already in it) or other (left there). */
+    group?: '' | 'joined' | 'same' | 'other'
+  }[]
 }
 
 export interface BulkRow {
