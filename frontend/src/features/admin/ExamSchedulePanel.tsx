@@ -16,7 +16,8 @@ import styles from "./QuizSettings.module.css";
 interface Props {
   quizId: number;
   schedule: QuizExamSchedule;
-  release: QuizRelease;
+  /** Absent until the quiz has times (an exam-mode quiz with none yet). */
+  release?: QuizRelease;
   learners: QuizLearnerRow[];
   /** May change it (the server checks too); without it only the times are shown. */
   canEdit: boolean;
@@ -75,8 +76,11 @@ function zoneName(): string {
 
 /** Learners who can look back at their answers now and would lose that if the quiz closed later
  * (finished, results not published). Published results are never hidden again. */
-function reviewing(release: QuizRelease, learners: QuizLearnerRow[]): number {
-  if (!release.review_open) return 0;
+function reviewing(
+  release: QuizRelease | undefined,
+  learners: QuizLearnerRow[],
+): number {
+  if (!release?.review_open) return 0;
   return learners.filter(
     (l) =>
       l.release_status === "ready" || l.release_status === "awaiting_marks",
@@ -98,6 +102,16 @@ export function ExamSchedulePanel({
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const timed = Boolean(
+    schedule.opens_at || schedule.closes_at || schedule.time_limit_minutes,
+  );
+  // Without times in the course, clearing would make it an ordinary quiz again and show held
+  // results at once: its times can be changed but not removed (the server refuses too).
+  const courseTimed = Boolean(
+    schedule.course.opens_at ||
+    schedule.course.closes_at ||
+    schedule.course.time_limit_minutes,
+  );
 
   async function clear() {
     setBusy(true);
@@ -128,32 +142,48 @@ export function ExamSchedulePanel({
         <span
           className={`${styles.pill} ${schedule.set_here ? styles.pillInfo : ""}`}
         >
-          {schedule.set_here ? "Set here" : "From the course"}
+          {schedule.set_here
+            ? "Set here"
+            : timed
+              ? "From the course"
+              : "No times"}
         </span>
       </div>
-      <dl className={styles.facts}>
-        <Fact label="Opens" when={schedule.opens_at} unset="Open now" />
-        <Fact
-          label="Closes"
-          when={schedule.closes_at}
-          unset="No closing time"
-        />
-        <div className={styles.fact}>
-          <dt>Time limit</dt>
-          <dd>
-            {schedule.time_limit_minutes ? (
-              `${schedule.time_limit_minutes} min each`
-            ) : (
-              <span className={styles.unset}>No time limit</span>
-            )}
-          </dd>
-        </div>
-      </dl>
-      <p className={styles.sub}>
-        {schedule.set_here
-          ? "Set here. It applies to every learner on every version of the course; the times in the course settings aren’t used."
-          : "From the course settings. Change it here to move it for everyone without publishing the course."}
-      </p>
+      {!timed && (
+        <p className={styles.sub}>
+          This quiz is in exam mode but has no opening time, closing time or
+          time limit, so learners take it like an ordinary quiz and see their
+          results straight away. Set times here to schedule it for every version
+          of the course; results are then held until you publish them.
+        </p>
+      )}
+      {timed && (
+        <dl className={styles.facts}>
+          <Fact label="Opens" when={schedule.opens_at} unset="Open now" />
+          <Fact
+            label="Closes"
+            when={schedule.closes_at}
+            unset="No closing time"
+          />
+          <div className={styles.fact}>
+            <dt>Time limit</dt>
+            <dd>
+              {schedule.time_limit_minutes ? (
+                `${schedule.time_limit_minutes} min each`
+              ) : (
+                <span className={styles.unset}>No time limit</span>
+              )}
+            </dd>
+          </div>
+        </dl>
+      )}
+      {timed && (
+        <p className={styles.sub}>
+          {schedule.set_here
+            ? "Set here. It applies to every learner on every version of the course; the times in the course settings aren’t used."
+            : "From the course settings. Change it here to move it for everyone on every version, without publishing the course."}
+        </p>
+      )}
       {canEdit && (
         <div className={`${styles.actions} ${styles.actionsNear}`}>
           <button
@@ -164,9 +194,9 @@ export function ExamSchedulePanel({
               setEditing(true);
             }}
           >
-            Change times…
+            {timed ? "Change times…" : "Set times…"}
           </button>
-          {schedule.set_here && (
+          {schedule.set_here && courseTimed && (
             <button
               type="button"
               className="btn btn-ghost btn-sm"
@@ -279,7 +309,9 @@ function ScheduleDialog({
     }
     if (!opensIso && !closesIso && minutes === null) {
       setProblem(
-        "Set an opening time, a closing time or a time limit. To go back to the course’s times, use that button instead.",
+        schedule.set_here
+          ? "Set an opening time, a closing time or a time limit. To go back to the course’s times, use that button instead."
+          : "Set an opening time, a closing time or a time limit.",
       );
       return;
     }

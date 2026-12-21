@@ -330,7 +330,7 @@ def start_attempt(user, activity_id: int) -> dict:
 
     activity = _activity(activity_id, user)
     refuse_if_held(user, activity.content_node)
-    if activity.activity_type == "mcq" and quiz.is_scheduled(activity.config):
+    if schedules.is_scheduled(activity):
         _assert_lesson_open(user, _lesson_of(activity))
         return {"state": ActivityProgress.State.STARTED, "run": runs.start(user, activity)}
     return {"state": start_activity(user, activity_id, attempt=True)}
@@ -366,7 +366,7 @@ def run_state(user, activity_id: int) -> dict:
 def _scheduled(activity_id: int, user) -> Activity:
     activity = _activity(activity_id, user)
     _assert_lesson_open(user, _lesson_of(activity))
-    if activity.activity_type != "mcq" or not quiz.is_scheduled(activity.config):
+    if not schedules.is_scheduled(activity):
         raise NotCompletable("This quiz has no schedule.")
     return activity
 
@@ -578,7 +578,7 @@ def submit_attempt(user, activity_id: int, raw_answers, session=None, *, auto=Fa
         raise NotCompletable("This activity isn’t scored.")
 
     now = timezone.now()
-    scheduled = activity.activity_type == "mcq" and quiz.is_scheduled(activity.config)
+    scheduled = schedules.is_scheduled(activity)
     # A scheduled quiz's open attempt was allowed when it started (an unlock may have allowed a
     # retake past the limit), so submitting it is allowed too.
     running = (
@@ -1602,7 +1602,7 @@ def _attempt_summaries(user, version: CourseVersion) -> dict[int, dict]:
         entry["count"] += 1
         entry["best_score"] = max(entry["best_score"], score)
         entry["last_score"] = score
-        if release.is_held(kind, config):
+        if kind == "mcq" and schedules.may_schedule(config):
             held[activity_id] = config
             published[activity_id] = at is not None
     # A quiz attempt whose written answers are waiting to be marked: it is a try taken, but it
@@ -1622,14 +1622,19 @@ def _attempt_summaries(user, version: CourseVersion) -> dict[int, dict]:
         summaries.setdefault(
             activity_id, {"count": 0, "best_score": 0.0, "last_score": 0.0, "limit": limit}
         )
-        if release.is_held("mcq", config):
+        if schedules.may_schedule(config):
             held[activity_id] = config
             published[activity_id] = False  # still being marked
-    # Their schedule as it applies now (an admin may have moved the closing time).
+    # Their schedule as it applies now: an admin may have moved the closing time, or given an
+    # exam-mode quiz times on its results page. Only a quiz with times holds its results.
     if held:
-        held = batch.shared(
-            "effective_configs", frozenset(held), lambda: schedules.effective_configs(held)
+        candidates = held
+        effective = batch.shared(
+            "effective_configs",
+            frozenset(candidates),
+            lambda: schedules.effective_configs(candidates),
         )
+        held = {a: c for a, c in effective.items() if quiz.is_scheduled(c)}
     out = {}
     for activity_id, e in summaries.items():
         taken = e["count"] + (1 if activity_id in waiting else 0)

@@ -475,7 +475,7 @@ def unlock(learner, activity: Activity, until: Any, *, now=None) -> dict[str, An
         raise s.BadAnswers("Give the end of the unlock as a date and time.")
     if moment <= now:
         raise s.BadAnswers("The unlock has to end in the future.")
-    if not quiz.is_scheduled(activity.config):
+    if not schedules.is_scheduled(activity):
         raise s.NotCompletable("This quiz has no schedule to unlock.")
     with transaction.atomic():
         row = _lock_row(learner, activity, now)

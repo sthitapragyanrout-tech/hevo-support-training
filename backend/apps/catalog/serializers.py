@@ -68,10 +68,9 @@ class AuthoringActivitySerializer(serializers.ModelSerializer):
     def get_schedule_set_by_admin(self, obj: Activity) -> bool:
         """A scheduled quiz whose times an admin has set on its results page: the times in its
         settings are not the ones used."""
-        from apps.activities import quiz
         from apps.progress import schedules
 
-        if obj.activity_type != "mcq" or not quiz.is_scheduled(obj.config):
+        if obj.activity_type != "mcq" or not schedules.may_schedule(obj.config):
             return False
         return obj.pk in schedules.overrides([obj.pk])
 

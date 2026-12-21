@@ -190,7 +190,7 @@ export function QuizDetailPage() {
             onDone={() => reload()}
           />
         )}
-        {data.schedule && data.release && (
+        {data.schedule && (
           <ExamSchedulePanel
             quizId={data.id}
             schedule={data.schedule}

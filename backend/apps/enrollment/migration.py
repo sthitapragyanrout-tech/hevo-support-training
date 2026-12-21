@@ -75,12 +75,26 @@ WORK_MODELS: dict[str, Any] = {
 # ---------------------------------------------------------------------- fingerprints
 
 
+# A quiz's exam settings: when it opens and closes, its time limit and exam mode. They say how the
+# quiz is taken, not what a result means, and an admin can change the times for every version at
+# once anyway (`progress.schedules`). So a copy that differs only in these is the same quiz, and
+# moving a learner keeps their attempts, answers awaiting marks and marks with it.
+EXAM_SETTINGS = ("opens_at", "closes_at", "time_limit_minutes", "exam_mode")
+
+
+def _compared(activity: Activity) -> dict[str, Any]:
+    config = activity.config if isinstance(activity.config, dict) else {}
+    if activity.activity_type != "mcq":
+        return config
+    return {k: v for k, v in config.items() if k not in EXAM_SETTINGS}
+
+
 def fingerprint(activity: Activity) -> str:
     """What has to match for an old result to still mean the same thing on the new copy."""
     return json.dumps(
         {
             "type": activity.activity_type,
-            "config": activity.config,
+            "config": _compared(activity),
             "attempts": activity.max_attempts,
             "mastery": activity.mastery_threshold,
         },
@@ -98,12 +112,12 @@ def changed_fields(old: Activity, new: Activity) -> list[str]:
         out.append("attempts")
     if old.mastery_threshold != new.mastery_threshold:
         out.append("pass mark")
-    keys = set(old.config) | set(new.config)
+    before, after = _compared(old), _compared(new)
     out += sorted(
         k
-        for k in keys
-        if json.dumps(old.config.get(k), sort_keys=True, default=str)
-        != json.dumps(new.config.get(k), sort_keys=True, default=str)
+        for k in set(before) | set(after)
+        if json.dumps(before.get(k), sort_keys=True, default=str)
+        != json.dumps(after.get(k), sort_keys=True, default=str)
     )
     return out
 

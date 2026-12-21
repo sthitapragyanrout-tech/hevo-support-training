@@ -440,9 +440,10 @@ class QuizVisibilityView(ConsoleView):
 
 
 def activity_is_scheduled(activity: Activity) -> bool:
-    from apps.activities import quiz
+    """Whether the quiz's results page shows its schedule: it has times, or may be given some."""
+    from apps.progress import schedules
 
-    return quiz.is_scheduled(activity.config)
+    return activity.activity_type == "mcq" and schedules.may_schedule(activity.config)
 
 
 class _Echo:

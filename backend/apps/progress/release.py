@@ -36,12 +36,9 @@ PUBLISHED = "published"
 MASKED_STATE = "submitted"
 
 
-def is_held(activity_type: str, config: Any) -> bool:
-    return activity_type == "mcq" and quiz.is_scheduled(config)
-
-
 def held(activity: Activity) -> bool:
-    return is_held(activity.activity_type, activity.config)
+    """Results held until published: a quiz with times, its own or set on its results page."""
+    return schedules.is_scheduled(activity)
 
 
 def open_runs(activity_id: int):

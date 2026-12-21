@@ -6,10 +6,11 @@ which can't change once published, and learners stay on the version they enrolle
 may set the times on the quiz's results page instead (`QuizSchedule`): they replace the Studio
 times for every learner, in every version of the course, straight away.
 
-Every reader of a quiz's schedule asks `effective_config` / `effective_configs` rather than reading
-`activity.config` itself. Only quizzes that already have a schedule in Studio can be given one
-here, so this never turns an ordinary quiz into an exam (or back), and an ordinary quiz costs no
-lookup.
+Every reader of a quiz's schedule asks `effective_config` / `effective_configs` / `is_scheduled`
+rather than reading `activity.config` itself. A quiz can be given times here when it has times in
+Studio or is in exam mode (`may_schedule`): so an exam-mode quiz published without times can be
+scheduled for every version at once, and the times reach copies in older versions that have none
+of their own. An ordinary quiz (neither) is never made an exam here, and costs no lookup.
 """
 
 from __future__ import annotations
@@ -81,17 +82,29 @@ def overlay(config: Any, found: QuizSchedule) -> dict[str, Any]:
     return {**config, **values(found)}
 
 
+def may_schedule(config: Any) -> bool:
+    """Whether an admin may give this quiz (config) times here: it has times in Studio, or it is in
+    exam mode. Only these are looked up for an admin schedule."""
+    return quiz.is_scheduled(config) or quiz.exam_mode(config)
+
+
 def effective_configs(configs: dict[int, Any]) -> dict[int, Any]:
-    """`{activity id: config}` with each scheduled quiz's admin schedule laid over its own."""
-    found = overrides([a for a, c in configs.items() if quiz.is_scheduled(c)])
+    """`{activity id: quiz config}` with each quiz's admin schedule laid over its own."""
+    found = overrides([a for a, c in configs.items() if may_schedule(c)])
     return {a: overlay(c, found[a]) if a in found else c for a, c in configs.items()}
 
 
 def effective_config(activity: Activity) -> Any:
     """The quiz's config with its schedule as it applies now."""
-    if activity.activity_type != "mcq" or not quiz.is_scheduled(activity.config):
+    if activity.activity_type != "mcq" or not may_schedule(activity.config):
         return activity.config
     return effective_configs({activity.pk: activity.config})[activity.pk]
+
+
+def is_scheduled(activity: Activity) -> bool:
+    """A quiz with times as they apply now: its own (Studio) or an admin's set on its results
+    page, which reach every version's copy."""
+    return activity.activity_type == "mcq" and quiz.is_scheduled(effective_config(activity))
 
 
 def effective(activity: Activity) -> quiz.Schedule:
@@ -108,7 +121,7 @@ def describe(activity: Activity) -> dict[str, Any]:
     from . import visibility
 
     own = quiz.schedule(activity.config)
-    found = overrides([activity.pk]).get(activity.pk) if own.any else None
+    found = overrides([activity.pk]).get(activity.pk) if may_schedule(activity.config) else None
     seen = visibility.describe(activity)
     hidden = seen["mode"] == visibility.Mode.UNTIL_OPEN
     return {
@@ -125,10 +138,10 @@ def describe(activity: Activity) -> dict[str, Any]:
 def _require_scheduled(activity: Activity) -> None:
     from .services import NotCompletable
 
-    if activity.activity_type != "mcq" or not quiz.is_scheduled(activity.config):
+    if activity.activity_type != "mcq" or not may_schedule(activity.config):
         raise NotCompletable(
-            "This quiz has no opening time, closing time or time limit in the course, so it "
-            "can’t be given a schedule here."
+            "Only a quiz in exam mode, or with an opening time, closing time or time limit in "
+            "the course, can be given a schedule here."
         )
 
 
@@ -170,8 +183,17 @@ def save(activity: Activity, body: Any, by) -> dict[str, Any]:
 
 
 def clear(activity: Activity) -> dict[str, Any]:
-    """Go back to the course's own times. Returns the change, for the audit entry."""
+    """Go back to the course's own times. Returns the change, for the audit entry. Refused for a
+    quiz with no times in the course: clearing would turn it back into an ordinary quiz and show
+    held results at once, so its times can be changed but not removed."""
+    from .services import NotCompletable
+
     _require_scheduled(activity)
+    if not quiz.is_scheduled(activity.config):
+        raise NotCompletable(
+            "This quiz has no times in the course, so its times can be changed here but not "
+            "removed."
+        )
     before = describe(activity)
     root = roots([activity.pk])[activity.pk]
     with transaction.atomic():

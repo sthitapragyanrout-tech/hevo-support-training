@@ -81,15 +81,15 @@ describe("Exam schedule", () => {
     mockApi([VIEW, MANAGE], { [`GET ${URL}`]: { body: quiz() } });
     renderAt("/admin/results/quizzes/6");
     const region = await panel();
-    expect(within(region).getByText("Opens").nextElementSibling).toHaveTextContent(
-      /\d/,
-    );
-    expect(within(region).getByText("Closes").nextElementSibling).toHaveTextContent(
-      /\d/,
-    );
-    expect(within(region).getByText("Time limit").nextElementSibling).toHaveTextContent(
-      "60 min each",
-    );
+    expect(
+      within(region).getByText("Opens").nextElementSibling,
+    ).toHaveTextContent(/\d/);
+    expect(
+      within(region).getByText("Closes").nextElementSibling,
+    ).toHaveTextContent(/\d/);
+    expect(
+      within(region).getByText("Time limit").nextElementSibling,
+    ).toHaveTextContent("60 min each");
     expect(region).toHaveTextContent("From the course");
     expect(region).toHaveTextContent("From the course settings.");
     expect(
@@ -223,6 +223,56 @@ describe("Exam schedule", () => {
         expect.objectContaining({ method: "DELETE", path: `${URL}schedule/` }),
       ),
     );
+  });
+
+  it("offers times for an exam-mode quiz that has none, which can't be removed after", async () => {
+    const NONE = { opens_at: null, closes_at: null, time_limit_minutes: null };
+    const untimed = { ...quiz({ ...NONE, course: NONE }) } as Record<
+      string,
+      unknown
+    >;
+    delete untimed.release;
+    const calls = mockApi([VIEW, MANAGE], {
+      [`GET ${URL}`]: { body: untimed },
+      [`PUT ${URL}schedule/`]: { body: {} },
+    });
+    renderAt("/admin/results/quizzes/6");
+    const region = await panel();
+    expect(region).toHaveTextContent("No times");
+    expect(region).toHaveTextContent("is in exam mode but has no opening time");
+    expect(within(region).queryByText("Opens")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Publish/ })).toBeNull();
+    fireEvent.click(within(region).getByRole("button", { name: "Set times…" }));
+    const dialog = screen.getByRole("dialog", {
+      name: "Change the exam schedule",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(dialog).toHaveTextContent(
+      "Set an opening time, a closing time or a time limit.",
+    );
+    expect(dialog).not.toHaveTextContent("course’s times");
+    fireEvent.change(within(dialog).getByLabelText("Time limit (minutes)"), {
+      target: { value: "60" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(calls).toContainEqual(
+        expect.objectContaining({ method: "PUT", path: `${URL}schedule/` }),
+      ),
+    );
+  });
+
+  it("has no way back to course times when the course has none", async () => {
+    const NONE = { opens_at: null, closes_at: null, time_limit_minutes: null };
+    mockApi([VIEW, MANAGE], {
+      [`GET ${URL}`]: { body: quiz({ set_here: true, course: NONE }) },
+    });
+    renderAt("/admin/results/quizzes/6");
+    const region = await panel();
+    expect(region).toHaveTextContent("Set here");
+    expect(
+      within(region).queryByRole("button", { name: "Use the course’s times" }),
+    ).toBeNull();
   });
 
   it("shows the times but no buttons to someone who can’t run exams", async () => {

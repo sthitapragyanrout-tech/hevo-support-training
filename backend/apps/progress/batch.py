@@ -215,7 +215,7 @@ def load(enrollments: list) -> Batch:
     every("completed_parents")
 
     # Each quiz's config (its question bank) once, shared by every row that needs it, rather
-    # than copied into every attempt row. Only quizzes' configs are read (`release.is_held`).
+    # than copied into every attempt row. Only quizzes' configs are read (`schedules.may_schedule`).
     configs = dict(
         Activity.objects.filter(
             content_node__course_version_id__in=versions, activity_type="mcq"

@@ -451,7 +451,7 @@ def learner_detail(user, *, include_integrity: bool = False) -> dict[str, Any]:
                     config,
                     row.state if row else None,
                 )
-            if activity.activity_type == "mcq" and quiz.is_scheduled(activity.config):
+            if schedules.is_scheduled(activity):
                 entry["schedule"] = schedules.effective(activity).payload()
                 entry["run"] = runs.status(row)
             waiting = waiting_reviews.get(activity.id)
@@ -680,6 +680,9 @@ def quiz_detail(activity: Activity) -> dict[str, Any]:
     group = copies(activity)
     newest = group[0]
     held_copies = [c for c in group if release.held(c)]
+    schedulable = held_copies or [
+        c for c in group if c.activity_type == "mcq" and schedules.may_schedule(c.config)
+    ]
     if held_copies:
         runs.finalize_expired()  # so the counts below are up to date
     rows = []
@@ -697,14 +700,10 @@ def quiz_detail(activity: Activity) -> dict[str, Any]:
         "max_attempts": newest.max_attempts,
         "learners": rows,
         "visibility": _visibility(newest),
-        **(
-            {
-                "release": release.readiness(held_copies[0]),
-                "schedule": schedules.describe(held_copies[0]),
-            }
-            if held_copies
-            else {}
-        ),
+        # Times and the Results box for a quiz with times; for an exam-mode quiz without any yet,
+        # only the schedule, so an admin can give it some here (every version at once).
+        **({"release": release.readiness(held_copies[0])} if held_copies else {}),
+        **({"schedule": schedules.describe(schedulable[0])} if schedulable else {}),
     }
 
 
