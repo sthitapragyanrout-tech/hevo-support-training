@@ -52,6 +52,7 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
         "progress.manage_attempts",
         "progress.view_integrity",
         "progress.manage_exams",
+        "progress.mark_complete",
         "audit.view_audit",
         "manual_sim.rate_submissions",
         "manual_sim.manage_reviews",
@@ -73,6 +74,7 @@ KNOWN_ACTIONS: tuple[str, ...] = (
     "progress.manage_attempts",
     "progress.view_integrity",
     "progress.manage_exams",
+    "progress.mark_complete",
     "audit.view_audit",
     "manual_sim.rate_submissions",
     "manual_sim.manage_reviews",
@@ -108,6 +110,11 @@ ACTION_LABELS: dict[str, tuple[str, str]] = {
     "progress.manage_exams": (
         "Manage exams",
         "Let one learner start a scheduled quiz outside its window, or give them more time.",
+    ),
+    "progress.mark_complete": (
+        "Mark lessons complete",
+        "Mark a lesson's videos and readings complete for learners, so the next lesson opens. "
+        "Quizzes and other assessed work are left for them to do.",
     ),
     "audit.view_audit": ("View the audit log", "See who changed what in the console."),
     "manual_sim.rate_submissions": (

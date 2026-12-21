@@ -397,7 +397,8 @@ def uncomplete_activity(user, activity_id: int) -> str | None:
     if row.state == ActivityProgress.State.COMPLETED:
         row.state = ActivityProgress.State.STARTED
         row.completed_at = None
-        row.save(update_fields=["state", "completed_at"])
+        row.marked_by = None
+        row.save(update_fields=["state", "completed_at", "marked_by"])
         lesson = _lesson_of(activity)
         if lesson is not None and activity.is_required:
             LessonCompletion.objects.filter(user=user, node=lesson).delete()

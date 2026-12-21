@@ -165,6 +165,11 @@ urlpatterns = [
         name="enrollment-bulk-mentor",
     ),
     path(
+        "enrollments/bulk/mark-complete/",
+        enrollments.BulkMarkCompleteView.as_view(),
+        name="enrollment-bulk-mark-complete",
+    ),
+    path(
         "enrollments/bulk/move/",
         enrollments.BulkMigrateView.as_view(),
         name="enrollment-bulk-move",

@@ -12,12 +12,14 @@ import { formatWhen } from './format'
 import { GroupDialog } from './GroupDialog'
 import { IconButton } from '../../components/IconButton'
 import { BulkMoveDialog } from './BulkMoveDialog'
+import { MarkCompleteDialog } from './MarkCompleteDialog'
 import { ManagePanel } from './ManagePanel'
 import { MentorDialog } from './MentorDialog'
 import { ModulesDialog } from './ModulesDialog'
 import { PersonSessionsDialog } from './PersonSessionsDialog'
 import { StartDateDialog } from './StartDateDialog'
 import { formatDay } from '../../lib/scheduleDates'
+import { useCan } from '../../lib/capabilities'
 import { MoveDialog } from './MoveDialog'
 import { WithdrawDialog } from './WithdrawDialog'
 import { useDebounced, useQuery } from './useQuery'
@@ -29,7 +31,7 @@ type Open =
   | { kind: 'bulk' }
   | { kind: 'startDates' }
   | {
-      kind: 'bulkMentor' | 'bulkStartDate' | 'bulkModules' | 'bulkMove'
+      kind: 'bulkMentor' | 'bulkStartDate' | 'bulkModules' | 'bulkMove' | 'bulkMarkComplete'
       rows: EnrollmentRow[]
     }
   | { kind: 'manage'; row: EnrollmentRow }
@@ -47,6 +49,7 @@ export function EnrollmentsPage() {
   const [older, setOlder] = useState(false)
   const [pageNo, setPageNo] = useState(1)
   const [open, setOpen] = useState<Open>(null)
+  const canMarkComplete = useCan('progress.mark_complete')
   const [message, setMessage] = useState<string | null>(null)
   const term = useDebounced(search)
 
@@ -329,6 +332,11 @@ export function EnrollmentsPage() {
           onStartDate={() => setOpen({ kind: 'bulkStartDate', rows: selected })}
           onModules={() => setOpen({ kind: 'bulkModules', rows: selected })}
           onMove={() => setOpen({ kind: 'bulkMove', rows: selected })}
+          onMarkComplete={
+            canMarkComplete
+              ? () => setOpen({ kind: 'bulkMarkComplete', rows: selected })
+              : undefined
+          }
           oneCourse={new Set(selected.map((e) => e.course.id)).size === 1}
           onClear={() => pick(new Set())}
         />
@@ -411,6 +419,9 @@ export function EnrollmentsPage() {
       )}
       {open?.kind === 'bulkStartDate' && (
         <StartDateDialog rows={open.rows} onClose={() => setOpen(null)} onDone={bulkDone} />
+      )}
+      {open?.kind === 'bulkMarkComplete' && (
+        <MarkCompleteDialog rows={open.rows} onClose={() => setOpen(null)} onDone={bulkDone} />
       )}
       {open?.kind === 'bulkMove' && (
         <BulkMoveDialog rows={open.rows} onClose={() => setOpen(null)} onDone={bulkDone} />

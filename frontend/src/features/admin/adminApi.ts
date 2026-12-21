@@ -95,6 +95,8 @@ export interface LearnerActivity {
   module?: string
   required: boolean
   state: ActivityStatus
+  /** An admin marked it complete for them (not watched or read). */
+  marked_by?: { name: string; at: string } | null
   scored: boolean
   /** A quiz attempt whose written answers are waiting to be marked. */
   awaiting_review?: boolean
@@ -1134,6 +1136,22 @@ export interface BulkMovePerson {
   counts: Record<string, number> | null
 }
 
+export interface MarkCompleteModule {
+  id: number
+  title: string
+  lessons: { id: number; title: string }[]
+}
+
+export interface MarkCompletePerson {
+  enrollment_id: number
+  name: string
+  version: number
+  /** mark: will be marked · done: already complete · the rest block the whole change */
+  status: 'mark' | 'done' | 'withdrawn' | 'missing' | 'off'
+  to_mark: string[]
+  left: string[]
+}
+
 export interface ProgramBody {
   name: string
   description: string
@@ -1514,6 +1532,20 @@ export const adminApi = {
       skipped: { id: number; name: string; reason: string }[]
       enrollments: EnrollmentRow[]
     }>(admin('enrollments/bulk/move/'), send('POST', { enrollment_ids: ids, targets })),
+  markCompleteLessons: (ids: number[]) =>
+    request<{ course: { id: number; title: string }; modules: MarkCompleteModule[] }>(
+      admin(`enrollments/bulk/mark-complete/?ids=${ids.join(',')}`),
+    ),
+  markCompletePreview: (ids: number[], lessonId: number) =>
+    request<{ lesson: { id: number; title: string }; people: MarkCompletePerson[] }>(
+      admin('enrollments/bulk/mark-complete/'),
+      send('POST', { enrollment_ids: ids, lesson_id: lessonId }),
+    ),
+  markComplete: (ids: number[], lessonId: number) =>
+    request<{ saved: true; marked: number; skipped: number }>(
+      admin('enrollments/bulk/mark-complete/'),
+      send('POST', { enrollment_ids: ids, lesson_id: lessonId, confirm: true }),
+    ),
   programMembers: (id: number) =>
     request<{ results: ProgramMember[] }>(admin(`programs/${id}/members/`)),
   removeProgramMembers: (id: number, userIds: number[], withdraw: boolean) =>

@@ -122,10 +122,14 @@ export function LearnerDetailPage() {
               </p>
             </div>
             <span className={`${styles.status} ${styles[`s_${a.state}`]}`}>
-              {a.awaiting_review ? 'Awaiting review' : statusLabel(a.state, a.type)}
+              {a.awaiting_review
+                ? 'Awaiting review'
+                : a.marked_by
+                  ? 'Marked complete'
+                  : statusLabel(a.state, a.type)}
             </span>
           </div>
-          {(a.scored || a.watch || a.sim || a.rated || a.debug_lab) && (
+          {(a.scored || a.watch || a.marked_by || a.sim || a.rated || a.debug_lab) && (
             <div className={styles.facts}>
               {a.scored && (
                 <span className={styles.score}>
@@ -141,7 +145,13 @@ export function LearnerDetailPage() {
                   ))}
                 </span>
               )}
-              {a.watch && (
+              {a.marked_by && (
+                <span className={styles.score}>
+                  Marked complete by {a.marked_by.name}
+                  <span className={styles.sub}>{formatDateTime(a.marked_by.at)}</span>
+                </span>
+              )}
+              {a.watch && !a.marked_by && (
                 <span className={styles.score}>
                   {a.watch.watched_fraction === null
                     ? a.state === 'completed'

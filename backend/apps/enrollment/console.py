@@ -25,6 +25,7 @@ from apps.console.base import ConsoleError, ConsoleView, optional_int, paginate
 from apps.manual_sim import assignments, eligibility
 from apps.manual_sim.errors import SimError
 from apps.manual_sim.models import MentorAssignment
+from apps.progress import marking
 
 from . import impact, migration, rules, services
 from . import modules as modules_
@@ -34,6 +35,7 @@ from .models import Enrollment, Program
 User = get_user_model()
 
 MANAGE = "enrollment.manage_enrollments"
+MARK_COMPLETE = "progress.mark_complete"
 MAX_PEOPLE = 200
 
 
@@ -653,6 +655,78 @@ class BulkModulesView(_View):
                 "enrollments": enrollment_rows(list(_queryset().filter(pk__in=ids))),
             }
         )
+
+
+class BulkMarkCompleteView(_View):
+    """Mark one lesson complete for several people on one course (`progress.marking`): its required
+    videos and readings, and the lesson, so the next lesson opens. GET `?ids=1,2,3`: the course's
+    modules and lessons. POST `{"enrollment_ids": [...], "lesson_id": first copy id}`: what it
+    would do for each person (nothing changes); with `"confirm": true`, the change, all or
+    nothing, one audit row per person marked with a shared batch id."""
+
+    required_action = MARK_COMPLETE
+
+    def handle_exception(self, exc):
+        if isinstance(exc, marking.MarkingError):
+            return Response({"detail": exc.message}, status=exc.status_code)
+        return super().handle_exception(exc)
+
+    @staticmethod
+    def _course(ids: list[int]) -> Course:
+        found = list(Enrollment.objects.filter(pk__in=ids).values_list("course_id", flat=True))
+        if len(found) != len(ids):
+            raise ConsoleError("Some of those enrollments don’t exist.", 404)
+        if len(set(found)) != 1:
+            raise ConsoleError("Lessons can be marked complete together only for one course.")
+        return Course.objects.get(pk=found[0])
+
+    def get(self, request: Request) -> Response:
+        raw = request.query_params.get("ids", "")
+        try:
+            ids = [int(i) for i in raw.split(",") if i.strip()]
+        except ValueError as exc:
+            raise ConsoleError("Choose at least one enrollment.") from exc
+        course = self._course(_bulk_ids({"enrollment_ids": ids}))
+        return Response(
+            {
+                "course": {"id": course.pk, "title": course.title},
+                "modules": marking.course_lessons(course),
+            }
+        )
+
+    def post(self, request: Request) -> Response:
+        body = _body(request)
+        ids = _bulk_ids(body)
+        course = self._course(ids)
+        lesson_id = body.get("lesson_id")
+        if body.get("confirm") is not True:
+            rows = list(_queryset().select_related("version").filter(pk__in=ids).order_by("pk"))
+            return Response(marking.preview(rows, course, lesson_id))
+        batch = new_batch_id()
+        # The change and its audit rows in one transaction: neither is saved without the other.
+        with transaction.atomic():
+            from . import locks
+
+            locks.courses([course.pk])
+            locks.enrollments(ids)
+            rows = list(_queryset().select_related("version").filter(pk__in=ids).order_by("pk"))
+            changed = marking.mark(rows, course, lesson_id, request.user)
+            for item in changed:
+                row = item["row"]
+                audit.record(
+                    request,
+                    "progress.mark_complete",
+                    target_type="enrollment",
+                    target_id=row.pk,
+                    target_label=_label(row),
+                    changes={
+                        "lesson": item["lesson"],
+                        "marked": item["marked"],
+                        "left_for_them": item["left"],
+                        "batch": batch,
+                    },
+                )
+        return Response({"saved": True, "marked": len(changed), "skipped": len(ids) - len(changed)})
 
 
 class BulkMigrateView(_View):

@@ -7,6 +7,7 @@ export function BulkBar({
   onStartDate,
   onModules,
   onMove,
+  onMarkComplete,
   oneCourse,
   onClear,
 }: {
@@ -15,7 +16,9 @@ export function BulkBar({
   onStartDate: () => void
   onModules: () => void
   onMove: () => void
-  /** Modules can be changed together only for people on one course. */
+  /** Absent when the user may not mark lessons complete. */
+  onMarkComplete?: () => void
+  /** Modules and lessons can be changed together only for people on one course. */
   oneCourse: boolean
   onClear: () => void
 }) {
@@ -40,9 +43,20 @@ export function BulkBar({
       <button type="button" className="btn btn-sm" onClick={onMove}>
         Move to newest
       </button>
+      {onMarkComplete && (
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={onMarkComplete}
+          disabled={!oneCourse}
+          aria-describedby={oneCourse ? undefined : 'bulk-modules-why'}
+        >
+          Mark lesson complete
+        </button>
+      )}
       {!oneCourse && (
         <span id="bulk-modules-why" className={page.muted}>
-          Modules can be changed together only for one course
+          Modules and lessons can be changed together only for one course
         </span>
       )}
       <button type="button" className="btn btn-ghost btn-sm" onClick={onClear}>

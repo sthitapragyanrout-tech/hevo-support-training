@@ -355,7 +355,7 @@ def learner_detail(user, *, include_integrity: bool = False) -> dict[str, Any]:
     runs.finalize_expired(user=user)
     progress_by_activity = {
         p.activity_id: p
-        for p in ActivityProgress.objects.filter(user=user).select_related("activity")
+        for p in ActivityProgress.objects.filter(user=user).select_related("activity", "marked_by")
     }
     version_ids = set(
         ActivityProgress.objects.filter(user=user).values_list(
@@ -429,6 +429,12 @@ def learner_detail(user, *, include_integrity: bool = False) -> dict[str, Any]:
                 "lesson_id": _lesson_id(activity),
                 "required": activity.is_required,
                 "state": row.state if row else "not_started",
+                # An admin marked it complete for them (`progress.marking`), not watched or read.
+                "marked_by": (
+                    {"name": display_name(row.marked_by), "at": row.completed_at}
+                    if row is not None and row.marked_by is not None
+                    else None
+                ),
                 "scored": scored,
                 "awaiting_review": activity.id in waiting_marks,
                 "best_score": max((a["score"] for a in attempts), default=None),

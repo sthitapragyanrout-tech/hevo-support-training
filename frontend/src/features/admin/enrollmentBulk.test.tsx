@@ -269,7 +269,7 @@ describe('bulk modules', () => {
     expect(screen.getByRole('button', { name: 'Modules' })).toBeEnabled()
     await tick('Dee Dunn')
     expect(screen.getByRole('button', { name: 'Modules' })).toBeDisabled()
-    expect(screen.getByText('Modules can be changed together only for one course')).toBeVisible()
+    expect(screen.getByText('Modules and lessons can be changed together only for one course')).toBeVisible()
   })
 
   it('shows how they stand, previews, warns about own settings, and saves', async () => {

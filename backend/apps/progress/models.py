@@ -59,6 +59,15 @@ class ActivityProgress(models.Model):
     # How the last attempt ended, so the learner's screen (and a later visit) can say so:
     # {"how": "submitted" | "time_up" | "ended" | "withdrawn", "at"}. Cleared on the next start.
     run_last_end = models.JSONField(null=True, blank=True)
+    # An admin marked it complete for the learner (`progress.marking`), for example a video that
+    # can't play in the tool. Null: the learner finished it themselves. Cleared if it is reopened.
+    marked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
 
     class Meta:
         constraints = [
@@ -113,6 +122,7 @@ class ActivityAttempt(models.Model):
             ("manage_attempts", "Can reset a learner's quiz attempts"),
             ("view_integrity", "Can see how often a learner left an exam-mode quiz"),
             ("manage_exams", "Can unlock a scheduled quiz for a learner or extend their time"),
+            ("mark_complete", "Can mark a lesson complete for learners"),
         ]
         constraints = [
             models.UniqueConstraint(
@@ -136,6 +146,14 @@ class LessonCompletion(models.Model):
     # rating of work they handed in). It opens the next lesson; it is not counted as complete
     # anywhere until it settles.
     provisional = models.BooleanField(default=False)
+    # An admin marked the lesson complete for the learner (`progress.marking`). Null: they did.
+    marked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
 
     class Meta:
         constraints = [
