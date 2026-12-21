@@ -435,20 +435,25 @@
   min-width: max-content;
 }
 
-/* Mark lesson complete: the lessons, by module, in a box that scrolls. */
+/* Mark lessons complete: tick boxes, by module, in a box that scrolls inside the dialog. */
 .lessonList {
-  height: 280px;
-  padding: var(--sp-1, 4px);
+  max-height: 300px;
+  margin: 0;
+  padding: var(--sp-2, 8px) var(--sp-3, 12px);
   overflow-y: auto;
+  border: 1px solid var(--border, #d7dbe0);
+  border-radius: 8px;
 }
 
-.lessonList optgroup {
+/* One lesson per line: real lesson names are long. */
+.lessonList label {
+  display: flex;
+  padding: 3px 0 3px var(--sp-3, 12px);
+}
+
+.lessonModule {
+  margin: var(--sp-2, 8px) 0 2px;
+  font-size: 0.8rem;
   font-weight: 600;
   color: var(--text-muted);
-}
-
-.lessonList option {
-  padding: 4px 8px;
-  border-radius: 6px;
-  color: var(--text);
 }

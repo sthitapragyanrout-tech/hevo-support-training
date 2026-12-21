@@ -1148,6 +1148,12 @@ export interface MarkCompleteModule {
   lessons: { id: number; title: string }[]
 }
 
+/** What marking one lesson would do, for each ticked person. */
+export interface MarkCompleteLesson {
+  lesson: { id: number; title: string }
+  people: MarkCompletePerson[]
+}
+
 export interface MarkCompletePerson {
   enrollment_id: number
   name: string
@@ -1542,15 +1548,15 @@ export const adminApi = {
     request<{ course: { id: number; title: string }; modules: MarkCompleteModule[] }>(
       admin(`enrollments/bulk/mark-complete/?ids=${ids.join(',')}`),
     ),
-  markCompletePreview: (ids: number[], lessonId: number) =>
-    request<{ lesson: { id: number; title: string }; people: MarkCompletePerson[] }>(
+  markCompletePreview: (ids: number[], lessonIds: number[]) =>
+    request<{ lessons: MarkCompleteLesson[] }>(
       admin('enrollments/bulk/mark-complete/'),
-      send('POST', { enrollment_ids: ids, lesson_id: lessonId }),
+      send('POST', { enrollment_ids: ids, lesson_ids: lessonIds }),
     ),
-  markComplete: (ids: number[], lessonId: number) =>
-    request<{ saved: true; marked: number; skipped: number }>(
+  markComplete: (ids: number[], lessonIds: number[]) =>
+    request<{ saved: true; marked: number; lessons: number; skipped: number }>(
       admin('enrollments/bulk/mark-complete/'),
-      send('POST', { enrollment_ids: ids, lesson_id: lessonId, confirm: true }),
+      send('POST', { enrollment_ids: ids, lesson_ids: lessonIds, confirm: true }),
     ),
   programMembers: (id: number) =>
     request<{ results: ProgramMember[] }>(admin(`programs/${id}/members/`)),

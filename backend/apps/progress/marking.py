@@ -1,5 +1,5 @@
-"""An admin marks a lesson complete for some learners on one course, for example when a video in
-it can't play in the tool (its owner turned off playback on other sites).
+"""An admin marks one or more lessons complete for some learners on one course, for example when a
+video in it can't play in the tool (its owner turned off playback on other sites).
 
 What it marks, for each learner: the lesson's required **videos and readings** (as complete, with
 who marked them), and the lesson itself, so the next lesson opens. Quizzes, mentor-rated
@@ -101,6 +101,22 @@ def _known_lesson(course: Course, lesson_root: Any) -> ContentNode:
     return node
 
 
+# Enough for a week's lessons at once, small enough that one save stays quick.
+MAX_LESSONS = 30
+
+
+def known_lessons(course: Course, raw: Any) -> list[ContentNode]:
+    """The chosen lessons (first-copy ids), each once, in the course's order."""
+    if not isinstance(raw, list) or not raw:
+        raise MarkingError("Choose at least one lesson.")
+    if len(raw) > MAX_LESSONS:
+        raise MarkingError(f"Choose at most {MAX_LESSONS} lessons at a time.")
+    found = {n.pk: n for n in (_known_lesson(course, i) for i in raw)}
+    order = [lesson["id"] for module in course_lessons(course) for lesson in module["lessons"]]
+    position = {pk: i for i, pk in enumerate(order)}
+    return sorted(found.values(), key=lambda n: (position.get(n.pk, len(order)), n.pk))
+
+
 def _required_markable(lesson: ContentNode) -> list[Activity]:
     return [
         a
@@ -149,15 +165,19 @@ def _standing(row: Enrollment, lesson: ContentNode | None) -> dict[str, Any]:
     return out
 
 
-def preview(rows: list[Enrollment], course: Course, lesson_root: Any) -> dict[str, Any]:
-    """What marking this lesson would do for each of these people. Changes nothing."""
-    lesson = _known_lesson(course, lesson_root)
+def _preview_one(rows: list[Enrollment], lesson: ContentNode) -> dict[str, Any]:
     copies = _lesson_in(rows, lesson.pk)
     people = [_standing(r, copies.get(r.version_id)) for r in rows]
     return {
         "lesson": {"id": lesson.pk, "title": copies[max(copies)].title if copies else lesson.title},
         "people": people,
     }
+
+
+def preview(rows: list[Enrollment], course: Course, lesson_roots: Any) -> dict[str, Any]:
+    """What marking these lessons would do for each of these people, lesson by lesson in the
+    course's order. Changes nothing."""
+    return {"lessons": [_preview_one(rows, n) for n in known_lessons(course, lesson_roots)]}
 
 
 BLOCKING = {
@@ -168,21 +188,25 @@ BLOCKING = {
 
 
 @transaction.atomic
-def mark(rows: list[Enrollment], course: Course, lesson_root: Any, by) -> list[dict[str, Any]]:
-    """Mark the lesson complete for every one of these people, all or nothing. Run inside the
-    caller's locks on these enrollments. Returns, per person marked, what changed (for the audit
-    trail); people already complete are left as they are and not returned."""
-    lesson = _known_lesson(course, lesson_root)
-    copies = _lesson_in(rows, lesson.pk)
-    standings = [
-        (r, copies.get(r.version_id), _standing(r, copies.get(r.version_id))) for r in rows
-    ]
-    blocked = [s for _, _, s in standings if s["status"] in BLOCKING]
+def mark(rows: list[Enrollment], course: Course, lesson_roots: Any, by) -> list[dict[str, Any]]:
+    """Mark these lessons complete for every one of these people, all or nothing: if anyone
+    can't be marked on any of the lessons, nothing changes. Lessons go in the course's order.
+    Run inside the caller's locks on these enrollments. Returns, per person and lesson marked,
+    what changed (for the audit trail); lessons already complete are left as they are."""
+    lessons = known_lessons(course, lesson_roots)
+    standings = []
+    for lesson in lessons:
+        copies = _lesson_in(rows, lesson.pk)
+        standings += [
+            (r, copies.get(r.version_id), _standing(r, copies.get(r.version_id))) for r in rows
+        ]
+    blocked = [(n, s) for _, n, s in standings if s["status"] in BLOCKING]
     if blocked:
-        first = blocked[0]
+        node, first = blocked[0]
+        where = f" for “{node.title}”" if node is not None and len(lessons) > 1 else ""
         more = f" (and {len(blocked) - 1} more)" if len(blocked) > 1 else ""
         raise MarkingError(
-            f"Nothing was changed: {first['name']} {BLOCKING[first['status']]}{more}. "
+            f"Nothing was changed: {first['name']} {BLOCKING[first['status']]}{where}{more}. "
             "Untick them and try again.",
             409,
         )
@@ -213,6 +237,7 @@ def mark(rows: list[Enrollment], course: Course, lesson_root: Any, by) -> list[d
         changed.append(
             {
                 "row": row,
+                "lesson_id": node.pk,
                 "lesson": node.title,
                 "marked": standing["to_mark"],
                 "left": standing["left"],

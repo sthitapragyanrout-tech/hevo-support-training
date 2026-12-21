@@ -105,7 +105,7 @@ class TestPreview:
     def test_says_what_would_be_marked_and_what_is_left_and_changes_nothing(self, client, world):
         res = post(client, world["admin"], world["rows"][:2], world["lessons"][1])
         assert res.status_code == 200, res.json()
-        people = res.json()["people"]
+        people = res.json()["lessons"][0]["people"]
         assert [p["status"] for p in people] == ["mark", "mark"]
         assert people[0]["to_mark"] == ["Read B", "Section read"]
         assert people[0]["left"] == ["Quiz B"]
@@ -115,7 +115,7 @@ class TestPreview:
     def test_already_complete_shows_as_done(self, client, world):
         post(client, world["admin"], world["rows"][:1], world["lessons"][0], confirm=True)
         res = post(client, world["admin"], world["rows"][:2], world["lessons"][0])
-        assert [p["status"] for p in res.json()["people"]] == ["done", "mark"]
+        assert [p["status"] for p in res.json()["lessons"][0]["people"]] == ["done", "mark"]
 
     def test_a_lesson_from_another_course_is_refused(self, client, world, make_role_user):
         other = course_with(make_role_user, title="Other")
@@ -131,7 +131,7 @@ class TestMark:
         assert services.lock_of(user, lesson_b) is not None  # in order: B waits for A
         res = post(client, world["admin"], rows, lesson_a, confirm=True)
         assert res.status_code == 200, res.json()
-        assert res.json() == {"saved": True, "marked": 2, "skipped": 0}
+        assert res.json() == {"saved": True, "marked": 2, "lessons": 1, "skipped": 0}
         for row in rows:
             for activity in Activity.objects.filter(content_node=lesson_a):
                 progress = ActivityProgress.objects.get(user=row.user, activity=activity)
@@ -186,7 +186,7 @@ class TestMark:
         rows = world["rows"][:2]
         post(client, world["admin"], rows[:1], world["lessons"][0], confirm=True)
         res = post(client, world["admin"], rows, world["lessons"][0], confirm=True)
-        assert res.json() == {"saved": True, "marked": 1, "skipped": 1}
+        assert res.json() == {"saved": True, "marked": 1, "lessons": 1, "skipped": 1}
         assert AuditLog.objects.filter(action="progress.mark_complete").count() == 2
 
     def test_one_audit_row_per_person_with_a_shared_batch(self, client, world):
@@ -233,7 +233,11 @@ class TestAllOrNothing:
         rows = world["rows"]
         set_own(rows[1], {str(world["mods"][0].pk): "off"})
         preview = post(client, world["admin"], rows, world["lessons"][0])
-        assert [p["status"] for p in preview.json()["people"]] == ["mark", "off", "mark"]
+        assert [p["status"] for p in preview.json()["lessons"][0]["people"]] == [
+            "mark",
+            "off",
+            "mark",
+        ]
         res = post(client, world["admin"], rows, world["lessons"][0], confirm=True)
         assert res.status_code == 409 and "switched off" in res.json()["detail"]
         self.nothing_saved()
@@ -272,3 +276,50 @@ class TestAfterwards:
 
 def test_only_videos_and_readings_are_markable():
     assert marking.MARKABLE == ("video", "reading")
+
+
+def post_many(client, user, rows, lessons, confirm=False):
+    body = {"enrollment_ids": ids(rows), "lesson_ids": [n.pk for n in lessons]}
+    if confirm:
+        body["confirm"] = True
+    return call(client, user, "post", u(URL), body)
+
+
+class TestSeveralLessons:
+    def test_preview_is_per_lesson_in_course_order_whatever_order_they_were_ticked(
+        self, client, world
+    ):
+        a, b, c = world["lessons"]
+        res = post_many(client, world["admin"], world["rows"][:1], [c, a, b, a])
+        assert res.status_code == 200, res.json()
+        assert [x["lesson"]["id"] for x in res.json()["lessons"]] == [a.pk, b.pk, c.pk]
+        assert not LessonCompletion.objects.exists()
+
+    def test_marks_every_lesson_for_everyone_with_one_batch(self, client, world):
+        rows = world["rows"][:2]
+        a, b, c = world["lessons"]
+        res = post_many(client, world["admin"], rows, [b, a], confirm=True)
+        assert res.status_code == 200, res.json()
+        assert res.json() == {"saved": True, "marked": 2, "lessons": 2, "skipped": 0}
+        for row in rows:
+            assert LessonCompletion.objects.filter(user=row.user, node__in=[a, b]).count() == 2
+            assert services.lock_of(row.user, c) is None  # B is provisional: C opens
+        entries = list(AuditLog.objects.filter(action="progress.mark_complete"))
+        assert len(entries) == 4 and len({e.changes["batch"] for e in entries}) == 1
+        assert {e.changes["lesson"] for e in entries} == {"Lesson A", "Lesson B"}
+
+    def test_a_problem_on_any_lesson_saves_nothing_and_names_the_lesson(self, client, world):
+        rows = world["rows"]
+        set_own(rows[1], {str(world["mods"][1].pk): "off"})
+        a, b, _ = world["lessons"]
+        res = post_many(client, world["admin"], rows, [a, b], confirm=True)
+        assert res.status_code == 409
+        assert "switched off" in res.json()["detail"] and "Lesson B" in res.json()["detail"]
+        assert not LessonCompletion.objects.exists()
+        assert not ActivityProgress.objects.exists()
+        assert not AuditLog.objects.filter(action="progress.mark_complete").exists()
+
+    def test_none_or_too_many_lessons_are_refused(self, client, world):
+        assert post_many(client, world["admin"], world["rows"][:1], []).status_code == 400
+        too_many = {"enrollment_ids": ids(world["rows"][:1]), "lesson_ids": [1] * 31}
+        assert call(client, world["admin"], "post", u(URL), too_many).status_code == 400

@@ -665,11 +665,12 @@ class BulkModulesView(_View):
 
 
 class BulkMarkCompleteView(_View):
-    """Mark one lesson complete for several people on one course (`progress.marking`): its required
-    videos and readings, and the lesson, so the next lesson opens. GET `?ids=1,2,3`: the course's
-    modules and lessons. POST `{"enrollment_ids": [...], "lesson_id": first copy id}`: what it
-    would do for each person (nothing changes); with `"confirm": true`, the change, all or
-    nothing, one audit row per person marked with a shared batch id."""
+    """Mark one or more lessons complete for several people on one course: each lesson's required
+    videos and readings, and the lesson, so the next one opens. GET `?ids=1,2,3`: the course's
+    modules and lessons. POST `{"enrollment_ids": [...], "lesson_ids": [first copy ids]}` (or
+    one `"lesson_id"`): what it would do, lesson by lesson, for each person (nothing changes);
+    with `"confirm": true`, the change, all or nothing, one audit row per person and lesson
+    marked, sharing a batch id."""
 
     required_action = MARK_COMPLETE
 
@@ -705,10 +706,12 @@ class BulkMarkCompleteView(_View):
         body = _body(request)
         ids = _bulk_ids(body)
         course = self._course(ids)
-        lesson_id = body.get("lesson_id")
+        lesson_ids = body.get("lesson_ids")
+        if lesson_ids is None and "lesson_id" in body:
+            lesson_ids = [body["lesson_id"]]
         if body.get("confirm") is not True:
             rows = list(_queryset().select_related("version").filter(pk__in=ids).order_by("pk"))
-            return Response(marking.preview(rows, course, lesson_id))
+            return Response(marking.preview(rows, course, lesson_ids))
         batch = new_batch_id()
         # The change and its audit rows in one transaction: neither is saved without the other.
         with transaction.atomic():
@@ -717,7 +720,7 @@ class BulkMarkCompleteView(_View):
             locks.courses([course.pk])
             locks.enrollments(ids)
             rows = list(_queryset().select_related("version").filter(pk__in=ids).order_by("pk"))
-            changed = marking.mark(rows, course, lesson_id, request.user)
+            changed = marking.mark(rows, course, lesson_ids, request.user)
             for item in changed:
                 row = item["row"]
                 audit.record(
@@ -733,7 +736,15 @@ class BulkMarkCompleteView(_View):
                         "batch": batch,
                     },
                 )
-        return Response({"saved": True, "marked": len(changed), "skipped": len(ids) - len(changed)})
+        people = {item["row"].pk for item in changed}
+        return Response(
+            {
+                "saved": True,
+                "marked": len(people),
+                "lessons": len({item["lesson_id"] for item in changed}),
+                "skipped": len(ids) - len(people),
+            }
+        )
 
 
 class BulkMigrateView(_View):

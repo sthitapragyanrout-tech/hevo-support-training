@@ -51,7 +51,7 @@ export function BulkBar({
           disabled={!oneCourse}
           aria-describedby={oneCourse ? undefined : 'bulk-modules-why'}
         >
-          Mark lesson complete
+          Mark lessons complete
         </button>
       )}
       {!oneCourse && (
