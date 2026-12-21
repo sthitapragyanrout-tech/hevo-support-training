@@ -434,3 +434,21 @@
   flex-wrap: nowrap;
   min-width: max-content;
 }
+
+/* Mark lesson complete: the lessons, by module, in a box that scrolls. */
+.lessonList {
+  height: 280px;
+  padding: var(--sp-1, 4px);
+  overflow-y: auto;
+}
+
+.lessonList optgroup {
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.lessonList option {
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--text);
+}

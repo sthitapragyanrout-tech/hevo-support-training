@@ -70,6 +70,11 @@ async function openFor(names: string[]) {
   for (const n of names) await tick(n)
   fireEvent.click(screen.getByRole('button', { name: 'Mark lesson complete' }))
   const dialog = await screen.findByRole('dialog')
+  // A list that scrolls inside the dialog, not a dropdown that covers the screen.
+  expect(await within(dialog).findByRole('listbox', { name: 'Lesson' })).toHaveAttribute(
+    'size',
+    '10',
+  )
   fireEvent.change(await within(dialog).findByLabelText('Lesson'), { target: { value: '22' } })
   return dialog
 }

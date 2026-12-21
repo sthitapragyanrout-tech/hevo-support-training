@@ -123,12 +123,16 @@ export function MarkCompleteDialog({ rows, onClose, onDone }: Props) {
           </p>
           <label className={styles.field}>
             <span>Lesson</span>
+            {/* A list that scrolls inside the dialog: a long course made the dropdown cover the
+                whole screen. */}
             <select
-              className="input"
-              value={lessonId ?? ''}
+              className={`input ${page.lessonList}`}
+              size={10}
+              value={lessonId === null ? '' : String(lessonId)}
               onChange={(e) => void choose(e.target.value ? Number(e.target.value) : null)}
             >
-              <option value="">Choose a lesson</option>
+              {/* Nothing chosen yet: without this, the first lesson would show as picked. */}
+              <option value="" hidden />
               {modules.map((m) => (
                 <optgroup key={m.id} label={m.title}>
                   {m.lessons.map((l) => (
