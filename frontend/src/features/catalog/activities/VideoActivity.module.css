@@ -45,58 +45,6 @@
   outline-offset: -2px;
 }
 
-.bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-}
-
-.sizes {
-  display: flex;
-  gap: var(--sp-1, 4px);
-  margin-left: auto;
-}
-
-/* Theatre mode: the same player, filling the window over a dimmed page (Esc closes it). */
-.theatre {
-  position: fixed;
-  inset: 0;
-  z-index: 1000;
-  max-width: none;
-  justify-content: center;
-  align-items: center;
-  padding: var(--sp-5, 24px);
-  background: rgba(6, 11, 13, 0.94);
-}
-
-.theatre .frame,
-.theatre .bar {
-  width: min(100%, calc((100vh - 112px) * 16 / 9));
-}
-
-.theatre .frame {
-  border-color: transparent;
-}
-
-.theatre .status {
-  color: #c9d4d8;
-}
-
-.theatre .sizes :global(.btn) {
-  color: #fff;
-}
-
-/* Full screen: the player box fills the screen. */
-.frame:fullscreen {
-  width: 100vw;
-  height: 100vh;
-  aspect-ratio: auto;
-  border: 0;
-  border-radius: 0;
-}
-
 .status {
   margin: 0;
   min-height: 1.4em;
