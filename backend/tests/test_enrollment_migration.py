@@ -248,7 +248,7 @@ class TestApplying:
         assert ActivityProgress.objects.get(activity=world["quiz"]).state == "exhausted"
         v2, acts = next_version(world, add=False)
         Activity.objects.filter(pk=acts["Quiz"].pk).update(max_attempts=4)
-        migration.apply(world["enrollment"], to_version_id=v2.pk, carry={acts["Quiz"].pk})
+        migration.apply(world["enrollment"], to_version_id=v2.pk)
         assert ActivityProgress.objects.get(activity=acts["Quiz"]).state == "started"
 
     def test_moving_again_is_refused_as_up_to_date(self, world):

@@ -177,6 +177,73 @@ class TestMovingVersions:
         assert migration.changed_fields(old, copy) == ["pass_threshold"]
 
 
+class TestMovingToADifferentAttemptLimit:
+    """The DBMS assessment case: taken on a version that allowed two tries, moved to one that
+    allows one. The work must move, or the learner is offered a quiz they already took."""
+
+    WRONG = [[1], [1]]
+
+    def limits(self, world, before, after, cfg=None):
+        Activity.objects.filter(pk=world["quiz"].pk).update(max_attempts=before)
+        world["quiz"].refresh_from_db()
+        version, copy = new_version(world, cfg)
+        Activity.objects.filter(pk=copy.pk).update(max_attempts=after)
+        copy.refresh_from_db()
+        return version, copy
+
+    def state(self, world, quiz):
+        return ActivityProgress.objects.get(user=world["learner"], activity=quiz).state
+
+    @pytest.mark.parametrize(
+        ("answers", "expected"), [(CHOICES, "completed"), (WRONG, "exhausted")]
+    )
+    def test_fewer_tries_keep_the_attempt_and_offer_no_other(self, world, answers, expected):
+        version, copy = self.limits(world, 2, 1)
+        start(world["learner"], world["quiz"])
+        assert submit(world["learner"], world["quiz"], answers).status_code == 201
+        move(world["learner"], version, world["admin"])
+        assert ActivityAttempt.objects.get(user=world["learner"]).activity_id == copy.pk
+        assert self.state(world, copy) == expected
+        assert submit(world["learner"], copy, CHOICES).status_code == 409
+
+    def test_more_tries_keep_the_attempt_and_allow_another(self, world):
+        version, copy = self.limits(world, 1, 2)
+        start(world["learner"], world["quiz"])
+        submit(world["learner"], world["quiz"], self.WRONG)
+        move(world["learner"], version, world["admin"])
+        assert self.state(world, copy) == "started"
+        start(world["learner"], copy)
+        assert submit(world["learner"], copy, CHOICES).status_code == 201
+        numbers = ActivityAttempt.objects.filter(activity=copy).values_list("number", flat=True)
+        assert sorted(numbers) == [1, 2]
+
+    def test_someone_in_the_middle_of_their_last_exam_try_can_finish_it(self, world):
+        now = timezone.now()
+        timed = exam(opens=now - HOUR, closes=now + HOUR, limit=30)
+        world["quiz"].config = timed
+        world["quiz"].save(update_fields=["config"])
+        version, copy = self.limits(world, 2, 1, timed)
+        start(world["learner"], world["quiz"])
+        submit(world["learner"], world["quiz"], self.WRONG)
+        assert start(world["learner"], world["quiz"]).status_code == 200  # the second try
+        move(world["learner"], version, world["admin"])
+        assert self.state(world, copy) == "started"  # not "finished" under them
+        assert submit(world["learner"], copy, self.WRONG).status_code == 201
+        assert self.state(world, copy) == "exhausted"
+        assert ActivityAttempt.objects.filter(activity=copy).count() == 2
+
+    def test_the_preview_does_not_call_the_limit_a_change(self, world):
+        _version, copy = self.limits(world, 2, 1)
+        assert migration.fingerprint(world["quiz"]) == migration.fingerprint(copy)
+        assert migration.changed_fields(world["quiz"], copy) == []
+
+    def test_a_practice_ticket_still_counts_its_limit(self, world):
+        a = Activity(activity_type="bot_sim", config={}, max_attempts=2)
+        b = Activity(activity_type="bot_sim", config={}, max_attempts=1)
+        assert migration.fingerprint(a) != migration.fingerprint(b)
+        assert migration.changed_fields(a, b) == ["attempts"]
+
+
 def test_the_learner_course_tree_sends_no_questions_once_times_are_set(world):
     """The learner's copy of the quiz, as the course sends it, goes by the times as they apply."""
     from apps.catalog.serializers import ActivitySummarySerializer

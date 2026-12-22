@@ -6,9 +6,10 @@ activity remembers what it was cloned from (`origin`), so a renamed lesson is st
 lesson.
 
 * **Preserved**: the same activity with the same *fingerprint* (type, configuration, attempt
-  limit, pass mark). The learner's results on it (progress, attempts, watch credit, practice
-  tickets, the mentor-rated case with every submission and rating) are **re-pointed** to the
-  new version's activity. They are not copied, so reports never count them twice.
+  limit, pass mark; for a quiz, its attempt limit and exam settings don't count). The learner's
+  results on it (progress, attempts, watch credit, practice tickets, the mentor-rated case with
+  every submission and rating) are **re-pointed** to the new version's activity. They are not
+  copied, so reports never count them twice.
 * **Changed**: the same activity but a different fingerprint (the quiz questions changed, the
   rubric changed). Old results are not comparable, so by default they **stay on the old
   version** as history and the learner does it afresh. A trainer can choose to carry specific
@@ -48,6 +49,7 @@ from apps.bot_sim.models import SimSession
 from apps.catalog.models import Activity, ContentNode, CourseVersion
 from apps.manual_sim.models import QuizReview, SimCase
 from apps.notifications import events
+from apps.progress import schedules
 from apps.progress import services as progress
 from apps.progress.models import (
     ActivityAttempt,
@@ -82,6 +84,13 @@ WORK_MODELS: dict[str, Any] = {
 EXAM_SETTINGS = ("opens_at", "closes_at", "time_limit_minutes", "exam_mode")
 
 
+def _limit_matters(activity: Activity) -> bool:
+    """Is the attempt limit part of what a result means? Not for a quiz: it says how many tries
+    there are, not what one is worth. The tries move with the learner and are counted against the
+    new limit (`_settle_attempts`); leaving them behind would offer a quiz already taken."""
+    return activity.activity_type != "mcq"
+
+
 def _compared(activity: Activity) -> dict[str, Any]:
     config = activity.config if isinstance(activity.config, dict) else {}
     if activity.activity_type != "mcq":
@@ -95,7 +104,7 @@ def fingerprint(activity: Activity) -> str:
         {
             "type": activity.activity_type,
             "config": _compared(activity),
-            "attempts": activity.max_attempts,
+            "attempts": activity.max_attempts if _limit_matters(activity) else None,
             "mastery": activity.mastery_threshold,
         },
         sort_keys=True,
@@ -108,7 +117,7 @@ def changed_fields(old: Activity, new: Activity) -> list[str]:
     out: list[str] = []
     if old.activity_type != new.activity_type:
         out.append("type")
-    if old.max_attempts != new.max_attempts:
+    if old.max_attempts != new.max_attempts and _limit_matters(new):
         out.append("attempts")
     if old.mastery_threshold != new.mastery_threshold:
         out.append("pass mark")
@@ -466,6 +475,8 @@ def _settle_attempts(user, activity: Activity) -> None:
         user=user, activity=activity, state=QuizReview.State.SUBMITTED
     ).exists():
         return  # waiting for marks: whether the tries are used up is decided when it is marked
+    if row.run_started_at is not None and schedules.is_scheduled(activity):
+        return  # in the middle of an exam, which they may finish: decided when it is submitted
     taken = ActivityAttempt.objects.filter(user=user, activity=activity).count()
     used_up = bool(activity.max_attempts) and taken >= activity.max_attempts
     wanted = ActivityProgress.State.EXHAUSTED if used_up else ActivityProgress.State.STARTED

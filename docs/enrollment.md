@@ -112,8 +112,8 @@ path (`catalog.0004`); on the dev database every node in every cloned version ma
 
 | Category | What happens |
 |---|---|
-| **Preserved**: same activity, same *fingerprint* (type, configuration, attempt limit, pass mark) | Results are **re-pointed** to the new activity: progress, attempts, watch credit, practice tickets, the mentor-rated case with all its submissions and ratings. Moved, not copied, so reports never count them twice. |
-| **Changed**: same activity, different fingerprint | Old results are not comparable, so by default they **stay on the old version** and the learner does it afresh. The preview names what changed and offers **Carry their results over anyway** per activity (for a typo fix). If carried onto a different attempt limit, the state is made honest (out of tries = "not passed"; tries gained = "in progress"). |
+| **Preserved**: same activity, same *fingerprint* (type, configuration, attempt limit, pass mark; a quiz's attempt limit and exam settings don't count) | Results are **re-pointed** to the new activity: progress, attempts, watch credit, practice tickets, the mentor-rated case with all its submissions and ratings. Moved, not copied, so reports never count them twice. |
+| **Changed**: same activity, different fingerprint | Old results are not comparable, so by default they **stay on the old version** and the learner does it afresh. The preview names what changed and offers **Carry their results over anyway** per activity (for a typo fix). Whenever results land on a different attempt limit, the state is made honest (out of tries = "not passed"; tries gained = "in progress"). |
 | **Added** | Starts empty. |
 | **Removed** | Stays on the old version as history; not counted on the new one. |
 | **Lessons** | A completed lesson's tick moves when the lesson exists in both **and** nothing required is left to do there. A lesson that gained required work is no longer complete (its tick stays on the old version). One awaiting a mentor's rating stays "handed in, awaiting rating". |

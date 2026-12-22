@@ -72,6 +72,6 @@ def test_a_changed_attempt_limit_does_not_declare_a_waiting_quiz_exhausted(world
         max_attempts=1,
     )
     draft.publish(world["admin"])
-    migration.apply(world["enrollment"], to_version_id=draft.pk, carry={new_quiz(draft).pk})
+    migration.apply(world["enrollment"], to_version_id=draft.pk)
     row = ActivityProgress.objects.get(user=world["learner"], activity=new_quiz(draft))
     assert row.state == ActivityProgress.State.STARTED
