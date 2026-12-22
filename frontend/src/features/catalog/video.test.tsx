@@ -316,6 +316,30 @@ describe('Video activity — reporting what was watched', () => {
     expect(sent.length).toBe(count) // no hammering a door that is shut
   })
 
+  it('closes the player once the course has moved on, so nobody watches for nothing', async () => {
+    const page = (moved: boolean) => (
+      <MemoryRouter>
+        <Routes>
+          <Route
+            element={
+              <Outlet
+                context={{ preview: false, moved, progress: { ...INERT_PROGRESS, available: true } }}
+              />
+            }
+          >
+            <Route index element={<VideoActivity activity={UPLOAD} />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    )
+    const { rerender } = render(page(false))
+    await startPlaying()
+    expect(document.querySelector('video')).not.toBeNull()
+    rerender(page(true))
+    expect(document.querySelector('video')).toBeNull()
+    expect(screen.getByRole('button', { name: /Watch/ })).toBeDisabled()
+  })
+
   it('sends what was watched when the learner leaves', async () => {
     const { sent } = setup()
     await startPlaying()

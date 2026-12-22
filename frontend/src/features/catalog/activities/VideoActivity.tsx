@@ -28,7 +28,7 @@ const asNumber = (v: unknown, fallback: number) => (typeof v === 'number' && v >
  * own player and are tracked as closely as it allows. Either way, the server —
  * not the page — decides when the video counts as watched. */
 export function VideoActivity({ activity }: RendererProps) {
-  const { progress, preview } = useCourse()
+  const { progress, preview, moved = false } = useCourse()
   const config = activity.config
   const source = config.source
   const mediaUrl = typeof config.media_url === 'string' ? config.media_url : null
@@ -48,7 +48,9 @@ export function VideoActivity({ activity }: RendererProps) {
   const resumeAt = !done && watched && watched.position > 5 ? watched.position : 0
   const canRecord = progress.available && !preview
 
-  const [open, setOpen] = useState(false)
+  const [wanted, setOpen] = useState(false)
+  // Closed once the course has moved on: what is watched here would no longer count.
+  const open = wanted && !moved
   const [adapter, setAdapter] = useState<PlayerAdapter | null>(null)
   const [broken, setBroken] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -201,6 +203,7 @@ export function VideoActivity({ activity }: RendererProps) {
       type="button"
       className={`btn btn-sm ${done || selfReported ? (done ? 'btn-ghost' : '') : 'btn-primary'}`}
       aria-expanded={open}
+      disabled={moved}
       onClick={() => (open ? setOpen(false) : begin())}
     >
       {open ? (

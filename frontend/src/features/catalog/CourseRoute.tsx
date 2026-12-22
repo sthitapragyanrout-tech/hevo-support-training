@@ -1,12 +1,14 @@
 import { useMemo, type ReactNode } from 'react'
-import { Link, Outlet, useParams } from 'react-router-dom'
+import { Link, Navigate, Outlet, useParams } from 'react-router-dom'
 
 import { PageState } from '../../components/PageState'
 import styles from './CourseRoute.module.css'
 import { catalogApi, type CourseTree } from '../../lib/api'
 import type { CourseContext } from './courseContext'
+import { CourseMovedNotice } from './CourseMovedNotice'
 import { flattenLessons, getModules } from './treeUtils'
 import { useAsync } from './useAsync'
+import { movedPath, useCourseMoved } from './useCourseMoved'
 import { useProgress } from './useProgress'
 
 interface BaseProps {
@@ -30,6 +32,9 @@ export function CourseRouteBase({ load, basePathFor, preview, banner, backTo }: 
   // address's course id, in step with the tree rather than after it: one round trip less.
   const progress = useProgress(/^\d+$/.test(courseId) ? Number(courseId) : null, !preview)
 
+  // Moved to a newer version since this page was opened (or bookmarked)?
+  const { moved, checking } = useCourseMoved(courseId, !preview)
+
   // The course's shape depends only on the loaded tree; progress changes must
   // never rebuild it (lesson identity is what pages key their effects on).
   const structure = useMemo(() => {
@@ -45,12 +50,17 @@ export function CourseRouteBase({ load, basePathFor, preview, banner, backTo }: 
       basePath: basePathFor(courseId, data),
       preview,
       ...structure,
-      progress,
+      // The notice says what to do; a refusal's own "try again" would only contradict it.
+      progress: moved ? { ...progress, error: null } : progress,
+      moved: moved !== null,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, structure, progress, courseId, preview])
+  }, [data, structure, progress, courseId, preview, moved])
 
   if (loading) return <PageState kind="loading" />
+  // An old address: nothing on screen to lose, so go straight to the course as it is now.
+  if (errorStatus === 404 && moved) return <Navigate to={movedPath(moved)} replace />
+  if (errorStatus === 404 && checking) return <PageState kind="loading" />
   if (errorStatus === 404 || (data && !data.root)) {
     return (
       <PageState kind="empty" title="Course not found">
@@ -69,6 +79,7 @@ export function CourseRouteBase({ load, basePathFor, preview, banner, backTo }: 
   return (
     <>
       {banner}
+      {moved && <CourseMovedNotice key={movedPath(moved)} to={movedPath(moved)} />}
       {preview && data?.learning_order === 'sequential' && (
         <p className={styles.orderNote} role="note">
           This course is set to <strong>go in order</strong>. Learners will see later lessons locked

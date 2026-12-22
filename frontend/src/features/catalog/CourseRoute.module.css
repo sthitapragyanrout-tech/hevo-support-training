@@ -11,3 +11,19 @@
   font-weight: 600;
   color: var(--text);
 }
+
+.moved {
+  position: sticky;
+  top: var(--header-h);
+  z-index: 11; /* above the lesson list's own bar on a phone */
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-4);
+  padding: var(--sp-2) var(--sp-6);
+  font-size: var(--fs-13);
+  color: var(--text);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}

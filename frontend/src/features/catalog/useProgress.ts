@@ -172,7 +172,13 @@ export function useProgress(versionId: number | null, enabled = true): Progress 
   const [raw, setState] = useState<Snapshot>(EMPTY)
   // A snapshot belongs to one course; moving to another starts clean.
   const state = raw.versionId === versionId ? raw : EMPTY
-  const [error, setError] = useState<string | null>(null)
+  // So does an error: the course left behind may still be failing after the page has moved on.
+  const [problem, setProblem] = useState<{ versionId: number | null; message: string } | null>(null)
+  const error = problem?.versionId === versionId ? problem.message : null
+  const setError = useCallback(
+    (message: string | null) => setProblem(message === null ? null : { versionId, message }),
+    [versionId],
+  )
   const live = enabled && versionId != null
 
   const refresh = useCallback(async () => {
@@ -217,7 +223,7 @@ export function useProgress(versionId: number | null, enabled = true): Progress 
   useEffect(() => {
     if (!live) return
     refresh().catch(() => setError('We couldn’t load your progress. Refresh to try again.'))
-  }, [live, refresh])
+  }, [live, refresh, setError])
 
   return useMemo<Progress>(() => {
     if (!live) return INERT_PROGRESS
@@ -369,7 +375,7 @@ export function useProgress(versionId: number | null, enabled = true): Progress 
           { reconcile: true },
         ),
     }
-  }, [live, state, error, refresh])
+  }, [live, state, error, refresh, setError])
 }
 
 /** Has the learner done anything in this course yet? Progress UI (bars,

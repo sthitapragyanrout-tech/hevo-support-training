@@ -5,7 +5,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
-from . import services, summary, watching
+from . import moved, services, summary, watching
 
 
 class ProgressView(APIView):
@@ -36,6 +36,17 @@ class SummaryView(ProgressView):
 class CourseProgressView(ProgressView):
     def get(self, request: Request, version_id: int) -> Response:
         return Response(services.course_progress(request.user, version_id))
+
+
+class CourseMovedView(ProgressView):
+    """GET /api/v1/progress/courses/<old version>/moved/?lesson=<id> — after a course page is
+    refused: was this person moved to another version, and which lesson there is this one?"""
+
+    def get(self, request: Request, version_id: int) -> Response:
+        raw = request.query_params.get("lesson", "")
+        # Longer than any id we hold: not one of ours (and too big for the database to compare).
+        lesson_id = int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 18 else None
+        return Response({"moved_to": moved.where(request.user, version_id, lesson_id)})
 
 
 class ActivityStartView(ProgressView):

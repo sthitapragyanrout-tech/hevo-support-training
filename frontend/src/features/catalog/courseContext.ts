@@ -16,6 +16,9 @@ export interface CourseContext {
   modules: Module[]
   lessons: Lesson[]
   progress: Progress
+  /** This person was moved to a newer version while the page was open: nothing here is recorded
+   * any more (CourseRoute says so and links to it). */
+  moved?: boolean
 }
 
 export function useCourse(): CourseContext {

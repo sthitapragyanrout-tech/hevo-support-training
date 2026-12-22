@@ -64,6 +64,17 @@ export function onSignedOut(listener: () => void): () => void {
   }
 }
 
+const notFoundListeners = new Set<() => void>()
+
+/** Run `listener` whenever the server answers "not found": what this page shows may no longer be
+ * this person's (see `useCourseMoved`). Returns a function that stops listening. */
+export function onNotFound(listener: () => void): () => void {
+  notFoundListeners.add(listener)
+  return () => {
+    notFoundListeners.delete(listener)
+  }
+}
+
 export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase()
   const headers = new Headers(options.headers)
@@ -94,6 +105,7 @@ export async function request<T>(path: string, options: RequestInit = {}): Promi
     if (response.status === 403 && (body as { signed_out?: unknown } | null)?.signed_out === true) {
       signedOutListeners.forEach((listener) => listener())
     }
+    if (response.status === 404) notFoundListeners.forEach((listener) => listener())
     const fallback = response.statusText || `The request failed (${response.status}).`
     throw new ApiError(response.status, describeError(body, fallback), body)
   }
@@ -688,10 +700,21 @@ export interface AttemptSession {
   page?: string
 }
 
+export interface MovedTo {
+  version_id: number
+  /** The same lesson there; null when it has none this person can open. */
+  lesson_id: number | null
+}
+
 export const progressApi = {
   summary: () => request<{ courses: ProgressCourse[] }>(progress('summary/')),
   course: (versionId: number | string) =>
     request<CourseProgressPayload>(progress(`courses/${versionId}/`)),
+  /** After a course page is refused: the version this person was moved to, if they were. */
+  movedTo: (versionId: number | string, lessonId: string | null) =>
+    request<{ moved_to: MovedTo | null }>(
+      progress(`courses/${versionId}/moved/${lessonId ? `?lesson=${lessonId}` : ''}`),
+    ),
   /** `attempt`: a quiz attempt is beginning (the server notes its settings until submit). A
    * scheduled quiz answers with its run (the questions and deadline). */
   startActivity: (id: number, opts: { attempt?: boolean } = {}) =>

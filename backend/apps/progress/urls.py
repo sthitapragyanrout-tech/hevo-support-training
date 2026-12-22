@@ -7,6 +7,7 @@ app_name = "progress_api"
 urlpatterns = [
     path("summary/", views.SummaryView.as_view(), name="summary"),
     path("courses/<int:version_id>/", views.CourseProgressView.as_view(), name="course"),
+    path("courses/<int:version_id>/moved/", views.CourseMovedView.as_view(), name="course-moved"),
     path("activities/<int:pk>/start/", views.ActivityStartView.as_view(), name="activity-start"),
     path("activities/<int:pk>/run/", views.ActivityRunView.as_view(), name="activity-run"),
     path(
