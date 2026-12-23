@@ -112,11 +112,14 @@ path (`catalog.0004`); on the dev database every node in every cloned version ma
 
 | Category | What happens |
 |---|---|
-| **Preserved**: same activity, same *fingerprint* (type, configuration, attempt limit, pass mark; a quiz's attempt limit and exam settings don't count) | Results are **re-pointed** to the new activity: progress, attempts, watch credit, practice tickets, the mentor-rated case with all its submissions and ratings. Moved, not copied, so reports never count them twice. |
+| **Preserved**: same activity, same *fingerprint* (type, configuration, attempt limit, pass mark; a quiz's attempt limit and exam settings, a video's credited speed and a reading's estimated minutes don't count) | Results are **re-pointed** to the new activity: progress, attempts, watch credit, practice tickets, the mentor-rated case with all its submissions and ratings. Moved, not copied, so reports never count them twice. |
 | **Changed**: same activity, different fingerprint | Old results are not comparable, so by default they **stay on the old version** and the learner does it afresh. The preview names what changed and offers **Carry their results over anyway** per activity (for a typo fix). Whenever results land on a different attempt limit, the state is made honest (out of tries = "not passed"; tries gained = "in progress"). |
 | **Added** | Starts empty. |
 | **Removed** | Stays on the old version as history; not counted on the new one. |
-| **Lessons** | A completed lesson's tick moves when the lesson exists in both **and** nothing required is left to do there. A lesson that gained required work is no longer complete (its tick stays on the old version). One awaiting a mentor's rating stays "handed in, awaiting rating". |
+| **Lessons** | A completed lesson's tick moves when the lesson exists in both, unless the move leaves **more** to do there: a lesson that gained required work, or whose changed activity left its results behind, is no longer complete (its tick stays on the old version). What was already unfinished when it was ticked (an admin marked it complete, or a quiz was failed with tries left) doesn't take the tick away; it moves as provisional. One awaiting a mentor's rating stays "handed in, awaiting rating". |
+
+A move is refused while an attempt at a scheduled quiz is open (or a practice ticket). The bulk move
+lists, under each person, what they would have to do again.
 
 `required` and `points` are not part of the fingerprint: they don't change what an old result
 *means*, and "required" is judged live. (The first plan listed them; this is a deliberate narrowing.)

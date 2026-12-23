@@ -6,7 +6,7 @@ activity remembers what it was cloned from (`origin`), so a renamed lesson is st
 lesson.
 
 * **Preserved**: the same activity with the same *fingerprint* (type, configuration, attempt
-  limit, pass mark; for a quiz, its attempt limit and exam settings don't count). The learner's
+  limit, pass mark; `NOT_COMPARED` lists the settings that don't count). The learner's
   results on it (progress, attempts, watch credit, practice tickets, the mentor-rated case with
   every submission and rating) are **re-pointed** to the new version's activity. They are not
   copied, so reports never count them twice.
@@ -17,10 +17,12 @@ lesson.
 * **Added**: new on the new version; starts empty.
 * **Removed**: not on the new version. Whatever the learner did there stays attached to the old
   version, still visible in their history; it simply isn't counted toward the new one.
-* **Lessons** marked complete are carried when the lesson exists in both, but only if, with the
-  results as they stand on the new version, nothing required is left to do: a lesson that now has
-  a required activity still to do is no longer complete there (its tick stays on the old version
-  as history, so nobody keeps a stale one), while one awaiting a mentor's rating stays awaiting.
+* **Lessons** marked complete are carried when the lesson exists in both, unless the move leaves
+  something *more* to do there (a new required activity, or a changed one whose results stay
+  behind): then the lesson is no longer complete (its tick stays on the old version as history,
+  so nobody keeps a stale one). What was already unfinished when it was ticked (an admin marked
+  the lesson complete, or a quiz failed with tries left) is no reason to take the tick away: it
+  stays, `provisional`, as it was. One awaiting a mentor's rating stays awaiting.
 
 * **Modules** a trainer switched off for this learner stay off on the new version (followed
   through lineage, so a renamed module is still the same module). A module with no ancestor is
@@ -31,8 +33,8 @@ lesson.
 Preview and apply are the same code. The preview runs it for real inside a transaction and rolls
 it back, so what is shown is what will happen. Applying is one transaction with the learner's
 rows locked, writes a `VersionMove`, and is refused while a practice ticket is open or being
-scored (let it finish or close it first). Moving someone who is already on the newest version
-is refused ("already up to date").
+scored (let it finish or close it first), or while an attempt at a scheduled quiz is open.
+Moving someone who is already on the newest version is refused ("already up to date").
 """
 
 from __future__ import annotations
@@ -83,6 +85,14 @@ WORK_MODELS: dict[str, Any] = {
 # moving a learner keeps their attempts, answers awaiting marks and marks with it.
 EXAM_SETTINGS = ("opens_at", "closes_at", "time_limit_minutes", "exam_mode")
 
+# Settings, by type, that don't change what a finished activity means: the exam settings above, how
+# fast a video may be played and still count, and the reading time shown beside a reading.
+NOT_COMPARED: dict[str, tuple[str, ...]] = {
+    "mcq": EXAM_SETTINGS,
+    "video": ("max_credited_rate",),
+    "reading": ("estimated_read_minutes",),
+}
+
 
 def _limit_matters(activity: Activity) -> bool:
     """Is the attempt limit part of what a result means? Not for a quiz: it says how many tries
@@ -93,9 +103,8 @@ def _limit_matters(activity: Activity) -> bool:
 
 def _compared(activity: Activity) -> dict[str, Any]:
     config = activity.config if isinstance(activity.config, dict) else {}
-    if activity.activity_type != "mcq":
-        return config
-    return {k: v for k, v in config.items() if k not in EXAM_SETTINGS}
+    skip = NOT_COMPARED.get(activity.activity_type, ())
+    return {k: v for k, v in config.items() if k not in skip}
 
 
 def fingerprint(activity: Activity) -> str:
@@ -166,6 +175,25 @@ def target_for(enrollment: Enrollment) -> CourseVersion | None:
     )
 
 
+def _open_exams(enrollment: Enrollment) -> list[str]:
+    """Titles of the scheduled quizzes this learner has an attempt open at. (Any other quiz only
+    notes that Start was pressed, which says nothing about whether they are still at it.)"""
+    rows = ActivityProgress.objects.filter(
+        user=enrollment.user,
+        activity__content_node__course_version=enrollment.version,
+        activity__activity_type="mcq",
+        run_started_at__isnull=False,
+    ).select_related("activity")
+    return [r.activity.title for r in rows if schedules.is_scheduled(r.activity)]
+
+
+def _exam_blocker(title: str) -> str:
+    return (
+        f"They have an attempt in progress at “{title}”. Let them finish it, or end it from the "
+        "quiz’s results page, then move them."
+    )
+
+
 def blockers(enrollment: Enrollment, target: CourseVersion | None) -> list[str]:
     """Why this learner cannot be moved right now (empty = they can)."""
     out: list[str] = []
@@ -190,6 +218,7 @@ def blockers(enrollment: Enrollment, target: CourseVersion | None) -> list[str]:
             "They have a practice ticket in progress. Let them finish it or close it, "
             "then move them."
         )
+    out += [_exam_blocker(title) for title in _open_exams(enrollment)]
     return out
 
 
@@ -254,6 +283,10 @@ def _execute(
             user=user, activity__content_node__course_version=source
         )
     )
+
+    # Looked at again now the rows are locked: an attempt may have been started since `blockers`.
+    for title in _open_exams(enrollment):
+        raise Conflict(_exam_blocker(title))
 
     node_origin = _node_origins(course)
     act_origin = _activity_origins(course)
@@ -336,6 +369,16 @@ def _execute(
             "have nothing to carry, or already have results on the new version."
         )
 
+    lesson_rows = {
+        c.node_id: c for c in LessonCompletion.objects.filter(user=user, node_id__in=src_node_ids)
+    }
+    # For each ticked lesson, before anything moves: what it required, and what of that was still
+    # to do although it was ticked.
+    required_before = {
+        pk: {a.pk for a in progress._required_activities(src_nodes[pk])} for pk in lesson_rows
+    }
+    undone_before = {pk: set(progress._unfinished(user, src_nodes[pk])[0]) for pk in lesson_rows}
+
     for item in items:
         if item.source is None or not item.work or item.conflict:
             continue
@@ -344,9 +387,7 @@ def _execute(
             item.carried = True
 
     # Lessons: carry the tick where the lesson exists in both, then judge it again.
-    lesson_rows = {
-        c.node_id: c for c in LessonCompletion.objects.filter(user=user, node_id__in=src_node_ids)
-    }
+    carried_from = {i.target.pk for i in items if i.carried}
     lesson_outcomes: dict[int, str] = {}
     left_lessons: list[dict[str, Any]] = []
     mapped_sources: set[int] = set()
@@ -363,15 +404,24 @@ def _execute(
         if LessonCompletion.objects.filter(user=user, node=node).exists():
             lesson_outcomes[node.pk] = "left"  # already has its own completion on the new version
             continue
-        # Judge the lesson with the results as they now stand on the new version. If something
-        # required is still to do it is no longer complete there, and its tick stays on the old
-        # version as history; otherwise the tick moves (provisional while a rating is awaited).
+        # Judge the lesson with the results as they now stand on the new version. If the move left
+        # more to do in it, it is no longer complete there, and its tick stays on the old version
+        # as history. Otherwise the tick moves, provisional while anything is unfinished: what was
+        # already undone when it was ticked, a quiz that only gained tries, or a rating awaited.
         pending, awaiting = progress._unfinished(user, node)
-        if pending:
+        more = [
+            pk
+            for pk in pending
+            if pairs.get(pk) not in undone_before[old_id]
+            and not (pk in carried_from and pairs.get(pk) in required_before[old_id])
+        ]
+        if more:
             lesson_outcomes[node.pk] = "reopened"
             continue
-        LessonCompletion.objects.filter(pk=row.pk).update(node=node, provisional=bool(awaiting))
-        lesson_outcomes[node.pk] = "awaiting" if awaiting else "kept"
+        LessonCompletion.objects.filter(pk=row.pk).update(
+            node=node, provisional=bool(pending or awaiting)
+        )
+        lesson_outcomes[node.pk] = "open" if pending else "awaiting" if awaiting else "kept"
     for old_id in lesson_rows:
         if old_id not in mapped_sources:
             left_lessons.append({"id": old_id, "title": src_nodes[old_id].title})
@@ -475,8 +525,6 @@ def _settle_attempts(user, activity: Activity) -> None:
         user=user, activity=activity, state=QuizReview.State.SUBMITTED
     ).exists():
         return  # waiting for marks: whether the tries are used up is decided when it is marked
-    if row.run_started_at is not None and schedules.is_scheduled(activity):
-        return  # in the middle of an exam, which they may finish: decided when it is submitted
     taken = ActivityAttempt.objects.filter(user=user, activity=activity).count()
     used_up = bool(activity.max_attempts) and taken >= activity.max_attempts
     wanted = ActivityProgress.State.EXHAUSTED if used_up else ActivityProgress.State.STARTED
@@ -554,6 +602,7 @@ def _describe(source, target, items, tgt_by_id, lesson_outcomes, removed, left_l
         "removed_with_work": sum(1 for r in removed if r["has_work"]),
         "lessons_kept": sum(1 for v in lesson_outcomes.values() if v == "kept"),
         "lessons_awaiting": sum(1 for v in lesson_outcomes.values() if v == "awaiting"),
+        "lessons_open": sum(1 for v in lesson_outcomes.values() if v == "open"),
         "lessons_reopened": sum(1 for v in lesson_outcomes.values() if v == "reopened"),
         "lessons_left": len(left_lessons) + sum(1 for v in lesson_outcomes.values() if v == "left"),
     }
@@ -571,6 +620,23 @@ def _describe(source, target, items, tgt_by_id, lesson_outcomes, removed, left_l
         "lessons": relevant,
         "removed": removed,
         "left_lessons": left_lessons,
+    }
+
+
+def losses(result: dict[str, Any]) -> dict[str, list[str]]:
+    """From a preview: the titles of what the learner has done that doesn't come along. `redo`: a
+    changed activity they start afresh; `removed`: no longer in the course; `lessons`: ticked, but
+    there is more to do in them now."""
+    lessons = result.get("lessons") or []
+    return {
+        "redo": [
+            a["title"]
+            for lesson in lessons
+            for a in lesson["activities"]
+            if a["status"] == "changed" and a["has_work"] and not a["carried"] and not a["conflict"]
+        ],
+        "removed": [r["title"] for r in result.get("removed") or [] if r["has_work"]],
+        "lessons": [lesson["title"] for lesson in lessons if lesson["outcome"] == "reopened"],
     }
 
 

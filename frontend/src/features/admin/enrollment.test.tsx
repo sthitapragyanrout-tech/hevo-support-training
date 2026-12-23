@@ -738,6 +738,7 @@ describe('moving to the newest version', () => {
       removed_with_work: 1,
       lessons_kept: carried ? 2 : 1,
       lessons_awaiting: 0,
+      lessons_open: 0,
       lessons_reopened: carried ? 0 : 1,
       lessons_left: 0,
     },

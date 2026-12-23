@@ -12,6 +12,7 @@ from django.utils import timezone
 from apps.catalog import services as catalog
 from apps.catalog.models import Activity
 from apps.enrollment import migration
+from apps.enrollment.errors import Conflict
 from apps.enrollment.models import Enrollment
 from apps.enrollment.services import enroll
 from apps.manual_sim import quiz_reviews
@@ -217,7 +218,7 @@ class TestMovingToADifferentAttemptLimit:
         numbers = ActivityAttempt.objects.filter(activity=copy).values_list("number", flat=True)
         assert sorted(numbers) == [1, 2]
 
-    def test_someone_in_the_middle_of_their_last_exam_try_can_finish_it(self, world):
+    def test_nobody_is_moved_in_the_middle_of_an_exam(self, world):
         now = timezone.now()
         timed = exam(opens=now - HOUR, closes=now + HOUR, limit=30)
         world["quiz"].config = timed
@@ -226,9 +227,19 @@ class TestMovingToADifferentAttemptLimit:
         start(world["learner"], world["quiz"])
         submit(world["learner"], world["quiz"], self.WRONG)
         assert start(world["learner"], world["quiz"]).status_code == 200  # the second try
+        enrollment = Enrollment.objects.get(user=world["learner"])
+        shown = migration.preview(enrollment)
+        assert shown["can_apply"] is False and "attempt in progress" in shown["blockers"][0]
+        with pytest.raises(Conflict, match="attempt in progress"):
+            move(world["learner"], version, world["admin"])
+        # An attempt started after the first look is caught once the rows are locked, too.
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(migration, "blockers", lambda *a: [])
+            with pytest.raises(Conflict, match="attempt in progress"):
+                move(world["learner"], version, world["admin"])
+        # They finish it where they are, and then they can be moved.
+        assert submit(world["learner"], world["quiz"], self.WRONG).status_code == 201
         move(world["learner"], version, world["admin"])
-        assert self.state(world, copy) == "started"  # not "finished" under them
-        assert submit(world["learner"], copy, self.WRONG).status_code == 201
         assert self.state(world, copy) == "exhausted"
         assert ActivityAttempt.objects.filter(activity=copy).count() == 2
 

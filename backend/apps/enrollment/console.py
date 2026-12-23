@@ -775,6 +775,7 @@ class BulkMigrateView(_View):
                         "can_apply": p["can_apply"],
                         "blockers": p["blockers"],
                         "counts": p.get("counts"),
+                        "losses": migration.losses(p),
                     }
                 )
             return Response({"people": people})

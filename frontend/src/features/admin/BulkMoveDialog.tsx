@@ -14,6 +14,16 @@ interface Props {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
+/** What this person would lose, a line each (none: everything they did comes along). */
+function lossLines({ losses }: BulkMovePerson): string[] {
+  const list = (titles: string[]) => titles.map((t) => `“${t}”`).join(', ')
+  return [
+    losses.redo.length > 0 && `Has to do again: ${list(losses.redo)}`,
+    losses.lessons.length > 0 && `No longer complete: ${list(losses.lessons)}`,
+    losses.removed.length > 0 && `Done, but not in the new version: ${list(losses.removed)}`,
+  ].filter((line): line is string => Boolean(line))
+}
+
 /** Move the ticked people to the newest published version of their course, whatever version each
  * is on now. Shows what would happen to each first; anyone who can't be moved (already on the
  * newest, a practice ticket running…) is left out and told why, and the rest go ahead. */
@@ -38,6 +48,7 @@ export function BulkMoveDialog({ rows, onClose, onDone }: Props) {
 
   const movable = people?.filter((p) => p.can_apply) ?? []
   const stuck = people?.filter((p) => !p.can_apply) ?? []
+  const losing = movable.filter((p) => lossLines(p).length > 0)
 
   async function move() {
     setBusy(true)
@@ -99,10 +110,22 @@ export function BulkMoveDialog({ rows, onClose, onDone }: Props) {
             across a changed activity, move that person on their own (the arrow icon in their row).
           </p>
           {movable.length > 0 && (
+            <p className={losing.length > 0 ? page.bad : page.note}>
+              {losing.length > 0
+                ? `${plural(losing.length, 'person', 'people')} would not keep everything they have done. See under their name before you move them.`
+                : 'Everything they have done comes along.'}
+            </p>
+          )}
+          {movable.length > 0 && (
             <ul className={page.menu} aria-label="Will be moved">
               {movable.map((p) => (
                 <li key={p.id} className={page.note}>
                   <strong>{p.name}</strong> · {p.course}: version {p.from} → {p.to}
+                  {lossLines(p).map((line) => (
+                    <div key={line} className={page.bad}>
+                      {line}
+                    </div>
+                  ))}
                 </li>
               ))}
             </ul>

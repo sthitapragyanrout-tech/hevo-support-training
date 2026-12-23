@@ -26,6 +26,7 @@ const WORK: Record<string, string> = {
 const LESSON_OUTCOME: Record<string, string> = {
   kept: 'Stays complete.',
   awaiting: 'Stays handed in, waiting for the mentor’s rating.',
+  open: 'Keeps its tick, as now: something in it is still to do, but it doesn’t hold up what follows.',
   reopened: 'Needs doing again: there is required work they haven’t done on the new version.',
   left: 'They already have their own record of this lesson on the new version, so it is left as it is.',
 }
@@ -157,6 +158,9 @@ export function MoveDialog({ row, onClose, onDone }: Props) {
               <li>
                 Lessons: {c.lessons_kept + c.lessons_awaiting}{' '}
                 {c.lessons_kept + c.lessons_awaiting === 1 ? 'stays' : 'stay'} complete
+                {c.lessons_open > 0
+                  ? `, ${c.lessons_open} ${c.lessons_open === 1 ? 'keeps its tick' : 'keep their tick'} with something still to do`
+                  : ''}
                 {c.lessons_reopened > 0
                   ? `, ${c.lessons_reopened} ${c.lessons_reopened === 1 ? 'needs' : 'need'} doing again`
                   : ''}

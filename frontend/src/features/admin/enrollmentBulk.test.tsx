@@ -376,6 +376,7 @@ describe('bulk move to newest', () => {
                       can_apply: true,
                       blockers: [],
                       counts: {},
+                      losses: { redo: [], removed: [], lessons: [] },
                     },
                     {
                       id: 2,
@@ -387,6 +388,7 @@ describe('bulk move to newest', () => {
                       can_apply: false,
                       blockers: ['They are already on the newest version.'],
                       counts: null,
+                      losses: { redo: [], removed: [], lessons: [] },
                     },
                   ],
                 },
@@ -400,11 +402,60 @@ describe('bulk move to newest', () => {
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByText(/version 1 → 3/)).toBeInTheDocument()
     expect(dialog).toHaveTextContent('already on the newest version')
+    expect(dialog).toHaveTextContent('Everything they have done comes along.')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Move 1 person' }))
     expect(await screen.findByText(/Moved 1 person to the newest version/)).toBeInTheDocument()
     expect(posts(calls, '/bulk/move/')[1].body).toEqual({
       enrollment_ids: [1],
       targets: { 1: 30 },
     })
+  })
+
+  it('says under each person what they would lose, before anything moves', async () => {
+    const person = (id: number, name: string, losses: object) => ({
+      id,
+      name,
+      course: 'CX Onboarding',
+      from: 1,
+      to: 3,
+      to_version_id: 30,
+      can_apply: true,
+      blockers: [],
+      counts: {},
+      losses,
+    })
+    const calls = mockApi(
+      ENROLL,
+      routes({
+        'POST /api/v1/admin/enrollments/bulk/move/': {
+          body: {
+            people: [
+              person(1, 'Lea Learner', {
+                redo: ['Set A'],
+                removed: ['Old quiz'],
+                lessons: ['DBMS'],
+              }),
+              person(2, 'Ben Bell', { redo: [], removed: [], lessons: [] }),
+            ],
+          },
+        },
+      }),
+    )
+    renderAt('/admin/enrollments')
+    await tick('Lea Learner')
+    await tick('Ben Bell')
+    fireEvent.click(screen.getByRole('button', { name: 'Move to newest' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(
+      await within(dialog).findByText(/1 person would not keep everything/),
+    ).toBeInTheDocument()
+    const [lea, ben] = within(
+      within(dialog).getByRole('list', { name: 'Will be moved' }),
+    ).getAllByRole('listitem')
+    expect(lea).toHaveTextContent('Has to do again: “Set A”')
+    expect(lea).toHaveTextContent('No longer complete: “DBMS”')
+    expect(lea).toHaveTextContent('Done, but not in the new version: “Old quiz”')
+    expect(ben).not.toHaveTextContent('again')
+    expect(posts(calls, '/bulk/move/')).toHaveLength(1)
   })
 })

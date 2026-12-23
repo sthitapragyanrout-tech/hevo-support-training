@@ -1140,6 +1140,8 @@ export interface BulkMovePerson {
   can_apply: boolean
   blockers: string[]
   counts: Record<string, number> | null
+  /** Titles of what they have done that doesn't come along. */
+  losses: { redo: string[]; removed: string[]; lessons: string[] }
 }
 
 export interface MarkCompleteModule {
@@ -1193,7 +1195,7 @@ export interface MoveLesson {
   title: string
   module: string
   /** What happens to their tick on this lesson, when they had one. */
-  outcome: 'kept' | 'awaiting' | 'reopened' | 'left' | null
+  outcome: 'kept' | 'open' | 'awaiting' | 'reopened' | 'left' | null
   activities: MoveActivity[]
 }
 
@@ -1213,6 +1215,7 @@ export interface MovePreview {
     removed_with_work: number
     lessons_kept: number
     lessons_awaiting: number
+    lessons_open: number
     lessons_reopened: number
     lessons_left: number
     modules_new: number
