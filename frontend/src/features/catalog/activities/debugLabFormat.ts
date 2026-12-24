@@ -61,12 +61,16 @@ export function formatMinutes(m: number | null | undefined): string | null {
 /** Staff line for an incident's time: "took 42m · average 1h 02m · faster". */
 export function incidentTime(i: {
   minutes?: number | null
+  wait_minutes?: number | null
   avg_minutes?: number | null
   pace?: string | null
 }): string {
   const took = formatMinutes(i.minutes)
   if (!took) return ''
+  const wait = formatMinutes(i.wait_minutes)
   const avg = formatMinutes(i.avg_minutes)
   const pace = i.pace ? { faster: 'faster', average: 'around average', slower: 'slower' }[i.pace] : null
-  return [`took ${took}`, avg && `average ${avg}`, pace].filter(Boolean).join(' · ')
+  return [`${took} working`, wait && `${wait} waiting for Hevo`, avg && `average ${avg}`, pace]
+    .filter(Boolean)
+    .join(' · ')
 }

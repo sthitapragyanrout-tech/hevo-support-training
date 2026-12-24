@@ -318,6 +318,8 @@ export interface DebugLabIncident {
   max?: number
   /** Minutes from the incident starting to the write-up being submitted. */
   minutes?: number | null
+  /** Minutes Hevo took to show the problem before that (staff only; null if the learner didn't say). */
+  wait_minutes?: number | null
   /** That incident's average across interns (staff only; null until 3 have finished). */
   avg_minutes?: number | null
   pace?: 'faster' | 'average' | 'slower' | null

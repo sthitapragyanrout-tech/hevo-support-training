@@ -146,6 +146,8 @@ def _whole(value: Any) -> int:
 
 
 PACES = ("faster", "average", "slower")
+# What learners don't get back about their incidents unless Debug Lab shows them their scores.
+STAFF_ONLY = ("score", "max", "avg_minutes", "pace", "wait_minutes")
 
 
 def _minutes(value: Any) -> int | None:
@@ -181,6 +183,7 @@ def _incidents(raw: Any) -> list[dict[str, Any]]:
                 "score": _number(score) if score is not None else None,
                 "max": _number(row.get("max")),
                 "minutes": _minutes(row.get("minutes")),
+                "wait_minutes": _minutes(row.get("wait_minutes")),
                 "avg_minutes": _minutes(row.get("avg_minutes")),
                 "pace": row.get("pace") if row.get("pace") in PACES else None,
                 "submitted_at": _text(row.get("submitted_at"), 40) or None,
@@ -362,7 +365,7 @@ def public_item(entry: dict[str, Any]) -> dict[str, Any]:
         **entry,
         "score": None,
         "incidents": [
-            {k: v for k, v in i.items() if k not in ("score", "max", "avg_minutes", "pace")}
+            {k: v for k, v in i.items() if k not in STAFF_ONLY}
             for i in entry["incidents"]
         ],
     }
