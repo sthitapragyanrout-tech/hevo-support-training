@@ -365,8 +365,7 @@ def public_item(entry: dict[str, Any]) -> dict[str, Any]:
         **entry,
         "score": None,
         "incidents": [
-            {k: v for k, v in i.items() if k not in STAFF_ONLY}
-            for i in entry["incidents"]
+            {k: v for k, v in i.items() if k not in STAFF_ONLY} for i in entry["incidents"]
         ],
     }
 
