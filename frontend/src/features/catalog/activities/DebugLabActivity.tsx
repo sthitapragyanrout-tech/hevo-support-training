@@ -6,7 +6,7 @@ import { useAuth } from '../../../lib/auth'
 import { useCourse } from '../courseContext'
 import { ActivityShell } from './ActivityShell'
 import styles from './DebugLabActivity.module.css'
-import { debugLabLaunch, debugLabScore, debugLabStatus, debugLabWhere } from './debugLabFormat'
+import { debugLabLaunch, debugLabScore, debugLabStatus, debugLabWhere, formatMinutes } from './debugLabFormat'
 import type { RendererProps } from './types'
 
 /** How Debug Lab names where an incident stands, in plain words. */
@@ -87,7 +87,10 @@ export function DebugLabActivity({ activity }: RendererProps) {
           {incidents.map((i) => (
             <li key={i.id}>
               <span>{i.title || i.id}</span>
-              <span className={styles.state}>{INCIDENT_STATE[i.status] ?? i.status}</span>
+              <span className={styles.state}>
+                {INCIDENT_STATE[i.status] ?? i.status}
+                {formatMinutes(i.minutes) ? ` · ${formatMinutes(i.minutes)}` : ''}
+              </span>
             </li>
           ))}
         </ul>

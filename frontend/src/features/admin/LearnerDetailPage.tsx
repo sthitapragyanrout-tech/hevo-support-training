@@ -11,7 +11,7 @@ import { formatDay } from '../../lib/scheduleDates'
 import { OutlineLayout, ProgressOutline } from '../catalog/ProgressOutline'
 import { ProgressScores } from '../catalog/ProgressScores'
 import { RATED_STATUS } from '../catalog/progressLabels'
-import { debugLabStatus, debugLabWhere } from '../catalog/activities/debugLabFormat'
+import { debugLabStatus, debugLabWhere, incidentTime } from '../catalog/activities/debugLabFormat'
 import {
   adminApi,
   type EnrolledCourse,
@@ -560,6 +560,7 @@ function DebugLabFacts({ d, completed }: { d: DebugLabItem; completed: boolean }
         <span key={i.id} className={styles.sub}>
           {i.id} {i.title} · {i.status}
           {i.score != null && i.max ? ` · ${Number(i.score.toFixed(2))} / ${i.max}` : ''}
+          {incidentTime(i) ? ` · ${incidentTime(i)}` : ''}
         </span>
       ))}
     </span>

@@ -529,6 +529,39 @@ class TestScorecard:
         row = DebugLabResult.objects.get(user=ann)
         assert (row.score_sum, row.score_max) == (12, 24)
 
+    def test_time_taken_is_kept_and_only_staff_see_the_comparison(
+        self, connected, world, ann, client
+    ):
+        from apps.debug_lab.services import public_item
+
+        pin(ann, world["version"])
+        inc = {
+            "id": "MY-A1",
+            "title": "t",
+            "status": "graded",
+            "score": 18,
+            "max": 24,
+            "minutes": 42,
+            "avg_minutes": 60,
+            "pace": "faster",
+            "submitted_at": None,
+            "graded_at": None,
+        }
+        send(
+            client,
+            report(
+                ann,
+                mysql(
+                    1, 5, incidents=[inc, {**inc, "id": "MY-A2", "pace": "bogus", "minutes": None}]
+                ),
+            ),
+        )
+        row = DebugLabResult.objects.get(user=ann)
+        assert row.incidents[0]["minutes"] == 42 and row.incidents[0]["pace"] == "faster"
+        assert row.incidents[1]["minutes"] is None and row.incidents[1]["pace"] is None
+        mine = public_item({"scores_visible": False, "score": 0.5, "incidents": row.incidents})
+        assert mine["incidents"][0]["minutes"] == 42 and "pace" not in mine["incidents"][0]
+
     def test_learners_never_get_the_scorecard(self, connected, world, ann, client):
         pin(ann, world["version"])
         send(client, report(ann, mysql(5, 5, graded=1, points=12, out_of=24)))

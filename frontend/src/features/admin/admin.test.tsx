@@ -282,7 +282,7 @@ describe('Dashboard', () => {
     mockApi([VIEW], routes(), { debug_lab_url: url })
     renderAt('/admin/results/dashboard')
     const rail = await screen.findByRole('navigation', { name: 'Admin sections' })
-    const trainer = within(rail).getByRole('link', { name: /Trainer view/ })
+    const trainer = within(rail).getByRole('link', { name: /Admin view/ })
     expect(trainer).toHaveAttribute('href', url)
     expect(trainer).toHaveAttribute('target', '_blank')
     expect(screen.getByRole('link', { name: /Open Debug Lab/ })).toHaveAttribute('href', url)
@@ -292,7 +292,7 @@ describe('Dashboard', () => {
     mockApi([VIEW], routes())
     renderAt('/admin/results/dashboard')
     await screen.findByRole('heading', { name: 'Dashboard' })
-    expect(screen.queryByRole('link', { name: /Trainer view|Open Debug Lab/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Admin view|Open Debug Lab/ })).not.toBeInTheDocument()
   })
 
   it('is where the Admin landing page and the old Learners link now go', async () => {
