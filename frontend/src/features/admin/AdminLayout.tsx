@@ -90,7 +90,7 @@ export function AdminLayout() {
             <ul>
               <li>
                 <a href={debugLab} target="_blank" rel="noopener" className={styles.link}>
-                  Trainer view <Icon name="external" size={12} />
+                  Admin view <Icon name="external" size={12} />
                   <span className="sr-only">(opens Debug Lab in a new tab)</span>
                 </a>
               </li>

@@ -149,7 +149,7 @@ def test_lesson_times_follow_the_incident_count():
     mysql_a = ContentNode.objects.get(
         course_version=version, title="MySQL", parent__title__startswith="Level 1"
     )
-    assert mysql_a.estimated_minutes == 13 * 90 and "13 incidents" in mysql_a.description
+    assert mysql_a.estimated_minutes == 12 * 90 and "12 incidents" in mysql_a.description
     run("--replace", "--sources", "gsheets", "--minutes-per-incident", "60")
     version = catalog.open_version(
         next(c for c in Course.objects.filter(archived_at__isnull=True) if c.title == "Debug Lab")

@@ -145,6 +145,16 @@ def _whole(value: Any) -> int:
         return 0
 
 
+PACES = ("faster", "average", "slower")
+# What learners don't get back about their incidents unless Debug Lab shows them their scores.
+STAFF_ONLY = ("score", "max", "avg_minutes", "pace", "wait_minutes")
+
+
+def _minutes(value: Any) -> int | None:
+    """Minutes an incident took (start to submit), or None when Debug Lab has no time for it."""
+    return None if value is None else _whole(value)
+
+
 def _number(value: Any) -> float:
     try:
         number = float(value)
@@ -172,6 +182,10 @@ def _incidents(raw: Any) -> list[dict[str, Any]]:
                 "status": _text(row.get("status"), 20),
                 "score": _number(score) if score is not None else None,
                 "max": _number(row.get("max")),
+                "minutes": _minutes(row.get("minutes")),
+                "wait_minutes": _minutes(row.get("wait_minutes")),
+                "avg_minutes": _minutes(row.get("avg_minutes")),
+                "pace": row.get("pace") if row.get("pace") in PACES else None,
                 "submitted_at": _text(row.get("submitted_at"), 40) or None,
                 "graded_at": _text(row.get("graded_at"), 40) or None,
             }
@@ -351,7 +365,7 @@ def public_item(entry: dict[str, Any]) -> dict[str, Any]:
         **entry,
         "score": None,
         "incidents": [
-            {k: v for k, v in i.items() if k not in ("score", "max")} for i in entry["incidents"]
+            {k: v for k, v in i.items() if k not in STAFF_ONLY} for i in entry["incidents"]
         ],
     }
 
