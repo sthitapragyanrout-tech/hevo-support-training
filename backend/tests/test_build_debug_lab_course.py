@@ -48,6 +48,7 @@ def test_builds_the_course_as_a_draft():
         "/api/v1/debug-lab/launch/?page=destination",
         "/api/v1/debug-lab/launch/?page=guide",
         "/api/v1/debug-lab/launch/?page=helper",
+        "/api/v1/debug-lab/launch/?page=logs",
     ]
     labs = Activity.objects.filter(content_node__course_version=version, activity_type="debug_lab")
     pairs = {(a.config["source"], a.config["part"]) for a in labs}

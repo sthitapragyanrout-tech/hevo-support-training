@@ -9,7 +9,8 @@ as a draft. Interns open everything from here, already signed in to Debug Lab.
 What it adds:
 
 * Module "Start here": readings that open Debug Lab's handbook (`?page=guide`), the destination
-  set-up page (`?page=destination`) and the helper page (`?page=helper`), each through this
+  set-up page (`?page=destination`), the helper page (`?page=helper`) and the logs chapter
+  (`?page=logs`), each through this
   tool's launch link, so the intern arrives signed in.
 * Module "Level 1: Debug with logs and docs" (Debug Lab's Part A): a lesson per source
   (MySQL, PostgreSQL...), each holding that source's Debug Lab activity. Then module
@@ -58,6 +59,13 @@ START_HERE = [
         "helper",
         10,
         "Connect Pritunl and keep the helper running while you work in the lab.",
+    ),
+    (
+        "Logs and how Hevo works",
+        "logs",
+        120,
+        "How MySQL, PostgreSQL, MongoDB and Snowflake record changes and how Hevo reads "
+        "them, with hands-on steps on your own sandbox. Read it before Level 1.",
     ),
 ]
 
