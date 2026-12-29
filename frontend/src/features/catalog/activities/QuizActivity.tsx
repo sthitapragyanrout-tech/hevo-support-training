@@ -486,6 +486,7 @@ export function QuizActivity({ activity }: RendererProps) {
         bestScore={summary?.best_score ?? result.score ?? 0}
         onTryAgain={start}
         noCopyPaste={noCopyPaste}
+        partMarks={activity.config.part_marks === true}
       />
     ) : problem ? (
       <p role="alert" className={styles.problem}>

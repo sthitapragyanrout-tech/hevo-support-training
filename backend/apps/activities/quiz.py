@@ -13,6 +13,11 @@ explanation?}`: the learner types an answer and a mentor or trainer gives it mar
 `max_marks`, with up to two decimal places (2.5 is fine). A choice question is worth one point
 (all-or-nothing); a written one is worth its `max_marks`. A quiz with no written question behaves
 exactly as it always has.
+
+**Part marks** (`part_marks: true` on the quiz, off unless set): a multiple-answer question is worth
+one mark per correct option. Picking only correct options earns one mark for each; picking any
+wrong option earns 0. Single-answer questions stay at 1 mark. Such a question's stored result is
+`{kind: "choice", marks, max}` instead of a bool (see `choice_detail`).
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ from typing import Any
 
 DEFAULT_PASS_THRESHOLD = 0.7
 WRITTEN = "written"
+PART_MARKS = "part_marks"
 MAX_MARKS = 10
 # Marks a person gives may have up to this many decimal places (2.5, 1.25).
 MARK_PLACES = 2
@@ -37,12 +43,12 @@ class InvalidAnswers(ValueError):
 
 @dataclass(frozen=True)
 class ScoreResult:
-    score: float  # 0–1: correct questions / total
-    correct: int
-    total: int
+    score: float  # 0–1: points earned / points on offer
+    correct: int  # points earned (correct questions, when each is worth 1)
+    total: int  # points on offer
     passed: bool
-    needed: int  # questions that must be right to pass
-    results: list[bool]  # per question, in order
+    needed: int  # points needed to pass
+    results: list[bool | dict[str, Any]]  # per question, in order (see `choice_detail`)
 
 
 def questions(config: Any) -> list[dict[str, Any]]:
@@ -187,6 +193,61 @@ def has_written(config: Any) -> bool:
     return any(is_written(q) for q in questions(config))
 
 
+def part_marks(config: Any) -> bool:
+    """Do multiple-answer questions earn part marks (one per correct option)? Off unless set."""
+    return isinstance(config, dict) and config.get(PART_MARKS) is True
+
+
+def _marks_each_option(question: dict[str, Any], config: Any) -> bool:
+    return part_marks(config) and is_multiple(question) and not is_written(question)
+
+
+def choice_worth(question: dict[str, Any], config: Any) -> int:
+    """What a choice question is worth: 1, or with part marks on, one per correct option of a
+    multiple-answer question."""
+    if _marks_each_option(question, config):
+        return max(len(correct_choices(question)), 1)
+    return 1
+
+
+def choice_detail(question: dict[str, Any], picked: Any, config: Any) -> bool | dict[str, Any]:
+    """The stored result of one choice question. All-or-nothing (the picked set must equal the
+    correct set) is a bool, as it always was. With part marks on, a multiple-answer question is
+    `{kind: "choice", marks, max}`: one mark per correct option picked, and 0 if any wrong option
+    is picked (or nothing is)."""
+    chosen = [p for p in picked if isinstance(p, int)] if isinstance(picked, list) else []
+    correct = correct_choices(question)
+    if not _marks_each_option(question, config):
+        return sorted(set(chosen)) == correct
+    picked_set = set(chosen)
+    right = picked_set <= set(correct) and bool(picked_set)
+    return {
+        "kind": "choice",
+        "marks": len(picked_set) if right else 0,
+        "max": choice_worth(question, config),
+    }
+
+
+def detail_marks(detail: Any) -> tuple[float, int]:
+    """(earned, possible) for one stored choice result: a bool is 1 or 0 out of 1."""
+    if isinstance(detail, dict):
+        return float(detail.get("marks") or 0), int(detail.get("max") or 0)
+    return float(bool(detail)), 1
+
+
+def detail_correct(detail: Any) -> bool:
+    """Was a stored choice result fully right (every mark earned)?"""
+    earned, possible = detail_marks(detail)
+    return possible > 0 and earned >= possible
+
+
+def stored_choice(detail: Any) -> bool | dict[str, Any]:
+    """A choice result as it goes onto an attempt: a part-marks result as it is, else a bool."""
+    if isinstance(detail, dict):
+        return {"kind": "choice", "marks": detail.get("marks") or 0, "max": detail.get("max") or 0}
+    return bool(detail)
+
+
 def max_marks(question: dict[str, Any]) -> int:
     """What a written question is worth (a whole number, 1–10; 1 if it is missing or odd)."""
     value = question.get("max_marks")
@@ -196,8 +257,11 @@ def max_marks(question: dict[str, Any]) -> int:
 
 
 def total_points(config: Any) -> int:
-    """Every point on offer: one per choice question, `max_marks` per written one."""
-    return sum(max_marks(q) if is_written(q) else 1 for q in questions(config))
+    """Every point on offer: `choice_worth` per choice question (1, unless part marks are on),
+    `max_marks` per written one."""
+    return sum(
+        max_marks(q) if is_written(q) else choice_worth(q, config) for q in questions(config)
+    )
 
 
 def points(value: float) -> int | float:
@@ -209,8 +273,9 @@ def points(value: float) -> int | float:
 
 def tally(details: Any) -> tuple[int | float, int]:
     """(earned, possible) points from an attempt's stored per-question results. A choice question
-    is a bool; a written one is `{marks, max, comment}`, where marks may be a decimal (2.5).
-    Old attempts are all bools, so they read exactly as before."""
+    is a bool, or `{kind: "choice", marks, max}` with part marks; a written one is
+    `{marks, max, comment}`, where marks may be a decimal (2.5). Old attempts are all bools, so
+    they read exactly as before."""
     earned: float = 0
     possible = 0
     for item in details if isinstance(details, list) else []:
@@ -265,6 +330,10 @@ def learner_view(config: Any) -> dict[str, Any]:
         }
     else:
         view = {"questions": learner_questions(config), "pass_threshold": pass_threshold(config)}
+    # Results are then in points, not questions. Which questions are worth more isn't said: that
+    # would tell how many options are correct.
+    if part_marks(config):
+        view[PART_MARKS] = True
     # Only what the learner is told about: nothing here mentions the leave count.
     if exam_mode(config):
         view["no_copy_paste"] = True
@@ -380,17 +449,20 @@ def validate_answers(config: Any, answers: Any) -> list[Any]:
 
 
 def score(config: Any, answers: list[list[int]]) -> ScoreResult:
-    """All-or-nothing per question: the picked set must equal the correct set."""
+    """All-or-nothing per question (the picked set must equal the correct set), except that with
+    part marks on a multiple-answer question earns one mark per correct option picked, and none if
+    a wrong one is (`choice_detail`). Without part marks every question is worth 1, so this is
+    the number of questions right, as it always was."""
     qs = questions(config)
-    results = [picked == correct_choices(q) for q, picked in zip(qs, answers, strict=True)]
-    total = len(qs)
-    correct = sum(results)
-    needed = required_correct(config)
+    results = [choice_detail(q, picked, config) for q, picked in zip(qs, answers, strict=True)]
+    earned = int(sum(detail_marks(r)[0] for r in results))
+    total = sum(choice_worth(q, config) for q in qs)
+    needed = required_points(total, pass_threshold(config))
     return ScoreResult(
-        score=correct / total if total else 0.0,
-        correct=correct,
+        score=earned / total if total else 0.0,
+        correct=earned,
         total=total,
-        passed=total > 0 and correct >= needed,
+        passed=total > 0 and earned >= needed,
         needed=needed,
         results=results,
     )
@@ -405,20 +477,22 @@ def judge(config: Any, raw_answers: Any) -> tuple[ScoreResult, list[list[int]]]:
     return score(config, answers), answers
 
 
-def choice_part(config: Any, answers: list[Any]) -> tuple[int, int, list[bool | None]]:
+def choice_part(
+    config: Any, answers: list[Any]
+) -> tuple[int, int, list[bool | dict[str, Any] | None]]:
     """The auto-scored half of a mixed attempt: (points earned, points on offer from the choice
-    questions, one entry per question: True/False for a choice question, None for a written
-    one, which is marked later)."""
+    questions, one entry per question: the `choice_detail` of a choice question, None for a
+    written one, which is marked later)."""
     earned = possible = 0
-    results: list[bool | None] = []
+    results: list[bool | dict[str, Any] | None] = []
     for question, answer in zip(questions(config), answers, strict=True):
         if is_written(question):
             results.append(None)
             continue
-        ok = answer == correct_choices(question)
-        results.append(ok)
-        possible += 1
-        earned += int(ok)
+        detail = choice_detail(question, answer, config)
+        results.append(detail)
+        possible += choice_worth(question, config)
+        earned += int(detail_marks(detail)[0])
     return earned, possible, results
 
 
@@ -426,8 +500,11 @@ def review(config: Any, result: ScoreResult, *, reveal: bool) -> list[dict[str, 
     """Per-question feedback. `reveal` is the only switch that lets the answer
     key and explanations out (see the reveal policy in progress.services)."""
     items: list[dict[str, Any]] = []
-    for question, ok in zip(questions(config), result.results, strict=True):
-        item: dict[str, Any] = {"correct": ok}
+    for question, detail in zip(questions(config), result.results, strict=True):
+        item: dict[str, Any] = {"correct": detail_correct(detail)}
+        if isinstance(detail, dict):
+            earned, possible = detail_marks(detail)
+            item["marks"], item["max"] = points(earned), possible
         if reveal:
             item["correct_answers"] = correct_choices(question)
             explanation = question.get("explanation")
@@ -468,7 +545,10 @@ def review_attempt(
         else:
             # While written answers are being marked, nothing says how the choice questions went:
             # the learner gets one score, once it is all marked.
-            item = {"kind": "choice", "correct": None if pending else bool(detail)}
+            item = {"kind": "choice", "correct": None if pending else detail_correct(detail)}
+            if isinstance(detail, dict) and not pending:
+                earned, possible = detail_marks(detail)
+                item["marks"], item["max"] = points(earned), possible
             if reveal:
                 item["correct_answers"] = correct_choices(question)
         if reveal:

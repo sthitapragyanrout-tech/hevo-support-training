@@ -205,7 +205,11 @@ function Question({ q }: { q: QuizReviewQuestion }) {
           ))}
         </ul>
         <p className={styles.hint}>
-          {right ? 'Correct (scored automatically).' : 'Not correct (scored automatically).'}
+          {q.max != null && q.marks != null
+            ? `${right ? 'Correct' : q.marks > 0 ? 'Partly correct' : 'Not correct'}: ${q.marks} of ${q.max} ${q.max === 1 ? 'mark' : 'marks'} (scored automatically).`
+            : right
+              ? 'Correct (scored automatically).'
+              : 'Not correct (scored automatically).'}
         </p>
       </div>
     )

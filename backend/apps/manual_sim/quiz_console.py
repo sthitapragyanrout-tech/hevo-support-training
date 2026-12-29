@@ -108,18 +108,20 @@ def _question_items(review: QuizReview) -> list[dict[str, Any]]:
         else:
             choices = quiz._choices(question)
             picked = [p for p in answer if isinstance(p, int)] if isinstance(answer, list) else []
-            items.append(
-                {
-                    "index": index,
-                    "kind": "choice",
-                    "text": question.get("text", ""),
-                    "choices": choices,
-                    "picked": picked,
-                    "correct": review.choice_results[index]
-                    if index < len(review.choice_results)
-                    else None,
-                }
-            )
+            detail = review.choice_results[index] if index < len(review.choice_results) else None
+            item: dict[str, Any] = {
+                "index": index,
+                "kind": "choice",
+                "text": question.get("text", ""),
+                "choices": choices,
+                "picked": picked,
+                "correct": None if detail is None else quiz.detail_correct(detail),
+            }
+            # A multiple-answer question with part marks: what it earned, out of what.
+            if isinstance(detail, dict):
+                earned, possible = quiz.detail_marks(detail)
+                item["marks"], item["max"] = quiz.points(earned), possible
+            items.append(item)
     return items
 
 

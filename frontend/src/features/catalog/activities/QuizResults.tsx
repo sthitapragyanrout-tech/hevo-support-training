@@ -4,7 +4,7 @@ import { Icon } from '../../../components/Icon'
 import type { Answer, AttemptResult, QuestionReview } from '../../../lib/api'
 import { pluralize } from '../treeUtils'
 import styles from './QuizActivity.module.css'
-import { percent, shortDate, type Question, copyGuard } from './quizTypes'
+import { choiceVerdict, percent, shortDate, type Question, copyGuard } from './quizTypes'
 
 interface Props {
   result: AttemptResult
@@ -17,6 +17,8 @@ interface Props {
   onTryAgain: () => void
   /** Copy and paste are turned off for this quiz: the questions can't be copied here either. */
   noCopyPaste?: boolean
+  /** Multiple-answer questions earn part marks, so results are in points, not questions. */
+  partMarks?: boolean
 }
 
 /** How it went — percentage, what's needed, attempts left — with every
@@ -30,6 +32,7 @@ export function QuizResults({
   bestScore,
   onTryAgain,
   noCopyPaste = false,
+  partMarks = false,
 }: Props) {
   const [reviewing, setReviewing] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -38,7 +41,7 @@ export function QuizResults({
   const outOfAttempts = !result.passed && result.attempts_left === 0
   const hasWritten = questions.some((q) => q.written)
   const waiting = result.pending === true
-  const unit = hasWritten ? 'points' : 'correct'
+  const unit = hasWritten || partMarks ? 'points' : 'correct'
 
   return (
     <div
@@ -167,7 +170,7 @@ export function QuizResults({
                     className={`${styles.verdictLine} ${verdict.correct ? styles.right : styles.wrong}`}
                   >
                     <Icon name={verdict.correct ? 'check' : 'close'} size={14} strokeWidth={2} />
-                    {verdict.correct ? 'Correct' : 'Not quite'}
+                    {choiceVerdict(verdict)}
                   </p>
                 )}
                 {verdict?.explanation && (

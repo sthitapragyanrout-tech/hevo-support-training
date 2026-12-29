@@ -216,6 +216,10 @@ ACTIVITY_TYPES: dict[str, ActivityTypeDescriptor] = {
                         "title": "Pass mark (0–1)",
                     },
                     "exam_mode": {"type": "boolean", "title": "Exam mode"},
+                    "part_marks": {
+                        "type": "boolean",
+                        "title": "Part marks for multiple-answer questions",
+                    },
                     "opens_at": {"type": ["string", "null"], "title": "Opens at"},
                     "closes_at": {"type": ["string", "null"], "title": "Closes at"},
                     "time_limit_minutes": {

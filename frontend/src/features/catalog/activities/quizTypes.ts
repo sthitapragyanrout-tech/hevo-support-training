@@ -1,6 +1,7 @@
 import type { SyntheticEvent } from 'react'
 
-import type { Answer } from '../../../lib/api'
+import type { Answer, QuestionReview } from '../../../lib/api'
+import { pluralize } from '../treeUtils'
 
 export interface Question {
   text: string
@@ -52,4 +53,13 @@ export function copyGuard(on: boolean) {
   return on
     ? { onCopy: block, onCut: block, onPaste: block, onDrop: block, onDragStart: block }
     : {}
+}
+
+/** How a choice question went. With part marks it says the marks too: "Partly right · 1 of 2
+ * marks"; a wrong option picked scores 0. */
+export function choiceVerdict(verdict: QuestionReview): string {
+  if (verdict.max == null || verdict.marks == null) return verdict.correct ? 'Correct' : 'Not quite'
+  const marks = `${verdict.marks} of ${pluralize(verdict.max, 'mark')}`
+  if (verdict.correct) return `Correct · ${marks}`
+  return verdict.marks > 0 ? `Partly right · ${marks}` : `Not quite · ${marks}`
 }
