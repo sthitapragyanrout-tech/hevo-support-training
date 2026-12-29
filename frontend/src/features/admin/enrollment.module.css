@@ -295,29 +295,81 @@
   margin-top: var(--sp-1);
 }
 
-.moduleChoices {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: var(--sp-2) var(--sp-3);
+/* Modules for one person or several: a line each, their setting on the right. */
+.accessList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.accessList > li {
+  padding: var(--sp-2) 0;
+  border-top: 1px solid var(--border);
+}
+
+.accessList > li:last-child {
+  border-bottom: 1px solid var(--border);
+}
+
+.accessRow {
+  display: flex;
+  gap: var(--sp-3);
   align-items: center;
+  justify-content: space-between;
+  font-size: var(--fs-14);
+  color: var(--text);
+}
+
+.accessRow > span {
+  min-width: 0;
+}
+
+.accessRow :global(.input) {
+  flex: none;
+  width: 168px;
+  min-height: 32px;
+  padding: 0 var(--sp-2);
   font-size: var(--fs-13);
 }
 
-/* A module's lessons, folded under its row (the whole width of the module grid). */
+.accessOff {
+  color: var(--text-muted);
+}
+
+.accessMeta {
+  display: block;
+  font-size: var(--fs-12);
+  color: var(--text-muted);
+}
+
+/* A module's lessons, folded under it. */
 .lessonChoices {
-  grid-column: 1 / -1;
-  padding-left: var(--sp-5);
   font-size: var(--fs-13);
 }
 
 .lessonChoices summary {
+  width: fit-content;
+  font-size: var(--fs-12);
   color: var(--text-muted);
   cursor: pointer;
 }
 
-.lessonChoices .moduleChoices,
 .lessonChoices ul {
   margin-top: var(--sp-2);
+  padding-left: var(--sp-5);
+}
+
+.accessLessons {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: var(--sp-2) 0 var(--sp-1);
+  padding-left: var(--sp-3);
+  border-left: 2px solid var(--border);
+}
+
+.accessLessons .accessRow {
+  font-size: var(--fs-13);
 }
 
 /* A row of text fields and a button (adding a link or a recording). */

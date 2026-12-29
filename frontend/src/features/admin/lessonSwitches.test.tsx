@@ -127,14 +127,19 @@ describe('one person', () => {
     renderAt('/admin/enrollments')
     fireEvent.click(await screen.findByRole('button', { name: /^Modules for / }))
     const dialog = await screen.findByRole('dialog')
-    // The module with a lesson off is open from the start; the other is folded.
+    // Open from the start as a lesson is off; a module of one lesson has nothing to unfold.
     const lessons = await within(dialog).findByLabelText('Lessons in Assessment')
     expect(lessons.closest('details')).toHaveAttribute('open')
-    expect(within(dialog).getByLabelText('Lessons in Basics').closest('details')).not.toHaveAttribute(
-      'open',
-    )
+    expect(within(dialog).queryByLabelText('Lessons in Basics')).not.toBeInTheDocument()
+    // In no group: say so, rather than "follow group".
+    expect(within(dialog).getByLabelText('Basics')).toHaveTextContent('Default (on)')
+    fireEvent.change(within(dialog).getByLabelText('Assessment'), { target: { value: 'off' } })
+    expect(within(dialog).queryByLabelText('Set B')).not.toBeInTheDocument()
+    fireEvent.change(within(dialog).getByLabelText('Assessment'), { target: { value: 'group' } })
     fireEvent.change(within(dialog).getByLabelText('Set B'), { target: { value: 'off' } })
-    expect(lessons).toHaveTextContent('2 lessons · 2 off')
+    expect(within(dialog).getByLabelText('Lessons in Assessment')).toHaveTextContent(
+      '2 lessons · 2 off',
+    )
     fireEvent.click(within(dialog).getByRole('button', { name: 'Review changes' }))
     await within(dialog).findByRole('button', { name: 'Confirm' })
     expect(bodies(calls, 'PUT', '/31/modules/')[0]).toEqual({

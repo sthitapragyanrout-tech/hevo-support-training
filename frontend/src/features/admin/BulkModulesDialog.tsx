@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react'
+import { useState } from 'react'
 
 import { Dialog } from '../../components/Dialog'
 import { PageState } from '../../components/PageState'
@@ -91,33 +91,34 @@ export function BulkModulesDialog({ rows, onClose, onDone }: Props) {
             <strong>{PRECEDENCE}</strong> To put someone back on their group’s setting, use Manage →
             Modules → Follow group for that person.
           </p>
-          <div className={page.moduleChoices} role="group" aria-label="Modules">
-            {loaded.data.modules.map((m) => (
-              <Fragment key={m.id}>
-                <PartRow part={m} choice={picked[m.id] ?? 'keep'} onChange={choose(m.id)} />
-                <LessonChoices
-                  module={m.title}
-                  total={m.lessons?.length ?? 0}
-                  off={(m.lessons ?? []).filter((l) => l.status === 'disabled').length}
-                  open={(m.lessons ?? []).some(
-                    (l) => l.status === 'disabled' || l.status === 'mixed',
-                  )}
-                >
-                  <div className={page.moduleChoices}>
-                    {(m.lessons ?? []).map((l) => (
-                      <PartRow
-                        key={l.id}
-                        part={l}
-                        what="lesson"
-                        choice={picked[l.id] ?? 'keep'}
-                        onChange={choose(l.id)}
-                      />
-                    ))}
-                  </div>
-                </LessonChoices>
-              </Fragment>
-            ))}
-          </div>
+          <ul className={page.accessList} aria-label="Modules">
+            {loaded.data.modules.map((m) => {
+              const lessons = m.lessons ?? []
+              return (
+                <li key={m.id}>
+                  <PartRow part={m} choice={picked[m.id] ?? 'keep'} onChange={choose(m.id)} />
+                  <LessonChoices
+                    module={m.title}
+                    total={lessons.length}
+                    off={lessons.filter((l) => l.status === 'disabled').length}
+                    open={lessons.some((l) => l.status === 'disabled' || l.status === 'mixed')}
+                  >
+                    <div className={page.accessLessons}>
+                      {lessons.map((l) => (
+                        <PartRow
+                          key={l.id}
+                          part={l}
+                          what="lesson"
+                          choice={picked[l.id] ?? 'keep'}
+                          onChange={choose(l.id)}
+                        />
+                      ))}
+                    </div>
+                  </LessonChoices>
+                </li>
+              )
+            })}
+          </ul>
         </div>
       )}
       {impact.problem && (
@@ -158,13 +159,15 @@ function PartRow({
     (v) => `Not in v${v.version} for ${plural(v.people, 'person', 'people')}`,
   )
   return (
-    <>
+    <div className={page.accessRow}>
       <span>
         {m.title}
-        {notes.length > 0 && <span className={page.muted}> · {notes.join(' · ')}</span>}
-        {missing.length > 0 && <span className={page.older}> · {missing.join(' · ')}</span>}
+        <span className={page.accessMeta}>
+          <span>{statusText(m)}</span>
+          {notes.length > 0 && ` · ${notes.join(' · ')}`}
+          {missing.length > 0 && <span className={page.older}> · {missing.join(' · ')}</span>}
+        </span>
       </span>
-      <span className={page.muted}>{statusText(m)}</span>
       <select
         className="input"
         aria-label={m.title}
@@ -177,7 +180,7 @@ function PartRow({
         <option value="on">Enable for all selected</option>
         <option value="off">Disable for all selected</option>
       </select>
-    </>
+    </div>
   )
 }
 

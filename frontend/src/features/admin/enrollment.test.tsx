@@ -672,7 +672,7 @@ describe('choosing modules', () => {
     expect(review).toBeDisabled() // nothing changed yet
     expect(within(dialog).getByLabelText('Pipelines')).toHaveValue('group')
     expect(within(dialog).getByLabelText('Escalations')).toHaveValue('on')
-    expect(dialog).toHaveTextContent('Own setting (matches group)')
+    expect(within(dialog).getByLabelText('Pipelines')).toHaveTextContent('Follow group (off)')
 
     fireEvent.change(within(dialog).getByLabelText('Pipelines'), { target: { value: 'on' } })
     fireEvent.click(review)
