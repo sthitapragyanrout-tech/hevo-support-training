@@ -4,7 +4,7 @@ import { Dialog } from '../../components/Dialog'
 import { adminApi, type EnrollOptions, type EnrollResult, type Person } from './adminApi'
 import { hasTarget, targetBody, type Target } from './targetModel'
 import { EnrollTarget } from './EnrollTarget'
-import { ModuleChecklist, moduleBody } from './ModuleChecklist'
+import { everything, ModuleChecklist, moduleBody, type ModulePick } from './ModuleChecklist'
 import { StartDateField } from './StartDateField'
 import { useDebounced, useQuery } from './useQuery'
 import styles from './people.module.css'
@@ -32,8 +32,8 @@ export function EnrollDialog({ options, onClose, onDone, group }: Props) {
   const [mentor, setMentor] = useState('')
   const [startsOn, setStartsOn] = useState('')
   const [search, setSearch] = useState('')
-  // null = every module (the default); otherwise the ticked module ids.
-  const [picked, setPicked] = useState<number[] | null>(null)
+  // null = everything (the default); otherwise the modules and lessons chosen.
+  const [picked, setPicked] = useState<ModulePick | null>(null)
   const [chosen, setChosen] = useState<Person[]>([])
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
@@ -47,7 +47,7 @@ export function EnrollDialog({ options, onClose, onDone, group }: Props) {
   )
   const ids = new Set(chosen.map((p) => p.id))
   const modules = courseId ? (options.courses.find((c) => c.id === courseId)?.modules ?? []) : []
-  const ticked = picked ?? modules.map((m) => m.id)
+  const pick = picked ?? everything(modules)
 
   function toggle(person: Person) {
     setChosen((list) =>
@@ -66,7 +66,7 @@ export function EnrollDialog({ options, onClose, onDone, group }: Props) {
         ...targetBody(target),
         mentor_id: mentor ? Number(mentor) : null,
         ...(startsOn ? { starts_on: startsOn } : {}),
-        ...(target.kind === 'course' ? moduleBody(modules, ticked) : {}),
+        ...(target.kind === 'course' ? moduleBody(modules, pick) : {}),
       })
       setResults(reply.results)
     } catch (err) {
@@ -148,7 +148,7 @@ export function EnrollDialog({ options, onClose, onDone, group }: Props) {
               busy ||
               chosen.length === 0 ||
               !hasTarget(target) ||
-              (modules.length > 1 && ticked.length === 0)
+              (modules.length > 0 && pick.ticked.length === 0)
             }
             onClick={() => void submit()}
           >
@@ -181,7 +181,7 @@ export function EnrollDialog({ options, onClose, onDone, group }: Props) {
           onMentor={setMentor}
           fixed={group !== undefined}
         />
-        <ModuleChecklist modules={modules} ticked={ticked} onChange={setPicked} />
+        <ModuleChecklist modules={modules} pick={pick} onChange={setPicked} />
         <StartDateField value={startsOn} onChange={setStartsOn} />
         <div className={page.stack}>
           <label className={styles.field}>

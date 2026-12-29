@@ -96,7 +96,7 @@ class TestSwitchedOffModulesFollowTheLearner:
         row.refresh_from_db()
         assert row.version == v2
         assert modules.excluded_of(row) == {v2_module(v2, "Beta").pk}
-        assert access.disabled_module_ids(world["lea"], v2) == {v2_module(v2, "Beta").pk}
+        assert access.disabled_node_ids(world["lea"], v2) == {v2_module(v2, "Beta").pk}
 
     def test_a_renamed_module_is_still_the_same_module(self, world):
         row = enroll(world, enabled=["Alpha"])
@@ -223,7 +223,7 @@ class TestNeverLeavingThemWithNothing:
         v2 = publish_v2(world, delete="alpha", add_module="Gamma")
         assert migration.preview(row)["can_apply"] is True
         migration.apply(row, to_version_id=v2.pk)
-        assert access.disabled_module_ids(world["lea"], v2) == {v2_module(v2, "Beta").pk}
+        assert access.disabled_node_ids(world["lea"], v2) == {v2_module(v2, "Beta").pk}
 
     def test_switching_every_new_module_off_is_refused(self, world):
         row = enroll(world, enabled=["Alpha"])

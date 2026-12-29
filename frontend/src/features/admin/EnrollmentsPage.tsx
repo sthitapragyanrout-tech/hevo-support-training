@@ -10,6 +10,7 @@ import { BulkModulesDialog } from './BulkModulesDialog'
 import { EnrollDialog } from './EnrollDialog'
 import { formatWhen } from './format'
 import { GroupDialog } from './GroupDialog'
+import { plural } from './impact'
 import { IconButton } from '../../components/IconButton'
 import { BulkMoveDialog } from './BulkMoveDialog'
 import { MarkCompleteDialog } from './MarkCompleteDialog'
@@ -151,6 +152,11 @@ export function EnrollmentsPage() {
               {e.modules.enabled} of {e.modules.total} modules
             </span>
           )}
+          {e.lessons && e.lessons.enabled < e.lessons.total && (
+            <span className={styles.sub}>
+              {plural(e.lessons.total - e.lessons.enabled, 'lesson', 'lessons')} off
+            </span>
+          )}
           {e.program && <span className={styles.sub}>Group: {e.program.name}</span>}
         </span>
       ),
@@ -186,7 +192,7 @@ export function EnrollmentsPage() {
                 label={`Start date for ${e.user.name}`}
                 onClick={() => setOpen({ kind: 'startDate', row: e })}
               />
-              {e.modules.total > 1 && (
+              {(e.modules.total > 1 || (e.lessons?.total ?? 0) > 1) && (
                 <IconButton
                   icon="modules"
                   label={`Modules for ${e.user.name}`}

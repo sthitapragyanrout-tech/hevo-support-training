@@ -4,7 +4,7 @@ import { Dialog } from '../../components/Dialog'
 import { adminApi, type BulkReply, type EnrollOptions } from './adminApi'
 import { hasTarget, targetBody, type Target } from './targetModel'
 import { EnrollTarget } from './EnrollTarget'
-import { ModuleChecklist, moduleBody } from './ModuleChecklist'
+import { everything, ModuleChecklist, moduleBody, type ModulePick } from './ModuleChecklist'
 import { StartDateField } from './StartDateField'
 import styles from './people.module.css'
 import page from './enrollment.module.css'
@@ -22,8 +22,8 @@ export function BulkEnrollDialog({ options, onClose, onDone }: Props) {
   const [target, setTarget] = useState<Target>({ kind: 'course', id: '' })
   const [mentor, setMentor] = useState('')
   const [text, setText] = useState('')
-  // null = every module (the default); otherwise the ticked module ids, for everyone on the list.
-  const [picked, setPicked] = useState<number[] | null>(null)
+  // null = everything (the default); otherwise the modules and lessons chosen, for everyone on the list.
+  const [picked, setPicked] = useState<ModulePick | null>(null)
   const [startsOn, setStartsOn] = useState('')
   const [reply, setReply] = useState<BulkReply | null>(null)
   const [busy, setBusy] = useState(false)
@@ -31,14 +31,14 @@ export function BulkEnrollDialog({ options, onClose, onDone }: Props) {
 
   const courseId = target.kind === 'course' && target.id ? Number(target.id) : undefined
   const modules = courseId ? (options.courses.find((c) => c.id === courseId)?.modules ?? []) : []
-  const ticked = picked ?? modules.map((m) => m.id)
+  const pick = picked ?? everything(modules)
 
   const body = (apply: boolean) => ({
     text,
     ...targetBody(target),
     mentor_id: mentor ? Number(mentor) : null,
     ...(startsOn ? { starts_on: startsOn } : {}),
-    ...(target.kind === 'course' ? moduleBody(modules, ticked) : {}),
+    ...(target.kind === 'course' ? moduleBody(modules, pick) : {}),
     apply,
   })
 
@@ -113,7 +113,7 @@ export function BulkEnrollDialog({ options, onClose, onDone }: Props) {
                   busy ||
                   !text.trim() ||
                   !hasTarget(target) ||
-                  (modules.length > 1 && ticked.length === 0)
+                  (modules.length > 0 && pick.ticked.length === 0)
                 }
                 onClick={() => void run(false)}
               >
@@ -144,10 +144,10 @@ export function BulkEnrollDialog({ options, onClose, onDone }: Props) {
             />
             <ModuleChecklist
               modules={modules}
-              ticked={ticked}
+              pick={pick}
               legend="Modules for everyone newly enrolled"
-              onChange={(ids) => {
-                setPicked(ids)
+              onChange={(p) => {
+                setPicked(p)
                 setReply(null)
               }}
             />

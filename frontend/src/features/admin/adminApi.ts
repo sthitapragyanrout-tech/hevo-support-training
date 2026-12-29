@@ -921,6 +921,8 @@ export interface EnrollmentRow {
   mentor: Person | null
   /** How many of the course's modules they get. */
   modules: { enabled: number; total: number }
+  /** The same for its lessons, each counted by its own setting. */
+  lessons?: { enabled: number; total: number }
   state: EnrollmentState
   source: string
   enrolled_at: string
@@ -930,11 +932,17 @@ export interface EnrollmentRow {
   withdrawn_reason: string
 }
 
+export interface ModuleWithLessons {
+  id: number
+  title: string
+  lessons?: { id: number; title: string }[]
+}
+
 export interface EnrollOptions {
   courses: {
     id: number
     title: string
-    modules: { id: number; title: string }[]
+    modules: ModuleWithLessons[]
   }[]
   programs: { id: number; name: string; course_ids: number[] }[]
   mentors: Person[]
@@ -948,7 +956,7 @@ export interface ImpactPerson {
   modules: string[]
 }
 
-/** What an intern did in the modules they would lose (kept, just not counted). */
+/** What an intern did in the modules and lessons they would lose (kept, just not counted). */
 export interface ImpactWork {
   lessons_done: number
   lessons_total: number
@@ -957,7 +965,7 @@ export interface ImpactWork {
   videos_watched: number
 }
 
-/** A change to who gets which modules, shown before it is made. Confirm with `impact_token`;
+/** A change to who gets which modules and lessons, shown before it is made. Confirm with `impact_token`;
  * a 409 carries a fresh preview when something changed meanwhile. */
 export interface ImpactPreview {
   impact_token: string
@@ -968,7 +976,7 @@ export interface ImpactPreview {
   /** A group change: how many keep their own setting. */
   keep_own_setting?: number
   changed_modules?: string[]
-  /** One intern's own settings: each module that changes. */
+  /** One intern's own settings: each module or lesson that changes. */
   modules?: {
     id: number
     title: string
@@ -990,24 +998,27 @@ export interface ImpactPreview {
   }
 }
 
-/** Module access for several people on one course: per module, how they stand now. */
+/** How several people stand on one module or lesson. */
+export interface BulkModuleState {
+  id: number
+  title: string
+  status: 'enabled' | 'disabled' | 'mixed' | 'missing'
+  on: number
+  off: number
+  held: number
+  missing: number
+  own_on: number
+  own_off: number
+  missing_in: { version: number; people: number }[]
+  group_off: { group: string; people: number }[]
+}
+
+/** Module and lesson access for several people on one course: how they stand now. */
 export interface BulkModuleStates {
   course: { id: number; title: string }
   people: number
   withdrawn: number
-  modules: {
-    id: number
-    title: string
-    status: 'enabled' | 'disabled' | 'mixed' | 'missing'
-    on: number
-    off: number
-    held: number
-    missing: number
-    own_on: number
-    own_off: number
-    missing_in: { version: number; people: number }[]
-    group_off: { group: string; people: number }[]
-  }[]
+  modules: (BulkModuleState & { lessons?: BulkModuleState[] })[]
 }
 
 /** What enabling or disabling modules for several people would do. Confirm with the token. */
@@ -1023,7 +1034,12 @@ export interface BulkModulesPreview {
     /** Already had this own setting. */
     keeping_own: number
   } & (
-    | { action: 'on'; gaining: number }
+    | {
+        action: 'on'
+        gaining: number
+        /** A lesson switched on while its module is off for them: they still can't see it. */
+        module_off?: number
+      }
     | {
         action: 'off'
         losing: number
@@ -1043,13 +1059,14 @@ export type ModuleState = 'on' | 'off' | 'held'
 
 /** A course's modules and its groups' settings (the group × module grid). */
 export interface CourseGroupModules {
-  modules: { id: number; title: string }[]
+  modules: ModuleWithLessons[]
   groups: {
     id: number
     name: string
     /** False: the group no longer includes the course; its settings are kept. */
     linked: boolean
     off_module_ids: number[]
+    off_lesson_ids?: number[]
     people: number
   }[]
 }
@@ -1058,15 +1075,19 @@ export interface CourseGroupModules {
 export interface EnrollmentModules {
   group?: string | null
   active: boolean
-  modules: {
-    id: number
-    title: string
-    enabled: boolean
-    group_says?: 'on' | 'off'
-    /** Their own setting; null: they follow the group. */
-    own?: 'on' | 'off' | null
-    state?: ModuleState
-  }[]
+  modules: (EnrollmentPart & { lessons?: EnrollmentPart[] })[]
+}
+
+/** One module or lesson, as it stands for one learner. A lesson's is its own, whatever its
+ * module's is. */
+export interface EnrollmentPart {
+  id: number
+  title: string
+  enabled: boolean
+  group_says?: 'on' | 'off'
+  /** Their own setting; null: they follow the group. */
+  own?: 'on' | 'off' | null
+  state?: ModuleState
 }
 
 export interface PickPerson extends Person {
@@ -1227,6 +1248,16 @@ export interface MovePreview {
     title: string
     status: 'on' | 'off' | 'new'
     enabled: boolean
+    /** New, and off because their group has it off. */
+    group_off?: boolean
+    /** Its lessons that are new here or stay off. */
+    lessons?: {
+      id: number
+      title: string
+      status: 'off' | 'new'
+      enabled: boolean
+      group_off?: boolean
+    }[]
   }[]
   lessons?: MoveLesson[]
   removed?: {
@@ -1436,6 +1467,7 @@ export const adminApi = {
     program_id?: number
     mentor_id?: number | null
     module_ids?: number[]
+    off_lesson_ids?: number[]
     starts_on?: string | null
   }) => request<{ results: EnrollResult[] }>(admin('enrollments/'), send('POST', body)),
   bulkEnroll: (body: {
@@ -1444,6 +1476,7 @@ export const adminApi = {
     program_id?: number
     mentor_id?: number | null
     module_ids?: number[]
+    off_lesson_ids?: number[]
     starts_on?: string | null
     apply: boolean
   }) => request<BulkReply>(admin('enrollments/bulk/'), send('POST', body)),
@@ -1496,24 +1529,34 @@ export const adminApi = {
       admin('enrollments/bulk/modules/'),
       send('POST', { enrollment_ids: ids, changes, impact_token: token }),
     ),
-  /** Their own module settings, exactly (a module left out follows the group). */
-  setOwnModules: (id: number, overrides: Record<number, 'on' | 'off'>, token?: string) =>
+  /** Their own module and lesson settings, exactly (one left out follows the group). */
+  setOwnModules: (
+    id: number,
+    overrides: Record<number, 'on' | 'off'>,
+    lessonOverrides: Record<number, 'on' | 'off'>,
+    token?: string,
+  ) =>
     request<{ preview?: ImpactPreview; saved?: boolean }>(
       admin(`enrollments/${id}/modules/`),
-      send('PUT', { overrides, impact_token: token }),
+      send('PUT', { overrides, lesson_overrides: lessonOverrides, impact_token: token }),
     ),
   courseGroupModules: (courseId: number | string) =>
     request<CourseGroupModules>(admin(`courses/${courseId}/groups/modules/`)),
-  /** Exactly the modules off for a group on a course: without a token, the preview. */
+  /** Exactly the modules and lessons off for a group on a course: without a token, the preview. */
   setGroupModules: (
     courseId: number | string,
     programId: number,
     offModuleIds: number[],
+    offLessonIds: number[],
     token?: string,
   ) =>
     request<{ preview: ImpactPreview; saved?: boolean }>(
       admin(`courses/${courseId}/groups/${programId}/modules/`),
-      send('PUT', { off_module_ids: offModuleIds, impact_token: token }),
+      send('PUT', {
+        off_module_ids: offModuleIds,
+        off_lesson_ids: offLessonIds,
+        impact_token: token,
+      }),
     ),
   enrollmentModules: (id: number) =>
     request<EnrollmentModules>(admin(`enrollments/${id}/modules/`)),

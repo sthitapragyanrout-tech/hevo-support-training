@@ -233,7 +233,7 @@ class TestWhatLearnersSee:
         from apps.enrollment import rules
         from apps.enrollment.models import GroupModuleSetting, Program
 
-        # Held needs a group switch-off on the course (`rules.held_module_ids`); the open ticket
+        # Held needs a group switch-off on the course (`rules.held_node_ids`); the open ticket
         # that makes it held is faked.
         GroupModuleSetting.objects.create(
             program=Program.objects.create(name="Elsewhere"),
@@ -241,7 +241,7 @@ class TestWhatLearnersSee:
             available=False,
         )
         monkeypatch.setattr(
-            rules, "held_module_ids", lambda user, version: frozenset({setup["mods"][1].pk})
+            rules, "held_node_ids", lambda user, version: frozenset({setup["mods"][1].pk})
         )
         (item,) = after_of(setup["learner"], setup["version"])
         assert item["state"] == "read_only"

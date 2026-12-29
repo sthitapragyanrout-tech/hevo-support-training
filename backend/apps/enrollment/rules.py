@@ -1,20 +1,24 @@
-"""Which modules an intern gets: the one rule.
+"""Which modules and lessons an intern gets: the one rule.
 
-For an active enrollment and a module of its version, in order:
+For an active enrollment and a module or lesson of its version, in order:
 
 1. the intern's own setting (`ModuleOverride`), if any: always on, or always off;
 2. else their group's setting on that course (`GroupModuleSetting`), if any;
 3. else on (also with no group).
 
-Settings are keyed by the module's first copy, so they hold across versions.
+Settings are keyed by the module's (or lesson's) first copy, so they hold across versions.
 
-One exception, only for step 2: a module the group turns off while the intern has a practice
-ticket open in it stays theirs until that ticket ends (**held**). While held it is read-only
-except for that ticket: no new ticket, attempt or completion (see `is_node_held`). An intern's
-own "always off" with a ticket open is refused instead (`modules.set_overrides`).
+A lesson is settled on its own, whatever its module says; what the learner gets is then a lesson
+that is on, in a module that is on. So switching a module off and on again brings its lessons
+back exactly as they were set. A new lesson is on, like a new module.
 
-The result is stored as `ModuleExclusion` rows (the modules that are off), which every reader
-uses; `refresh` rewrites them for the given enrollments and must be called, under the
+One exception, only for step 2: a module or lesson the group turns off while the intern has a
+practice ticket open in it stays theirs until that ticket ends (**held**). While held it is
+read-only except for that ticket: no new ticket, attempt or completion (see `is_node_held`).
+An intern's own "always off" with a ticket open is refused instead (`modules.set_overrides`).
+
+The result is stored as `ModuleExclusion` rows (the modules and lessons that are off), which
+every reader uses; `refresh` rewrites them for the given enrollments and must be called, under the
 enrollment's lock, after any change to a rule, a group, a version or a ticket's state.
 """
 
@@ -56,12 +60,14 @@ def roots(node_ids: Iterable[int]) -> dict[int, int]:
     return current
 
 
-def modules_by_version(version_ids: Iterable[int]) -> dict[int, list[int]]:
+SWITCHABLE = (ContentNode.Kind.SEGMENT, ContentNode.Kind.TOPIC)
+
+
+def nodes_by_version(version_ids: Iterable[int]) -> dict[int, list[int]]:
+    """{version: its modules and lessons}, everything that can be switched on or off."""
     found: dict[int, list[int]] = defaultdict(list)
     for pk, version_id in (
-        ContentNode.objects.filter(
-            course_version_id__in=set(version_ids), kind=ContentNode.Kind.SEGMENT
-        )
+        ContentNode.objects.filter(course_version_id__in=set(version_ids), kind__in=SWITCHABLE)
         .order_by("order", "id")
         .values_list("pk", "course_version_id")
     ):
@@ -69,24 +75,48 @@ def modules_by_version(version_ids: Iterable[int]) -> dict[int, list[int]]:
     return found
 
 
-def live_ticket_modules(user_ids: Iterable[int]) -> dict[int, set[int]]:
-    """The modules (version nodes) each user has a practice ticket open in."""
+def modules_of_lessons(node_ids: Iterable[int]) -> dict[int, int]:
+    """{lesson: its module} for the lessons among these nodes (one query)."""
+    return {
+        pk: parent_id
+        for pk, parent_id in ContentNode.objects.filter(
+            pk__in=set(node_ids), kind=ContentNode.Kind.TOPIC
+        ).values_list("pk", "parent_id")
+        if parent_id is not None
+    }
+
+
+def effective(mine: dict[int, State], module_of: dict[int, int]) -> dict[int, State]:
+    """One enrollment's `states`, with each lesson as the learner has it: off when its module is
+    off, held when its module is held."""
+    out = dict(mine)
+    for lesson, module in module_of.items():
+        if lesson not in mine or mine[lesson] == "off":
+            continue
+        state = mine.get(module, "on")
+        if state != "on":
+            out[lesson] = state
+    return out
+
+
+def live_ticket_nodes(user_ids: Iterable[int]) -> dict[int, set[int]]:
+    """The modules and lessons (version nodes) each user has a practice ticket open in."""
     from apps.bot_sim.models import SimSession
 
     found: dict[int, set[int]] = defaultdict(set)
-    for user_id, kind, parent, grandparent in SimSession.objects.filter(
+    for user_id, kind, node, parent, grandparent in SimSession.objects.filter(
         user_id__in=set(user_ids),
         preview=False,
         state__in=[SimSession.State.OPEN, SimSession.State.FINISHING],
     ).values_list(
         "user_id",
         "activity__content_node__kind",
+        "activity__content_node_id",
         "activity__content_node__parent_id",
         "activity__content_node__parent__parent_id",
     ):
-        module = parent if kind == ContentNode.Kind.TOPIC else grandparent
-        if module is not None:
-            found[user_id].add(module)
+        places = (node, parent) if kind == ContentNode.Kind.TOPIC else (parent, grandparent)
+        found[user_id].update(p for p in places if p is not None)
     return found
 
 
@@ -98,16 +128,16 @@ def states(
     settings_of: dict[tuple[int, int], bool] | None = None,
     tickets_of: dict[int, set[int]] | None = None,
 ) -> dict[int, dict[int, State]]:
-    """{enrollment id: {module id of its version: on | off | held}}, for active enrollments.
+    """{enrollment id: {module or lesson id of its version: on | off | held}}, for active ones.
 
     The keyword arguments replace what is stored, to work out what a change *would* do
     (`program_of`: enrollment → group; `overrides_of`: enrollment → {first copy: on?};
-    `settings_of`: (group, first copy) → on?; `tickets_of`: user → modules with a ticket open)."""
+    `settings_of`: (group, first copy) → on?; `tickets_of`: user → what has a ticket open in it)."""
     rows = [e for e in enrollments if e.state == Enrollment.State.ACTIVE]
     if not rows:
         return {}
-    modules = modules_by_version({e.version_id for e in rows})
-    root_of = roots({m for ms in modules.values() for m in ms})
+    nodes = nodes_by_version({e.version_id for e in rows})
+    root_of = roots({n for ns in nodes.values() for n in ns})
     ids = [e.pk for e in rows]
     stored_overrides: dict[int, dict[int, bool]] = defaultdict(dict)
     for enrollment_id, module_id, available in ModuleOverride.objects.filter(
@@ -129,7 +159,7 @@ def states(
     tickets = (
         tickets_of
         if tickets_of is not None
-        else (live_ticket_modules({e.user_id for e in rows}) if stored_settings else {})
+        else (live_ticket_nodes({e.user_id for e in rows}) if stored_settings else {})
     )
     out: dict[int, dict[int, State]] = {}
     for e in rows:
@@ -140,7 +170,7 @@ def states(
         )
         group = groups.get(e.pk)
         mine: dict[int, State] = {}
-        for m in modules.get(e.version_id, []):
+        for m in nodes.get(e.version_id, []):
             root = root_of[m]
             if root in own:
                 mine[m] = "on" if own[root] else "off"
@@ -182,9 +212,9 @@ def refresh(enrollments: Iterable[Enrollment]) -> dict[int, tuple[set[int], set[
     return changed
 
 
-def held_module_ids(user, version) -> frozenset[int]:
-    """The modules of `version` held for `user` (see the module docstring). Cheap when nobody's
-    group switches anything off on this course (one query)."""
+def held_node_ids(user, version) -> frozenset[int]:
+    """The modules and lessons of `version` held for `user` (see the module docstring). Cheap when
+    nobody's group switches anything off on this course (one query)."""
     if user is None or not getattr(user, "is_authenticated", False):
         return frozenset()
     if not GroupModuleSetting.objects.filter(
@@ -199,12 +229,11 @@ def held_module_ids(user, version) -> frozenset[int]:
 
 
 def is_node_held(user, node: ContentNode) -> bool:
-    from .access import module_id_of
+    from .access import is_in, module_id_of
 
-    module_id = module_id_of(node)
-    if module_id is None:
+    if module_id_of(node) is None:
         return False
-    return module_id in held_module_ids(user, node.course_version)
+    return is_in(node, held_node_ids(user, node.course_version))
 
 
 def drifted(enrollments: Iterable[Enrollment]) -> list[int]:

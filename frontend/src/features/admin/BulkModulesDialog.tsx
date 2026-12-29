@@ -1,14 +1,15 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 
 import { Dialog } from '../../components/Dialog'
 import { PageState } from '../../components/PageState'
 import {
   adminApi,
-  type BulkModuleStates,
+  type BulkModuleState,
   type BulkModulesPreview,
   type EnrollmentRow,
 } from './adminApi'
 import { plural, useImpactFor, workText } from './impact'
+import { LessonChoices } from './LessonChoices'
 import { useQuery } from './useQuery'
 import styles from './people.module.css'
 import page from './enrollment.module.css'
@@ -20,13 +21,12 @@ interface Props {
 }
 
 type Choice = 'keep' | 'on' | 'off'
-type Module = BulkModuleStates['modules'][number]
 
 const PRECEDENCE =
-  'These changes create individual module settings for the selected learners. They take precedence over group settings, now and later.'
+  'These changes create individual settings for the selected learners. They take precedence over group settings, now and later.'
 
-/** Enable or disable modules for the ticked learners on one course: each change writes the same
- * Always on / Always off setting as the one-person dialog, only for the modules changed. Shows
+/** Enable or disable modules and lessons for the ticked learners on one course: each change writes the same
+ * Always on / Always off setting as the one-person dialog, only for the ones changed. Shows
  * what changes, person by person, before saving; all or nothing. */
 export function BulkModulesDialog({ rows, onClose, onDone }: Props) {
   const ids = rows.map((r) => r.id)
@@ -39,6 +39,7 @@ export function BulkModulesDialog({ rows, onClose, onDone }: Props) {
   )
   const people = plural(rows.length, 'person', 'people')
   const preview = impact.preview
+  const choose = (id: number) => (c: Choice) => setPicked((p) => ({ ...p, [id]: c }))
   const blocked = (preview?.blocked.length ?? 0) > 0
 
   async function confirm() {
@@ -83,8 +84,8 @@ export function BulkModulesDialog({ rows, onClose, onDone }: Props) {
       ) : (
         <div className={page.stack}>
           <p className={page.note}>
-            On <strong>{loaded.data.course.title}</strong>. Leave a module on <em>No change</em> to
-            keep everyone’s setting for it exactly as it is.
+            On <strong>{loaded.data.course.title}</strong>. Leave a module or lesson on{' '}
+            <em>No change</em> to keep everyone’s setting for it exactly as it is.
           </p>
           <p className={page.note}>
             <strong>{PRECEDENCE}</strong> To put someone back on their group’s setting, use Manage →
@@ -92,12 +93,29 @@ export function BulkModulesDialog({ rows, onClose, onDone }: Props) {
           </p>
           <div className={page.moduleChoices} role="group" aria-label="Modules">
             {loaded.data.modules.map((m) => (
-              <ModuleRow
-                key={m.id}
-                module={m}
-                choice={picked[m.id] ?? 'keep'}
-                onChange={(c) => setPicked((p) => ({ ...p, [m.id]: c }))}
-              />
+              <Fragment key={m.id}>
+                <PartRow part={m} choice={picked[m.id] ?? 'keep'} onChange={choose(m.id)} />
+                <LessonChoices
+                  module={m.title}
+                  total={m.lessons?.length ?? 0}
+                  off={(m.lessons ?? []).filter((l) => l.status === 'disabled').length}
+                  open={(m.lessons ?? []).some(
+                    (l) => l.status === 'disabled' || l.status === 'mixed',
+                  )}
+                >
+                  <div className={page.moduleChoices}>
+                    {(m.lessons ?? []).map((l) => (
+                      <PartRow
+                        key={l.id}
+                        part={l}
+                        what="lesson"
+                        choice={picked[l.id] ?? 'keep'}
+                        onChange={choose(l.id)}
+                      />
+                    ))}
+                  </div>
+                </LessonChoices>
+              </Fragment>
             ))}
           </div>
         </div>
@@ -111,7 +129,7 @@ export function BulkModulesDialog({ rows, onClose, onDone }: Props) {
   )
 }
 
-function statusText(m: Module): string {
+function statusText(m: BulkModuleState): string {
   const present = m.on + m.held + m.off
   if (m.status === 'missing') return 'Not in their version'
   if (m.status === 'enabled') return `On for all ${present}`
@@ -119,12 +137,15 @@ function statusText(m: Module): string {
   return `Mixed: on for ${m.on + m.held}, off for ${m.off}`
 }
 
-function ModuleRow({
-  module: m,
+/** A module or a lesson: how they stand on it, and what to do. */
+function PartRow({
+  part: m,
+  what = 'module',
   choice,
   onChange,
 }: {
-  module: Module
+  part: BulkModuleState
+  what?: 'module' | 'lesson'
   choice: Choice
   onChange: (c: Choice) => void
 }) {
@@ -149,7 +170,7 @@ function ModuleRow({
         aria-label={m.title}
         value={choice}
         disabled={m.missing > 0}
-        title={m.missing > 0 ? 'Not every selected learner’s version has this module' : undefined}
+        title={m.missing > 0 ? `Not every selected learner’s version has this ${what}` : undefined}
         onChange={(e) => onChange(e.target.value as Choice)}
       >
         <option value="keep">No change</option>
@@ -173,7 +194,7 @@ function Review({ preview, changed }: { preview: BulkModulesPreview; changed: bo
         <div role="alert">
           <p className={styles.problem}>
             Can’t apply: {n(preview.blocked.length)} {preview.blocked.length === 1 ? 'has' : 'have'}{' '}
-            a practice ticket open in a module you are switching off. Nothing will be changed.
+            a practice ticket open in something you are switching off. Nothing will be changed.
           </p>
           <ul className={page.list}>
             {preview.blocked.map((b) => (
@@ -205,12 +226,14 @@ function Review({ preview, changed }: { preview: BulkModulesPreview; changed: bo
             {m.action === 'on' &&
               m.held > 0 &&
               ` ${n(m.held)} had it only until their practice ticket ends; now they keep it.`}
+            {m.action === 'on' &&
+              (m.module_off ?? 0) > 0 &&
+              ` ${n(m.module_off ?? 0)} won’t see it yet: its module is off for them.`}
             {m.action === 'off' && m.with_work.length > 0 && (
               <ul className={page.list}>
                 {m.with_work.map((p) => (
                   <li key={p.enrollment_id}>
-                    {p.name}: {workText(p.work)}. It is kept and comes back if they get the module
-                    again.
+                    {p.name}: {workText(p.work)}. It is kept and comes back if they get it again.
                   </li>
                 ))}
               </ul>

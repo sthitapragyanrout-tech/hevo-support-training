@@ -46,11 +46,20 @@ function describe(a: MoveActivity, from: number): string {
     : `Changed${what}. What they did here (${work}) stays on version ${from} as history, and they do it afresh.`
 }
 
+/** A module or lesson the move has something to say about. */
+interface MovePart {
+  id: number
+  title: string
+  what: 'module' | 'lesson'
+  status: 'on' | 'off' | 'new'
+  group_off?: boolean
+}
+
 /** What moving a learner to the newest version would do, exactly (the server runs it for real and
  * rolls it back), with a tick to carry a changed activity's results across anyway. */
 export function MoveDialog({ row, onClose, onDone }: Props) {
   const [carry, setCarry] = useState<number[]>([])
-  // New modules the trainer chose to switch off as part of this move.
+  // New modules and lessons the trainer chose to switch off as part of this move.
   const [newOff, setNewOff] = useState<number[]>([])
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
@@ -82,6 +91,17 @@ export function MoveDialog({ row, onClose, onDone }: Props) {
   }
 
   const c = data?.counts
+  // What there is to say: each module that is new or off, and such lessons of the modules they
+  // already have (a new or switched-off module speaks for its own lessons).
+  const parts = (data?.modules ?? []).flatMap<MovePart>((m) =>
+    m.status === 'on'
+      ? (m.lessons ?? []).map((l) => ({
+          ...l,
+          title: `${m.title} › ${l.title}`,
+          what: 'lesson',
+        }))
+      : [{ ...m, what: 'module' }],
+  )
   return (
     <Dialog
       title={`Move ${row.user.name} to the newest version`}
@@ -169,32 +189,37 @@ export function MoveDialog({ row, onClose, onDone }: Props) {
             </ul>
           )}
 
-          {(data.modules ?? []).some((m) => m.status !== 'on') && (
+          {parts.length > 0 && (
             <section className={page.lesson}>
-              <h3>Modules</h3>
+              <h3>Modules and lessons</h3>
               <ul>
-                {(data.modules ?? [])
-                  .filter((m) => m.status === 'new')
-                  .map((m) => (
-                    <li key={m.id} className={page.item}>
-                      <strong>{m.title}</strong>
-                      <span className={page.muted}> · new in this version</span>
-                      <label className={page.carry}>
-                        <input
-                          type="checkbox"
-                          checked={!newOff.includes(m.id)}
-                          onChange={() => toggleNew(m.id)}
-                          aria-label={`Give them ${m.title}`}
-                        />
-                        Give them this module
-                      </label>
+                {parts
+                  .filter((p) => p.status === 'new')
+                  .map((p) => (
+                    <li key={p.id} className={page.item}>
+                      <strong>{p.title}</strong>
+                      <span className={page.muted}>
+                        {' '}
+                        · {p.group_off ? 'new, and off for their group' : 'new in this version'}
+                      </span>
+                      {!p.group_off && (
+                        <label className={page.carry}>
+                          <input
+                            type="checkbox"
+                            checked={!newOff.includes(p.id)}
+                            onChange={() => toggleNew(p.id)}
+                            aria-label={`Give them ${p.title}`}
+                          />
+                          Give them this {p.what}
+                        </label>
+                      )}
                     </li>
                   ))}
-                {(data.modules ?? [])
-                  .filter((m) => m.status === 'off')
-                  .map((m) => (
-                    <li key={m.id} className={page.item}>
-                      <strong>{m.title}</strong>
+                {parts
+                  .filter((p) => p.status === 'off')
+                  .map((p) => (
+                    <li key={p.id} className={page.item}>
+                      <strong>{p.title}</strong>
                       <span className={page.muted}> · stays off, as it is for them now</span>
                     </li>
                   ))}

@@ -22,7 +22,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 const BLOCKED: Record<string, string> = {
   withdrawn: 'withdrawn',
   missing: 'their version doesn’t have this lesson',
-  off: 'this module is switched off for them',
+  off: 'this lesson or its module is switched off for them',
 }
 
 /** Mark one or more lessons complete for the ticked people (all on one course): each lesson's

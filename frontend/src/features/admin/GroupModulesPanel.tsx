@@ -4,6 +4,7 @@ import { Dialog } from '../../components/Dialog'
 import { adminApi, type CourseGroupModules } from './adminApi'
 import { useImpact } from './impact'
 import { ImpactLists } from './ImpactPreview'
+import { LessonChoices } from './LessonChoices'
 import { useQuery } from './useQuery'
 import page from './enrollment.module.css'
 import styles from './people.module.css'
@@ -16,7 +17,7 @@ interface Props {
 
 type Group = CourseGroupModules['groups'][number]
 
-/** Which modules each group (L1, L2, …) gets on this course. An intern's own setting, set on
+/** Which modules and lessons each group (L1, L2, …) gets on this course. An intern's own setting, set on
  * the Enrollments page, wins over their group's. */
 export function GroupModulesPanel({ courseId, canEdit }: Props) {
   const loaded = useQuery(() => adminApi.courseGroupModules(courseId), `group-modules:${courseId}`)
@@ -35,20 +36,24 @@ export function GroupModulesPanel({ courseId, canEdit }: Props) {
     <section className={styles.section} aria-labelledby="group-modules">
       <h2 id="group-modules">Modules by group</h2>
       <p className={styles.sub}>
-        Which modules each group gets. Someone’s own setting (on the Enrollments page) wins over
+        Which modules and lessons each group gets. Someone’s own setting (on the Enrollments page) wins over
         their group’s.
       </p>
       <ul className={styles.rows}>
         {data.groups.map((g) => {
-          const off = data.modules.filter((m) => g.off_module_ids.includes(m.id))
+          const without = data.modules.flatMap((m) =>
+            g.off_module_ids.includes(m.id)
+              ? [m.title]
+              : (m.lessons ?? [])
+                  .filter((l) => g.off_lesson_ids?.includes(l.id))
+                  .map((l) => `${m.title} › ${l.title}`),
+          )
           return (
             <li key={g.id}>
               <div>
                 <strong>{g.name}</strong>
                 <p className={styles.sub}>
-                  {off.length === 0
-                    ? 'Every module.'
-                    : `Without ${off.map((m) => m.title).join(', ')}.`}{' '}
+                  {without.length === 0 ? 'Every module.' : `Without ${without.join(', ')}.`}{' '}
                   {g.people} {g.people === 1 ? 'person' : 'people'}.
                   {!g.linked && ' No longer includes this course; its settings are kept.'}
                 </p>
@@ -87,6 +92,11 @@ export function GroupModulesPanel({ courseId, canEdit }: Props) {
   )
 }
 
+const same = (a: number[], b: number[]) => a.length === b.length && a.every((id) => b.includes(id))
+
+const flip = (id: number) => (list: number[]) =>
+  list.includes(id) ? list.filter((x) => x !== id) : [...list, id]
+
 function GroupModulesDialog({
   courseId,
   group,
@@ -101,11 +111,13 @@ function GroupModulesDialog({
   onDone: (message: string) => void
 }) {
   const [off, setOff] = useState<number[]>(group.off_module_ids)
-  const impact = useImpact((token) => adminApi.setGroupModules(courseId, group.id, off, token))
+  const lessonsBefore = group.off_lesson_ids ?? []
+  const [lessonsOff, setLessonsOff] = useState<number[]>(lessonsBefore)
+  const impact = useImpact((token) =>
+    adminApi.setGroupModules(courseId, group.id, off, lessonsOff, token),
+  )
   const reviewing = impact.preview !== null
-  const unchanged =
-    off.length === group.off_module_ids.length &&
-    off.every((id) => group.off_module_ids.includes(id))
+  const unchanged = same(off, group.off_module_ids) && same(lessonsOff, lessonsBefore)
 
   async function confirm() {
     if (await impact.confirm()) onDone(`Saved the modules for ${group.name}.`)
@@ -144,22 +156,47 @@ function GroupModulesDialog({
       ) : (
         <div className={page.stack}>
           <p className={page.note}>
-            Tick the modules everyone in {group.name} gets. Someone’s own setting isn’t changed.
+            Tick the modules and lessons everyone in {group.name} gets. Someone’s own setting isn’t
+            changed.
           </p>
-          <fieldset className={page.stack}>
+          <fieldset className={page.modules}>
             <legend className="sr-only">Modules</legend>
-            {modules.map((m) => (
-              <label key={m.id}>
-                <input
-                  type="checkbox"
-                  checked={!off.includes(m.id)}
-                  onChange={(e) =>
-                    setOff((o) => (e.target.checked ? o.filter((x) => x !== m.id) : [...o, m.id]))
-                  }
-                />{' '}
-                {m.title}
-              </label>
-            ))}
+            <ul>
+              {modules.map((m) => (
+                <li key={m.id}>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={!off.includes(m.id)}
+                      onChange={() => setOff(flip(m.id))}
+                    />
+                    {m.title}
+                  </label>
+                  {!off.includes(m.id) && (
+                    <LessonChoices
+                      module={m.title}
+                      total={m.lessons?.length ?? 0}
+                      off={(m.lessons ?? []).filter((l) => lessonsOff.includes(l.id)).length}
+                    >
+                      <ul>
+                        {(m.lessons ?? []).map((l) => (
+                          <li key={l.id}>
+                            <label>
+                              <input
+                                type="checkbox"
+                                checked={!lessonsOff.includes(l.id)}
+                                onChange={() => setLessonsOff(flip(l.id))}
+                              />
+                              {l.title}
+                            </label>
+                          </li>
+                        ))}
+                      </ul>
+                    </LessonChoices>
+                  )}
+                </li>
+              ))}
+            </ul>
           </fieldset>
           {off.length === modules.length && (
             <p className={page.note}>A group needs at least one module.</p>

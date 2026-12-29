@@ -12,7 +12,7 @@ are not here (they wait for the scoring rules, "8b").
 * `Program`: a named, ordered set of courses (optional dates), so a cohort is enrolled in one step.
   It carries no weights or rules. A program is not an enrollment target by itself: enrolling "in a
   program" creates one enrollment per course.
-* `ModuleExclusion`: one module switched **off** for one enrollment (see "Which modules a learner
+* `ModuleExclusion`: one module or lesson switched **off** for one enrollment (see "Which modules a learner
   gets").
 * `VersionMove`: the durable record of moving a learner between versions (counts, what was
   carried, what was left behind).
@@ -66,6 +66,7 @@ By default an enrollment covers **every module** of the pinned version (a *modul
 a child of the course root). A trainer may switch some off **for one enrollment**
 (`ModuleExclusion`, stored as exclusions so "everything on" is no rows, and a module added by a
 later version is on unless someone says otherwise). At least one module must stay on.
+Everything here holds for a single **lesson** too; "Lessons" below says what is particular to one.
 
 * **Choosing.** Enroll with a checklist (`module_ids`, the ticked ones; absent = all), in the
   Enroll dialog or for a whole pasted list (one choice for everyone newly enrolled in that run;
@@ -73,7 +74,7 @@ later version is on unless someone says otherwise). At least one module must sta
   the Enrollments row (`GET/POST /admin/enrollments/{id}/modules/`). Enrolling someone who is
   already on the course never overwrites their choice; re-enrolling after a withdrawal starts from
   what is asked now (the old ids belonged to the old pin).
-* **What "off" does.** `access.disabled_module_ids(user, version)` is read at the same choke points
+* **What "off" does.** `access.disabled_node_ids(user, version)` is read at the same choke points
   as the access rule: the learner's course tree leaves the module out; `progress._activity` and
   `_lesson` refuse anything inside it (404, as for a course they aren't on), which covers start,
   complete, attempts, video watching, mentor-rated simulations and practice tickets;
@@ -87,13 +88,39 @@ later version is on unless someone says otherwise). At least one module must sta
   modules the learner has. Attempt-based reports (quiz results, exports) are unchanged and still
   include attempts made in a module that was later switched off.
 * **Moving versions.** Off modules stay off, followed through lineage (a renamed module is still the
-  same module). A module with no ancestor is **new**: on by default, and the preview lists it with
+  same module). A module with no ancestor is **new**: on unless their group has it off (then it
+  follows the group, with no setting of their own written), and the preview lists it with
   a toggle so the trainer can switch it off in the same step (`new_modules_off`). Work in an off
   module is still re-pointed to the new version but isn't listed in the preview. A move that would
   leave the learner with no module (everything they had was removed or is off, and nothing new) is
   shown as a blocker, not applied. `VersionMove.summary.modules` records what was off and new.
 * Audit: `enrollments.modules` (before/after, by module title), and `modules_off` on
   `enrollments.enroll` / `.reenroll`.
+
+### Lessons
+
+A lesson (a `topic`) is switched on and off like a module, in the same windows, so one module can
+hold every set of a quiz, one lesson each, and each intern gets theirs. Everything is on by default.
+
+* **Same rule, same tables.** Own setting, else the group's, else on. `GroupModuleSetting`,
+  `ModuleOverride` and `ModuleExclusion` hold lesson nodes beside modules (their foreign key is to
+  `ContentNode`), so there is no migration and the names still say "module".
+* **With its module.** A lesson keeps its own setting whatever its module's is; the intern gets it
+  only when both are on. Switching a module off and on again brings back the same lessons.
+* **A module whose every lesson is off** disappears for the intern, as if it were off
+  (`access.with_empty_modules`). Admin windows still show it on, with its lessons off, and it doesn't
+  count towards "at least one module".
+* **For a group with several sets**, switch every set off for the group, then set each intern's own
+  set to Always on.
+* **Requests that don't mention lessons leave them alone:** `lesson_overrides` (one person),
+  `off_lesson_ids` (group, enroll, enroll from a list) are optional. The bulk change and a move's
+  `new_modules_off` take module and lesson ids together.
+* **Moves.** A lesson that is off stays off through lineage; a new one is listed with a toggle.
+  `VersionMove.summary.lessons_off` records what was off.
+* Lists name a lesson as "Module › Lesson".
+
+Not covered: switching something off doesn't check for an open timed quiz attempt in it; the attempt
+is hidden and ends at its deadline.
 
 Known gaps: a practice ticket started in the same instant a module is switched off can slip through
 and finishes normally (the same window withdrawing has); work already in flight on session or
@@ -150,6 +177,7 @@ Every change writes an audit entry (`enrollments.*`, `programs.*`).
 `test_enrollment_migration.py` (each category, attempt limits, conflicts, blockers, a rating after
 the move), `test_enrollment_modules.py` (choosing, every access site, sequencing, reporting),
 `test_enrollment_modules_console.py`, `test_enrollment_modules_migration.py`,
+`test_lesson_switches.py` (all of the above for lessons),
 `test_enrollment_concurrency.py` (Postgres only: double-click, two moves at once, a rating during
 a move, two module changes at once), and `enrollment.test.tsx`. Mutation checks confirmed the tests fail when
 `can_use`, the fingerprint, the re-point, the conflict check, the attempt normalisation, the lesson

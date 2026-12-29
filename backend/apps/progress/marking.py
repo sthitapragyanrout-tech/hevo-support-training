@@ -145,7 +145,7 @@ def _standing(row: Enrollment, lesson: ContentNode | None) -> dict[str, Any]:
         return {**out, "status": "withdrawn"}
     if lesson is None:
         return {**out, "status": "missing"}
-    if access.module_id_of(lesson) in access.disabled_module_ids(row.user, row.version):
+    if access.is_in(lesson, access.disabled_node_ids(row.user, row.version)):
         return {**out, "status": "off"}
     markable = _required_markable(lesson)
     done = set(
@@ -183,7 +183,7 @@ def preview(rows: list[Enrollment], course: Course, lesson_roots: Any) -> dict[s
 BLOCKING = {
     "withdrawn": "is withdrawn",
     "missing": "is on a version without this lesson",
-    "off": "has this lesson's module switched off",
+    "off": "has this lesson, or its module, switched off",
 }
 
 

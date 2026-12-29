@@ -108,7 +108,7 @@ def _course(user, enrollment: Enrollment, *, learner: bool = False) -> dict[str,
     they count: the course isn't complete without them."""
     version = enrollment.version
     payload = services.course_progress(user, version.pk)
-    disabled = access.disabled_module_ids(user, version)
+    disabled = access.disabled_node_ids(user, version)
     hidden = concealed.for_learner(user, version) if learner else concealed.NOTHING
     ordered = [
         lesson
@@ -284,14 +284,14 @@ def _modules(
 ) -> list[dict[str, Any]]:
     """The course's modules in order, each with how many of its lessons are done and every lesson
     with its state. A lesson waiting for marks is not done (as on the course page); switched-off
-    modules are left out."""
+    modules and lessons are left out."""
     from . import batch
 
     lesson_rows, module_rows = batch.shared("module_index", version.pk, lambda: _index(version))
     lessons_by_module: dict[int, list[int]] = defaultdict(list)
     info: dict[int, tuple[str, bool]] = {}
     for module_id, lesson_id, title, required in lesson_rows:
-        if lesson_id in skip:
+        if lesson_id in skip or lesson_id in disabled:
             continue
         lessons_by_module[module_id].append(lesson_id)
         info[lesson_id] = (title, required)

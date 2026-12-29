@@ -1,4 +1,4 @@
-"""Changes to who gets which modules, shown before they are made.
+"""Changes to who gets which modules and lessons, shown before they are made.
 
 Each change is asked for twice. Without a token the answer is a **preview**: who gains a module,
 who loses one (with the work they did in it), who keeps their own setting, who keeps a module
@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import defaultdict
+from dataclasses import dataclass
 from typing import Any
 
 from django.db import transaction
@@ -30,6 +31,7 @@ from apps.catalog.models import ContentNode, Course
 from . import locks, rules
 from .errors import Conflict, EnrollmentError
 from .models import Enrollment, GroupModuleSetting, ModuleOverride, Program
+from .modules import titles
 
 
 class Stale(Conflict):
@@ -48,40 +50,103 @@ def token_of(inputs: Any, rows: Any) -> str:
 # ----------------------------------------------------------------------------- shared
 
 
-def course_modules(course: Course) -> dict[int, ContentNode]:
-    """{first copy id: the newest version's module} for every module of the course."""
+@dataclass(frozen=True)
+class Part:
+    """A module or a lesson of a course, as in the newest version that has it."""
+
+    root: int  # its first copy, which every setting is kept under
+    pk: int
+    name: str
+    module: Part | None = None  # a lesson's module; None for a module
+
+    @property
+    def title(self) -> str:
+        """The name to show on its own: a lesson with its module's in front."""
+        return f"{self.module.name} › {self.name}" if self.module else self.name
+
+
+def course_tree(course: Course) -> list[tuple[Part, list[Part]]]:
+    """Every module of the course with its lessons, in the newest version's order."""
     nodes = list(
         ContentNode.objects.filter(
-            course_version__course=course, kind=ContentNode.Kind.SEGMENT
+            course_version__course=course, kind__in=rules.SWITCHABLE
         ).order_by("-course_version__version", "order", "id")
     )
     root_of = rules.roots(n.pk for n in nodes)
-    out: dict[int, ContentNode] = {}
+    newest: dict[int, ContentNode] = {}
     for n in nodes:
-        out.setdefault(root_of[n.pk], n)
-    return out
+        newest.setdefault(root_of[n.pk], n)
+    modules = {
+        root: Part(root, n.pk, n.title)
+        for root, n in newest.items()
+        if n.kind == ContentNode.Kind.SEGMENT
+    }
+    lessons: dict[int, list[Part]] = defaultdict(list)
+    for root, n in newest.items():
+        if n.kind != ContentNode.Kind.TOPIC or n.parent_id is None:
+            continue
+        module = modules.get(root_of.get(n.parent_id, 0))
+        if module is not None:
+            lessons[module.root].append(Part(root, n.pk, n.title, module))
+    return [(module, lessons[root]) for root, module in modules.items()]
+
+
+def course_parts(course: Course) -> dict[int, Part]:
+    """{first copy: the module or lesson}, each module followed by its lessons."""
+    return {p.root: p for module, lessons in course_tree(course) for p in [module, *lessons]}
 
 
 def to_roots(course: Course, ids: Any, what: str = "module") -> set[int]:
-    """Module ids (of any version of this course) → their first copies. Refuses anything else."""
+    """Module (or, with `what`, lesson) ids of any version of this course → their first copies.
+    Refuses anything else. `what="part"` takes either."""
+    noun = "module" if what == "part" else what
     if not isinstance(ids, list) or not all(
         isinstance(i, int) and not isinstance(i, bool) for i in ids
     ):
-        raise EnrollmentError(f"Choose the {what}s as a list of ids.")
+        raise EnrollmentError(f"Choose the {noun}s as a list of ids.")
+    kinds = {
+        "module": [ContentNode.Kind.SEGMENT],
+        "lesson": [ContentNode.Kind.TOPIC],
+        "part": list(rules.SWITCHABLE),
+    }[what]
     known = set(
         ContentNode.objects.filter(
-            pk__in=ids, course_version__course=course, kind=ContentNode.Kind.SEGMENT
+            pk__in=ids, course_version__course=course, kind__in=kinds
         ).values_list("pk", flat=True)
     )
     if set(ids) - known:
-        raise EnrollmentError("One of the modules isn’t part of this course.")
+        raise EnrollmentError(f"One of the {noun}s isn’t part of this course.")
     return set(rules.roots(known).values())
 
 
+def read_choices(course: Course, raw: Any, what: str = "module") -> dict[int, bool]:
+    """`{id: "on" | "off"}` as sent → {first copy: on?}."""
+    noun = "module" if what == "part" else what
+    if not isinstance(raw, dict):
+        raise EnrollmentError(f"Choose on or off for each {noun} you set.")
+    out: dict[int, bool] = {}
+    for key, value in raw.items():
+        try:
+            node_id = int(key)
+        except (TypeError, ValueError) as exc:
+            raise EnrollmentError(f"One of the {noun}s isn’t part of this course.") from exc
+        if value not in ("on", "off"):
+            raise EnrollmentError(f"Each {noun} is on or off.")
+        (root,) = to_roots(course, [node_id], what)
+        out[root] = value == "on"
+    return out
+
+
+def _outermost(nodes: set[int], module_of: dict[int, int]) -> set[int]:
+    """These nodes without the lessons whose module is among them too: said once, not twice."""
+    return {n for n in nodes if module_of.get(n) not in nodes}
+
+
 def work_in(enrollments: list[Enrollment], lost: dict[int, set[int]]) -> dict[int, dict]:
-    """What each intern did in the modules (version nodes) they would lose: lessons completed of
-    the total, quiz attempts (written answers waiting for marks included), practice tickets
-    finished and videos watched. Five queries whatever the number of people."""
+    """What each intern did in the modules and lessons (version nodes) they would lose: lessons
+    completed of the total, quiz attempts (written answers waiting for marks included), practice
+    tickets finished and videos watched. A few queries whatever the number of people. A lesson
+    isn't listed beside its own module (`_outermost`), so nothing is counted twice."""
     from apps.bot_sim.models import SimSession
     from apps.manual_sim.models import QuizReview
     from apps.progress.models import ActivityAttempt, ActivityProgress, LessonCompletion
@@ -91,27 +156,29 @@ def work_in(enrollments: list[Enrollment], lost: dict[int, set[int]]) -> dict[in
     if not every:
         return out
     users = {e.user_id: e for e in enrollments if lost.get(e.pk)}
-    in_modules = Q(activity__content_node__parent_id__in=every) | Q(
-        activity__content_node__parent__parent_id__in=every
+    inside = (
+        Q(activity__content_node__in=every)
+        | Q(activity__content_node__parent__in=every)
+        | Q(activity__content_node__parent__parent__in=every)
     )
 
-    def module_of(kind, parent, grandparent):
-        return parent if kind == ContentNode.Kind.TOPIC else grandparent
-
     lessons: dict[int, int] = defaultdict(int)
-    for parent_id in ContentNode.objects.filter(
-        parent_id__in=every, kind=ContentNode.Kind.TOPIC
-    ).values_list("parent_id", flat=True):
-        if parent_id is not None:
-            lessons[parent_id] += 1
-    done: dict[tuple[int, int | None], int] = defaultdict(int)
-    for user_id, module_id in LessonCompletion.objects.filter(
-        user_id__in=users, node__parent_id__in=every, provisional=False
-    ).values_list("user_id", "node__parent_id"):
-        done[(user_id, module_id)] += 1
+    for pk, parent_id in ContentNode.objects.filter(
+        Q(parent_id__in=every) | Q(pk__in=every), kind=ContentNode.Kind.TOPIC
+    ).values_list("pk", "parent_id"):
+        for place in every.intersection((pk, parent_id)):
+            lessons[place] += 1
+    done: dict[tuple[int, int], int] = defaultdict(int)
+    for user_id, node_id, module_id in LessonCompletion.objects.filter(
+        Q(node__parent_id__in=every) | Q(node_id__in=every),
+        user_id__in=users,
+        provisional=False,
+    ).values_list("user_id", "node_id", "node__parent_id"):
+        for place in every.intersection((node_id, module_id)):
+            done[(user_id, place)] += 1
     fields = (
         "user_id",
-        "activity__content_node__kind",
+        "activity__content_node_id",
         "activity__content_node__parent_id",
         "activity__content_node__parent__parent_id",
     )
@@ -132,10 +199,11 @@ def work_in(enrollments: list[Enrollment], lost: dict[int, set[int]]) -> dict[in
             ),
         ),
     ):
-        for user_id, kind, parent, grandparent in (
-            qs.filter(in_modules, user_id__in=users).values_list(*fields).iterator()
+        for user_id, *places in (
+            qs.filter(inside, user_id__in=users).values_list(*fields).iterator()
         ):
-            counts[kind_key][(user_id, module_of(kind, parent, grandparent))] += 1
+            for place in set(places) & every:
+                counts[kind_key][(user_id, place)] += 1
     for user_id, e in users.items():
         mods = lost[e.pk]
         out[e.pk] = {
@@ -157,46 +225,46 @@ def _person(e: Enrollment) -> dict[str, Any]:
     }
 
 
-def _titles(node_ids) -> list[str]:
-    return list(
-        ContentNode.objects.filter(pk__in=list(node_ids))
-        .order_by("order", "id")
-        .values_list("title", flat=True)
-    )
-
-
 def _diff(before, after) -> tuple[dict[int, set[int]], dict[int, set[int]], dict[int, set[int]]]:
-    """Per enrollment: modules lost (on/held → off), gained (off → on/held), held after."""
+    """Per enrollment: what is lost (on/held → off), gained (off → on/held), held after: as the
+    learner has it, so a lesson counts only while its module is on, and one that goes or comes
+    with its module isn't listed beside it."""
+    module_of = rules.modules_of_lessons({n for now in after.values() for n in now})
+    before = {eid: rules.effective(was, module_of) for eid, was in before.items()}
+    after = {eid: rules.effective(now, module_of) for eid, now in after.items()}
     lost: dict[int, set[int]] = {}
     gained: dict[int, set[int]] = {}
     held: dict[int, set[int]] = {}
     for eid, now in after.items():
         was = before.get(eid, {})
-        lost[eid] = {m for m, s in now.items() if s == "off" and was.get(m) != "off"}
-        gained[eid] = {m for m, s in now.items() if s != "off" and was.get(m) == "off"}
-        held[eid] = {m for m, s in now.items() if s == "held" and was.get(m) != "held"}
+        for out, found in (
+            (lost, {m for m, s in now.items() if s == "off" and was.get(m) != "off"}),
+            (gained, {m for m, s in now.items() if s != "off" and was.get(m) == "off"}),
+            (held, {m for m, s in now.items() if s == "held" and was.get(m) != "held"}),
+        ):
+            out[eid] = _outermost(found, module_of)
     return lost, gained, held
 
 
 def _ticket_titles(user_ids) -> dict[int, dict[int, str]]:
-    """{user: {module: the activity of the ticket open in it}}."""
+    """{user: {module and lesson: the activity of the ticket open in it}}."""
     from apps.bot_sim.models import SimSession
 
     out: dict[int, dict[int, str]] = defaultdict(dict)
-    for user_id, title, kind, parent, grandparent in SimSession.objects.filter(
+    for user_id, title, *places in SimSession.objects.filter(
         user_id__in=set(user_ids),
         preview=False,
         state__in=[SimSession.State.OPEN, SimSession.State.FINISHING],
     ).values_list(
         "user_id",
         "activity__title",
-        "activity__content_node__kind",
+        "activity__content_node_id",
         "activity__content_node__parent_id",
         "activity__content_node__parent__parent_id",
     ):
-        module = parent if kind == ContentNode.Kind.TOPIC else grandparent
-        if module is not None:
-            out[user_id][module] = title
+        for place in places:
+            if place is not None:
+                out[user_id][place] = title
     return out
 
 
@@ -208,15 +276,15 @@ def _rows(enrollments, before, after) -> dict[str, list[dict[str, Any]]]:
     for e in sorted(enrollments, key=lambda r: r.pk):
         if lost.get(e.pk):
             out["losing"].append(
-                {**_person(e), "modules": _titles(lost[e.pk]), "work": work.get(e.pk)}
+                {**_person(e), "modules": titles(lost[e.pk]), "work": work.get(e.pk)}
             )
         if gained.get(e.pk):
-            out["gaining"].append({**_person(e), "modules": _titles(gained[e.pk])})
+            out["gaining"].append({**_person(e), "modules": titles(gained[e.pk])})
         if held.get(e.pk):
             out["held"].append(
                 {
                     **_person(e),
-                    "modules": _titles(held[e.pk]),
+                    "modules": titles(held[e.pk]),
                     "tickets": sorted(tickets[e.user_id].get(m, "") for m in held[e.pk]),
                 }
             )
@@ -238,24 +306,36 @@ def _decide(preview: dict[str, Any], token: Any) -> bool:
 def group_settings(course: Course, program: Program) -> dict[int, bool]:
     return dict(
         GroupModuleSetting.objects.filter(
-            program=program, module_id__in=set(course_modules(course))
+            program=program, module_id__in=set(course_parts(course))
         ).values_list("module_id", "available")
     )
 
 
 def change_group_modules(
-    course: Course, program: Program, off_ids: Any, token: Any, by
+    course: Course, program: Program, off_ids: Any, token: Any, by, off_lessons: Any = None
 ) -> dict[str, Any]:
-    """Set exactly which modules are off for everyone in `program` on `course`. Interns' own
-    settings are left as they are."""
+    """Set exactly which modules are off for everyone in `program` on `course`, and with
+    `off_lessons` exactly which lessons (left out, the lessons' settings stay as they are).
+    Interns' own settings are left as they are."""
     if program.archived_at is not None:
         raise Conflict("That group is archived.")
     off = to_roots(course, off_ids)
-    known = course_modules(course)
+    lessons_off = None if off_lessons is None else to_roots(course, off_lessons, "lesson")
+    known = course_parts(course)
+
+    def wanted_now(current: dict[int, bool]) -> dict[int, bool]:
+        """{first copy: on?} for everything, given what is stored."""
+        return {
+            r: current.get(r, True)
+            if part.module is not None and lessons_off is None
+            else r not in off and r not in (lessons_off or ())
+            for r, part in known.items()
+        }
+
     current = group_settings(course, program)
     # A group no longer linked to the course keeps its settings, but can't be given new ones.
     linked = program.items.filter(course=course).exists()
-    wanted = {r: r not in off for r in known}
+    wanted = wanted_now(current)
     changed = {r for r in known if current.get(r, True) != wanted[r]}
     if changed and not linked:
         raise EnrollmentError(
@@ -270,6 +350,7 @@ def change_group_modules(
         )
         rows = locks.enrollments(ids)
         current = group_settings(course, program)  # again, under the lock
+        wanted = wanted_now(current)
         changed = {r for r in known if current.get(r, True) != wanted[r]}
         before = rules.states(rows)
         after = rules.states(rows, settings_of={(program.pk, r): wanted[r] for r in known})
@@ -278,19 +359,18 @@ def change_group_modules(
         inputs = {
             "course": course.pk,
             "program": program.pk,
-            "off": sorted(off),
+            "off": sorted(r for r in known if not wanted[r]),
             "settings": sorted(current.items()),
             "people": [(e.pk, e.state, e.program_id) for e in rows],
             "own": keep_own,
             "tickets": sorted(
-                (u, sorted(m))
-                for u, m in rules.live_ticket_modules(e.user_id for e in rows).items()
+                (u, sorted(m)) for u, m in rules.live_ticket_nodes(e.user_id for e in rows).items()
             ),
         }
         preview: dict[str, Any] = {
             **preview_rows,
             "keep_own_setting": len({eid for eid, _ in keep_own}),
-            "changed_modules": _titles(known[r].pk for r in changed),
+            "changed_modules": titles(known[r].pk for r in changed),
             "impact_token": token_of(inputs, preview_rows),
         }
         if not _decide(preview, token):
@@ -323,8 +403,8 @@ def change_group_modules(
         "saved": True,
         "changes": {
             "group": program.name,
-            "off_before": _titles(known[r].pk for r in known if not current.get(r, True)),
-            "off_after": _titles(known[r].pk for r in sorted(off)),
+            "off_before": titles(known[r].pk for r in known if not current.get(r, True)),
+            "off_after": titles(known[r].pk for r in known if not wanted[r]),
             "losing": len(preview["losing"]),
             "gaining": len(preview["gaining"]),
             "held": len(preview["held"]),
@@ -344,33 +424,35 @@ def _own_on(rows: list[Enrollment], modules: set[int]) -> list[tuple[int, int]]:
 # ---------------------------------------------------------------- one intern's settings
 
 
-def change_own(enrollment: Enrollment, wanted_raw: Any, token: Any, by) -> dict[str, Any]:
+def change_own(
+    enrollment: Enrollment, wanted_raw: Any, token: Any, by, lessons_raw: Any = None
+) -> dict[str, Any]:
     """Set exactly this intern's own settings: `{module id: "on" | "off"}`; a module left out
-    follows their group (so leaving one out resets it)."""
-    if not isinstance(wanted_raw, dict):
-        raise EnrollmentError("Choose on or off for each module you set.")
+    follows their group (so leaving one out resets it). `lessons_raw` is the same for lessons;
+    not given at all, their lesson settings stay as they are."""
     course = enrollment.course
-    known = course_modules(course)
-    wanted: dict[int, bool] = {}
-    for key, value in wanted_raw.items():
-        try:
-            node_id = int(key)
-        except (TypeError, ValueError) as exc:
-            raise EnrollmentError("One of the modules isn’t part of this course.") from exc
-        if value not in ("on", "off"):
-            raise EnrollmentError("Each module is on or off.")
-        (root,) = to_roots(course, [node_id])
-        wanted[root] = value == "on"
+    known = course_parts(course)
+    wanted = read_choices(course, wanted_raw)
+    if lessons_raw is not None:
+        wanted.update(read_choices(course, lessons_raw, "lesson"))
     with transaction.atomic():
         locks.course(course.pk)
         (row,) = locks.enrollments([enrollment.pk])
         if row.state != Enrollment.State.ACTIVE:
             raise Conflict("They are withdrawn from this course; re-enroll them first.")
+        if lessons_raw is None:
+            wanted.update(
+                (r, v)
+                for r, v in row.module_overrides.values_list(  # type: ignore[attr-defined]
+                    "module_id", "available"
+                )
+                if r in known and known[r].module is not None
+            )
         plan = _plan_own(row, wanted, known)
         # "Always off" while they have a ticket open in that module: refused (no hold for this).
         if plan["blocked"]:
             raise Conflict(
-                "They have a practice ticket in progress in a module you are switching off. "
+                "They have a practice ticket in progress in something you are switching off. "
                 "Let them finish it or close it first."
             )
         work = work_in([row], {row.pk: plan["lost"]}).get(row.pk)
@@ -395,8 +477,9 @@ def change_own(enrollment: Enrollment, wanted_raw: Any, token: Any, by) -> dict[
 def _plan_own(
     row: Enrollment,
     wanted: dict[int, bool],
-    known: dict[int, ContentNode],
+    known: dict[int, Part],
     *,
+    module_of: dict[int, int] | None = None,
     current: dict[int, bool] | None = None,
     group: dict[int, bool] | None = None,
     tickets: set[int] | None = None,
@@ -405,8 +488,8 @@ def _plan_own(
     root_of: dict[int, int] | None = None,
 ) -> dict[str, Any]:
     """What setting exactly these own settings (`wanted`: first copy → on?) would do to one
-    locked, active enrollment: its modules before and after, the ones refused because a ticket is
-    open there (`blocked`), the preview rows, the modules lost and the token inputs. Saves
+    locked, active enrollment: its modules and lessons before and after, the ones refused because
+    a ticket is open there (`blocked`), the preview rows, what is lost and the token inputs. Saves
     nothing. The keyword arguments are what a caller already loaded for many people at once;
     left out, they are read here."""
     if current is None:
@@ -418,9 +501,11 @@ def _plan_own(
     if after is None:
         after = rules.states([row], overrides_of={row.pk: wanted}).get(row.pk, {})
     if tickets is None:
-        tickets = rules.live_ticket_modules([row.user_id]).get(row.user_id, set())
+        tickets = rules.live_ticket_nodes([row.user_id]).get(row.user_id, set())
     if root_of is None:
         root_of = rules.roots(before)
+    if module_of is None:
+        module_of = rules.modules_of_lessons(after)
     newly_off = [
         m
         for m, s in after.items()
@@ -463,7 +548,7 @@ def _plan_own(
         "version_module": version_module,
         "blocked": sorted(set(newly_off) & tickets),
         "modules": modules,
-        "lost": {m for m, s in after.items() if s == "off" and before.get(m) != "off"},
+        "lost": _lost(before, after, module_of),
         "inputs": {
             "enrollment": row.pk,
             "wanted": sorted(wanted.items()),
@@ -474,6 +559,11 @@ def _plan_own(
             "tickets": sorted(tickets),
         },
     }
+
+
+def _lost(before, after, module_of) -> set[int]:
+    was, now = rules.effective(before, module_of), rules.effective(after, module_of)
+    return _outermost({m for m, s in now.items() if s == "off" and was.get(m) != "off"}, module_of)
 
 
 def _apply_own(pairs: list[tuple[Enrollment, dict[int, bool]]], scope: set[int], by) -> None:
@@ -505,7 +595,7 @@ def _one_course(enrollment_ids: list[int]) -> Course:
     return Course.objects.get(pk=courses.pop())
 
 
-def _loaded(rows: list[Enrollment], known: dict[int, ContentNode]) -> dict[str, Any]:
+def _loaded(rows: list[Enrollment], known: dict[int, Part]) -> dict[str, Any]:
     """Everything the module rules read for these enrollments, in a few queries."""
     own: dict[int, dict[int, bool]] = defaultdict(dict)
     for eid, module_id, available in ModuleOverride.objects.filter(enrollment__in=rows).values_list(
@@ -517,7 +607,7 @@ def _loaded(rows: list[Enrollment], known: dict[int, ContentNode]) -> dict[str, 
         program_id__in={r.program_id for r in rows if r.program_id}, module_id__in=set(known)
     ).values_list("program_id", "module_id", "available"):
         settings[program_id][module_id] = available
-    tickets = rules.live_ticket_modules({r.user_id for r in rows})
+    tickets = rules.live_ticket_nodes({r.user_id for r in rows})
     before = rules.states(rows, tickets_of=tickets)
     root_of = rules.roots({m for states in before.values() for m in states})
     return {
@@ -526,27 +616,32 @@ def _loaded(rows: list[Enrollment], known: dict[int, ContentNode]) -> dict[str, 
         "tickets": tickets,
         "before": before,
         "root_of": root_of,
+        "module_of": rules.modules_of_lessons(root_of),
     }
 
 
 def bulk_module_states(enrollment_ids: list[int]) -> dict[str, Any]:
-    """For the bulk dialog: per module of the course, how the selected people stand: on, off,
-    held by a ticket, or not in their version; their own settings; what their groups say."""
+    """For the bulk dialog: per module of the course (its lessons inside it), how the selected
+    people stand: on, off, held by a ticket, or not in their version; their own settings; what
+    their groups say. A lesson's figures are its own setting, whatever its module's is."""
     course = _one_course(enrollment_ids)
-    known = course_modules(course)
+    tree = course_tree(course)
+    known = {p.root: p for module, lessons in tree for p in [module, *lessons]}
     rows = list(
         Enrollment.objects.select_related("program", "version").filter(pk__in=enrollment_ids)
     )
     active = [r for r in rows if r.state == Enrollment.State.ACTIVE]
     data = _loaded(active, known)
-    out = []
-    for root, node in known.items():
+    present_of = {
+        r.pk: {data["root_of"][m]: m for m in data["before"].get(r.pk, {})} for r in active
+    }
+
+    def standing(root: int) -> dict[str, Any]:
         counts = {"on": 0, "off": 0, "held": 0, "missing": 0, "own_on": 0, "own_off": 0}
         missing_in: dict[int, int] = defaultdict(int)
         group_off: dict[str, int] = defaultdict(int)
         for r in active:
-            present = {data["root_of"][m]: m for m in data["before"].get(r.pk, {})}
-            m = present.get(root)
+            m = present_of[r.pk].get(root)
             if m is None:
                 counts["missing"] += 1
                 missing_in[r.version.version] += 1
@@ -566,43 +661,36 @@ def bulk_module_states(enrollment_ids: list[int]) -> dict[str, Any]:
             status = "disabled"
         else:
             status = "mixed"
-        out.append(
-            {
-                "id": node.pk,
-                "title": node.title,
-                "status": status,
-                **counts,
-                "missing_in": [{"version": v, "people": n} for v, n in sorted(missing_in.items())],
-                "group_off": [{"group": g, "people": n} for g, n in sorted(group_off.items())],
-            }
-        )
+        return {
+            "id": known[root].pk,
+            "title": known[root].name,
+            "status": status,
+            **counts,
+            "missing_in": [{"version": v, "people": n} for v, n in sorted(missing_in.items())],
+            "group_off": [{"group": g, "people": n} for g, n in sorted(group_off.items())],
+        }
+
     return {
         "course": {"id": course.pk, "title": course.title},
         "people": len(active),
         "withdrawn": len(rows) - len(active),
-        "modules": out,
+        "modules": [
+            {**standing(module.root), "lessons": [standing(p.root) for p in lessons]}
+            for module, lessons in tree
+        ],
     }
 
 
 def change_own_bulk(enrollment_ids: list[int], changes_raw: Any, token: Any, by) -> dict[str, Any]:
-    """Enable ("on": Always on) or disable ("off": Always off) these modules for every one of
-    these people, all or nothing: `{module id: "on" | "off"}`. Each person's other own settings,
-    and every group setting, stay exactly as they are. Without a token: the preview. Each person
-    goes through the one-person rules (`_plan_own`, `_apply_own`)."""
+    """Enable ("on": Always on) or disable ("off": Always off) these modules and lessons for every
+    one of these people, all or nothing: `{module or lesson id: "on" | "off"}`. Each person's
+    other own settings, and every group setting, stay exactly as they are. Without a token: the
+    preview. Each person goes through the one-person rules (`_plan_own`, `_apply_own`)."""
     if not isinstance(changes_raw, dict) or not changes_raw:
         raise EnrollmentError("Choose at least one module to change.")
     course = _one_course(enrollment_ids)
-    known = course_modules(course)
-    changes: dict[int, bool] = {}
-    for key, value in changes_raw.items():
-        try:
-            node_id = int(key)
-        except (TypeError, ValueError) as exc:
-            raise EnrollmentError("One of the modules isn’t part of this course.") from exc
-        if value not in ("on", "off"):
-            raise EnrollmentError("Each module is on or off.")
-        (root,) = to_roots(course, [node_id])
-        changes[root] = value == "on"
+    known = course_parts(course)
+    changes = read_choices(course, changes_raw, "part")
     with transaction.atomic():
         locks.course(course.pk)
         rows = locks.enrollments(enrollment_ids)
@@ -638,34 +726,47 @@ def change_own_bulk(enrollment_ids: list[int], changes_raw: Any, token: Any, by)
                 before=data["before"][r.pk],
                 after=after_all[r.pk],
                 root_of=data["root_of"],
+                module_of=data["module_of"],
             )
             for r in rows
         }
         blocked = [
             {
                 **_person(r),
-                "modules": _titles(plans[r.pk]["blocked"]),
+                "modules": titles(plans[r.pk]["blocked"]),
             }
             for r in rows
             if plans[r.pk]["blocked"]
         ]
+        had = {r.pk: rules.effective(data["before"][r.pk], data["module_of"]) for r in rows}
+        gets = {r.pk: rules.effective(after_all[r.pk], data["module_of"]) for r in rows}
         summary = []
         for root, on in changes.items():
             entry: dict[str, Any] = {"id": known[root].pk, "title": known[root].title}
-            was = {r.pk: data["before"][r.pk][presence[r.pk][root]] for r in rows}
+            was = {r.pk: had[r.pk][presence[r.pk][root]] for r in rows}
+            now = {r.pk: gets[r.pk][presence[r.pk][root]] for r in rows}
             own_was = {r.pk: data["own"][r.pk].get(root) for r in rows}
             if on:
                 entry.update(
                     action="on",
-                    gaining=sum(1 for r in rows if was[r.pk] == "off"),
-                    already=sum(1 for r in rows if was[r.pk] != "off"),
+                    gaining=sum(1 for r in rows if was[r.pk] == "off" and now[r.pk] != "off"),
+                    already=sum(1 for r in rows if was[r.pk] != "off" and now[r.pk] != "off"),
+                    # A lesson switched on in a module that is off: they still won't see it.
+                    module_off=sum(1 for r in rows if now[r.pk] == "off"),
                     held=sum(1 for r in rows if was[r.pk] == "held"),
                     replacing_own=sum(1 for r in rows if own_was[r.pk] is False),
                     keeping_own=sum(1 for r in rows if own_was[r.pk] is True),
                 )
             else:
                 losing = [r for r in rows if was[r.pk] != "off"]
-                work = work_in(losing, {r.pk: {presence[r.pk][root]} for r in losing})
+                # What was done in a lesson that goes with its module is listed there.
+                module = known[root].module
+                inside = module is not None and changes.get(module.root) is False
+                work = (
+                    {}
+                    if inside
+                    else work_in(losing, {r.pk: {presence[r.pk][root]} for r in losing})
+                )
                 entry.update(
                     action="off",
                     losing=len(losing),
@@ -762,7 +863,7 @@ def change_group(enrollment: Enrollment, program: Program | None, token: Any) ->
         before = rules.states([row])
         after = rules.states([row], program_of={row.pk: target})
         preview_rows = _rows([row], before, after)
-        known = course_modules(course)
+        known = course_parts(course)
         own = dict(
             ModuleOverride.objects.filter(enrollment=row).values_list("module_id", "available")
         )
@@ -804,7 +905,7 @@ def change_group(enrollment: Enrollment, program: Program | None, token: Any) ->
             "new_group": sorted(new_group.items()),
             "own": sorted(own.items()),
             "sessions": sessions["inputs"],
-            "tickets": sorted(rules.live_ticket_modules([row.user_id]).get(row.user_id, set())),
+            "tickets": sorted(rules.live_ticket_nodes([row.user_id]).get(row.user_id, set())),
         }
         preview = {
             **preview_rows,

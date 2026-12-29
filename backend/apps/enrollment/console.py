@@ -80,22 +80,37 @@ def _mentors(rows) -> dict[tuple[int, int], Any]:
     }
 
 
-def _module_counts(rows: list[Enrollment]) -> dict[int, tuple[int, int]]:
-    """{enrollment id: (modules on, modules in the course)}: two queries for the whole page."""
-    totals = dict(
-        ContentNode.objects.filter(
-            course_version_id__in={e.version_id for e in rows}, kind=ContentNode.Kind.SEGMENT
+def _part_counts(rows: list[Enrollment]) -> dict[int, dict[str, dict[str, int]]]:
+    """{enrollment id: how many modules and lessons its course has and how many are on for them}:
+    two queries for the whole page. A lesson is counted by its own setting."""
+    totals = {
+        (version, kind): n
+        for version, kind, n in ContentNode.objects.filter(
+            course_version_id__in={e.version_id for e in rows}, kind__in=rules.SWITCHABLE
         )
-        .values_list("course_version_id")
+        .values_list("course_version_id", "kind")
         .annotate(n=Count("id"))
-    )
-    off = dict(
-        Enrollment.objects.filter(pk__in=[e.pk for e in rows])
-        .values_list("pk")
+        .order_by()
+    }
+    off = {
+        (pk, kind): n
+        for pk, kind, n in Enrollment.objects.filter(
+            pk__in=[e.pk for e in rows], excluded_modules__isnull=False
+        )
+        .values_list("pk", "excluded_modules__node__kind")
         .annotate(n=Count("excluded_modules"))
-    )
+        .order_by()
+    }
+
+    def count(row: Enrollment, kind: str) -> dict[str, int]:
+        total = totals.get((row.version_id, kind), 0)
+        return {"enabled": total - off.get((row.pk, kind), 0), "total": total}
+
     return {
-        e.pk: (totals.get(e.version_id, 0) - off.get(e.pk, 0), totals.get(e.version_id, 0))
+        e.pk: {
+            "modules": count(e, ContentNode.Kind.SEGMENT),
+            "lessons": count(e, ContentNode.Kind.TOPIC),
+        }
         for e in rows
     }
 
@@ -103,7 +118,7 @@ def _module_counts(rows: list[Enrollment]) -> dict[int, tuple[int, int]]:
 def enrollment_rows(rows: list[Enrollment]) -> list[dict[str, Any]]:
     latest = _latest_published({e.course_id for e in rows})
     mentors = _mentors(rows)
-    counts = _module_counts(rows)
+    counts = _part_counts(rows)
     return [
         {
             "id": e.pk,
@@ -121,7 +136,7 @@ def enrollment_rows(rows: list[Enrollment]) -> list[dict[str, Any]]:
             },
             "program": {"id": e.program.pk, "name": e.program.name} if e.program else None,
             "mentor": _who(mentors.get((e.user_id, e.course_id))),
-            "modules": {"enabled": counts[e.pk][0], "total": counts[e.pk][1]},
+            **counts[e.pk],  # modules, lessons
             "state": e.state,
             "source": e.source,
             "enrolled_at": e.enrolled_at.isoformat(),
@@ -201,6 +216,31 @@ def _module_ids(body: dict[str, Any]) -> list[int] | None:
     return raw
 
 
+def _ids(body: dict[str, Any], key: str) -> list[int] | None:
+    """A list of ids, or None when it wasn't sent."""
+    raw = body.get(key)
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or not all(
+        isinstance(i, int) and not isinstance(i, bool) for i in raw
+    ):
+        raise ConsoleError("Lesson choices must be a list of lesson ids.")
+    return raw
+
+
+def _module_choices(version: CourseVersion) -> list[dict[str, Any]]:
+    """A version's modules and their lessons, to choose from."""
+    lessons = modules_.lessons_in(version)
+    return [
+        {
+            "id": m.pk,
+            "title": m.title,
+            "lessons": [{"id": n.pk, "title": n.title} for n in lessons.get(m.pk, [])],
+        }
+        for m in modules_.modules_of(version)
+    ]
+
+
 def _mentor(body: dict[str, Any]):
     mentor_id = _int(body, "mentor_id", required=False)
     return None if mentor_id is None else get_object_or_404(User, pk=mentor_id)
@@ -227,9 +267,7 @@ class OptionsView(_View):
                     {
                         "id": course.pk,
                         "title": version.root_node.title,
-                        "modules": [
-                            {"id": m.pk, "title": m.title} for m in modules_.modules_of(version)
-                        ],
+                        "modules": _module_choices(version),
                     }
                 )
         courses.sort(key=lambda c: str(c["title"]).lower())
@@ -345,14 +383,18 @@ class EnrollmentListView(_View):
         mentor = _mentor(body)
         starts_on = _date(body, "starts_on")
         module_ids = _module_ids(body)
-        if module_ids is not None and program is not None:
+        lessons_off = _ids(body, "off_lesson_ids")
+        if (module_ids is not None or lessons_off is not None) and program is not None:
             raise ConsoleError(
                 "Choosing modules works for one course at a time. Enroll the group with "
                 "every module, then trim individual learners."
             )
-        if module_ids is not None and course is not None:
+        if course is not None:
             try:  # a bad choice is the request's fault, not each person's: refuse it whole
-                modules_.excluded_ids(services.enrollable_version(course), module_ids)
+                if module_ids is not None or lessons_off is not None:
+                    offered = services.enrollable_version(course)
+                    modules_.excluded_ids(offered, module_ids)
+                    modules_.check_lessons(offered, lessons_off or [])
             except Conflict:
                 pass  # nothing published to enroll on: each person is told so below
         people = {u.pk: u for u in User.objects.filter(pk__in=ids)}
@@ -374,6 +416,7 @@ class EnrollmentListView(_View):
                         course,
                         mentor=mentor,
                         modules=module_ids,
+                        lessons_off=lessons_off,
                         by=request.user,
                         starts_on=starts_on,
                     )
@@ -385,19 +428,10 @@ class EnrollmentListView(_View):
         return Response({"results": results}, status=status.HTTP_200_OK)
 
 
-def _titles(node_ids) -> list[str]:
-    """Module titles in course order, for the audit trail."""
-    return list(
-        ContentNode.objects.filter(pk__in=list(node_ids))
-        .order_by("order", "id")
-        .values_list("title", flat=True)
-    )
-
-
 def _audit_enroll(request, row: Enrollment, outcome: str, **extra) -> None:
     if outcome == services.ALREADY:
         return
-    off = _titles(modules_.excluded_of(row))
+    off = modules_.titles(modules_.excluded_of(row))
     if off:
         extra = {**extra, "modules_off": off}
     audit.record(
@@ -453,6 +487,7 @@ class BulkView(_View):
             program=program,
             default_mentor=_mentor(body),
             modules=_module_ids(body),
+            lessons_off=_ids(body, "off_lesson_ids"),
             by=request.user,
             apply=apply,
             starts_on=_date(body, "starts_on"),
@@ -623,9 +658,9 @@ class BulkMentorView(_View):
 class BulkModulesView(_View):
     """Module access for several people on one course at once. GET `?ids=1,2,3`: per module,
     how they stand (on / off / held / not in their version, own settings, groups saying off).
-    POST `{"enrollment_ids": [...], "changes": {module id: "on" | "off"}, "impact_token"?}`:
-    without a token the preview; with it, the change (each person's Always on / Always off on
-    those modules), all or nothing, one audit row per person with a shared batch id."""
+    POST `{"enrollment_ids": [...], "changes": {module or lesson id: "on" | "off"},
+    "impact_token"?}`: without a token the preview; with it, the change (each person's Always on
+    or Always off on those), all or nothing, one audit row per person with a shared batch id."""
 
     def get(self, request: Request) -> Response:
         raw = request.query_params.get("ids", "")
@@ -922,15 +957,16 @@ class StartDateView(_View):
 
 
 class ModulesView(_View):
-    """Which modules this learner gets: GET the course's modules with what is on; POST the ticked
-    ones (`module_ids`)."""
+    """Which modules and lessons this learner gets: GET the course's modules (their lessons inside)
+    with what is on; PUT their own settings; POST the ticked modules (`module_ids`)."""
 
     def get(self, request: Request, pk: int) -> Response:
         row = _enrollment(pk)
         off = modules_.excluded_of(row)
         found = rules.states([row]).get(row.pk, {})
         mods = modules_.modules_of(row.version)
-        root_of = rules.roots(m.pk for m in mods)
+        lessons = modules_.lessons_in(row.version)
+        root_of = rules.roots([m.pk for m in mods] + [n.pk for ns in lessons.values() for n in ns])
         own = dict(
             row.module_overrides.values_list("module_id", "available")  # type: ignore[attr-defined]
         )
@@ -947,33 +983,43 @@ class ModulesView(_View):
         def say(value: bool | None) -> str | None:
             return None if value is None else ("on" if value else "off")
 
+        def standing(m: ContentNode) -> dict[str, Any]:
+            return {
+                "id": m.pk,
+                "title": m.title,
+                "enabled": m.pk not in off,
+                # The group's setting (on with none), the intern's own (null: follows the
+                # group), and what they get now (held: until their ticket ends). A lesson's is
+                # its own, whatever its module's is.
+                "group_says": say(group.get(root_of[m.pk], True)),
+                "own": say(own.get(root_of[m.pk])),
+                "state": found.get(m.pk, "off" if m.pk in off else "on"),
+            }
+
         return Response(
             {
                 "active": row.state == Enrollment.State.ACTIVE,
                 "group": row.program.name if row.program else None,
                 "modules": [
-                    {
-                        "id": m.pk,
-                        "title": m.title,
-                        "enabled": m.pk not in off,
-                        # The group's setting (on with none), the intern's own (null: follows
-                        # the group), and what they get now (held: until their ticket ends).
-                        "group_says": say(group.get(root_of[m.pk], True)),
-                        "own": say(own.get(root_of[m.pk])),
-                        "state": found.get(m.pk, "off" if m.pk in off else "on"),
-                    }
+                    {**standing(m), "lessons": [standing(n) for n in lessons.get(m.pk, [])]}
                     for m in mods
                 ],
             }
         )
 
     def put(self, request: Request, pk: int) -> Response:
-        """`{"overrides": {module id: "on" | "off"}, "impact_token"?}`: the intern's own settings,
-        exactly; a module left out follows the group. Without a token: the preview."""
+        """`{"overrides": {module id: "on" | "off"}, "lesson_overrides"?: {lesson id: ...},
+        "impact_token"?}`: the intern's own settings, exactly; one left out follows the group
+        (without `lesson_overrides` at all, lessons stay as they are). Without a token: the
+        preview."""
         row = _enrollment(pk)
         body = _body(request)
         result = impact.change_own(
-            row, body.get("overrides"), body.get("impact_token"), request.user
+            row,
+            body.get("overrides"),
+            body.get("impact_token"),
+            request.user,
+            body.get("lesson_overrides"),
         )
         if not result["saved"]:
             return Response({"preview": result["preview"]})
@@ -1001,8 +1047,8 @@ class ModulesView(_View):
                 target_id=row.pk,
                 target_label=_label(row),
                 changes={
-                    "off_before": _titles(change.before_off),
-                    "off_after": _titles(change.after_off),
+                    "off_before": modules_.titles(change.before_off),
+                    "off_after": modules_.titles(change.after_off),
                 },
             )
         return Response(_one(row.pk))
@@ -1282,13 +1328,15 @@ class ProgramCatchUpView(_View):
 
 
 class CourseGroupModulesView(_View):
-    """A group's modules on a course. GET: every module with whether it is on for the group (and
-    every linked group's settings); PUT `{"off_module_ids": [...], "impact_token"?}`: exactly the
-    modules off for the group. Without a token, the preview. Interns' own settings stay."""
+    """A group's modules and lessons on a course. GET: every module (its lessons inside) and what
+    is off for each linked group; PUT `{"off_module_ids": [...], "off_lesson_ids"?: [...],
+    "impact_token"?}`: exactly what is off for the group (without `off_lesson_ids`, lessons stay
+    as they are). Without a token, the preview. Interns' own settings stay."""
 
     def get(self, request: Request, course_id: int, program_id: int | None = None) -> Response:
         course = get_object_or_404(Course, pk=course_id)
-        known = impact.course_modules(course)
+        tree = impact.course_tree(course)
+        known = {p.root: p for module, lessons in tree for p in [module, *lessons]}
         linked = list(
             Program.objects.filter(items__course=course, archived_at__isnull=True).order_by("name")
         )
@@ -1306,7 +1354,12 @@ class CourseGroupModulesView(_View):
                     "id": program.pk,
                     "name": program.name,
                     "linked": program in linked,
-                    "off_module_ids": [known[r].pk for r in known if settings.get(r) is False],
+                    "off_module_ids": [
+                        p.pk for r, p in known.items() if not p.module and settings.get(r) is False
+                    ],
+                    "off_lesson_ids": [
+                        p.pk for r, p in known.items() if p.module and settings.get(r) is False
+                    ],
                     "people": Enrollment.objects.filter(
                         course=course, program=program, state=Enrollment.State.ACTIVE
                     ).count(),
@@ -1314,7 +1367,14 @@ class CourseGroupModulesView(_View):
             )
         return Response(
             {
-                "modules": [{"id": n.pk, "title": n.title} for n in known.values()],
+                "modules": [
+                    {
+                        "id": module.pk,
+                        "title": module.name,
+                        "lessons": [{"id": p.pk, "title": p.name} for p in lessons],
+                    }
+                    for module, lessons in tree
+                ],
                 "groups": groups,
             }
         )
@@ -1324,7 +1384,12 @@ class CourseGroupModulesView(_View):
         program = get_object_or_404(Program, pk=program_id)
         body = _body(request)
         result = impact.change_group_modules(
-            course, program, body.get("off_module_ids"), body.get("impact_token"), request.user
+            course,
+            program,
+            body.get("off_module_ids"),
+            body.get("impact_token"),
+            request.user,
+            body.get("off_lesson_ids"),
         )
         if not result["saved"]:
             return Response({"preview": result["preview"]})

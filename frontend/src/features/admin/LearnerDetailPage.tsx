@@ -409,11 +409,11 @@ export function LearnerDetailPage() {
             {switchedOff.length > 0 && (
               <section aria-labelledby="switched-off">
                 <h3 id="switched-off" className={`${styles.blockTitle} ${styles.sectionTitle}`}>
-                  Switched-off modules
+                  Switched-off modules and lessons
                 </h3>
                 <p className={styles.switchedNote}>
-                  What {data.name} did in modules that have since been switched off for them. Kept
-                  for the record; it doesn’t count towards this course’s progress or scores.
+                  What {data.name} did in modules or lessons that have since been switched off for
+                  them. Kept for the record; it doesn’t count towards this course’s progress or scores.
                 </p>
                 <div className={styles.grouped}>
                   {[...new Set(switchedOff.map((a) => a.module ?? ''))].map((title) => (

@@ -329,7 +329,7 @@ class TestTheServerRefusesToo:
     ):
         row = enrolled(world, off=[world["mods"][1]])
         services.withdraw(row, "left")
-        assert access.disabled_module_ids(world["learner"], world["version"]) == frozenset()
+        assert access.disabled_node_ids(world["learner"], world["version"]) == frozenset()
         assert not access.can_use(world["learner"], world["version"])
 
 

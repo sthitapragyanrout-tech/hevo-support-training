@@ -89,8 +89,8 @@ def _open_cases(now):
             continue
         key = (case.user_id, version.pk)
         if key not in off:
-            off[key] = enrollment_access.disabled_module_ids(case.user, version)
-        if enrollment_access.module_id_of(case.activity.content_node) in off[key]:
+            off[key] = enrollment_access.disabled_node_ids(case.user, version)
+        if enrollment_access.is_in(case.activity.content_node, off[key]):
             continue
         yield case
 

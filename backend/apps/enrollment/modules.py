@@ -1,17 +1,18 @@
-"""Which modules of a course a learner gets, per enrollment.
+"""Which modules and lessons of a course a learner gets, per enrollment.
 
-A module is a `segment` of the pinned version. What an intern gets follows `rules`: their own
-setting, else their group's, else on. This file writes an intern's own settings; the result is
-stored as `ModuleExclusion` (by `rules.refresh`). Switching a module off hides it from the
-learner and the server refuses it (see `access.disabled_module_ids` and its callers); nothing the
-learner already did in it is deleted, it just stops counting, and switching it back on brings it
-back.
+A module is a `segment` of the pinned version, a lesson a `topic` in one. What an intern gets
+follows `rules`: their own setting, else their group's, else on. This file writes an intern's own
+settings; the result is stored as `ModuleExclusion` (by `rules.refresh`). Switching one off hides
+it from the learner and the server refuses it (see `access.disabled_node_ids` and its callers);
+nothing the learner already did in it is deleted, it just stops counting, and switching it back
+on brings it back.
 
 This file only decides and writes the selection; callers audit (they know the request).
 """
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -34,6 +35,44 @@ def modules_of(version: CourseVersion) -> list[ContentNode]:
             "order", "id"
         )
     )
+
+
+def lessons_in(version: CourseVersion) -> dict[int, list[ContentNode]]:
+    """{module id: its lessons in order} for a version."""
+    out: dict[int, list[ContentNode]] = defaultdict(list)
+    for lesson in ContentNode.objects.filter(
+        course_version=version, kind=ContentNode.Kind.TOPIC
+    ).order_by("order", "id"):
+        if lesson.parent_id is not None:
+            out[lesson.parent_id].append(lesson)
+    return out
+
+
+def titles(node_ids: Iterable[int]) -> list[str]:
+    """Modules and lessons by name, in course order; a lesson with its module's name in front,
+    since "Set A" alone says little."""
+    rows = []
+    for kind, order, title, parent_order, parent_title, pk in ContentNode.objects.filter(
+        pk__in=list(node_ids)
+    ).values_list("kind", "order", "title", "parent__order", "parent__title", "pk"):
+        if kind == ContentNode.Kind.TOPIC:
+            rows.append(((parent_order or 0, 1, order, pk), f"{parent_title} › {title}"))
+        else:
+            rows.append(((order, 0, 0, pk), title))
+    return [title for _, title in sorted(rows)]
+
+
+def check_lessons(version: CourseVersion, lesson_ids: Iterable[int]) -> list[int]:
+    """These ids, if each is a lesson of this version; a refusal otherwise."""
+    wanted = set(lesson_ids)
+    known = set(
+        ContentNode.objects.filter(
+            course_version=version, kind=ContentNode.Kind.TOPIC, pk__in=wanted
+        ).values_list("pk", flat=True)
+    )
+    if wanted - known:
+        raise EnrollmentError("One of the chosen lessons isn’t part of this course.")
+    return sorted(wanted)
 
 
 def excluded_ids(version: CourseVersion, enabled: Iterable[int] | None) -> list[int]:
@@ -59,15 +98,23 @@ def excluded_of(enrollment: Enrollment) -> set[int]:
     )
 
 
-def write_choice(enrollment: Enrollment, off: Iterable[int], by=None) -> None:
-    """Make the modules off for this enrollment exactly `off` (modules of its version): as the
+def write_choice(
+    enrollment: Enrollment, off: Iterable[int], by=None, *, lessons: bool = False
+) -> None:
+    """Make the modules off for this enrollment exactly `off` (modules of its version), and with
+    `lessons` the lessons off too (`off` then names both; without, lessons stay as set): as the
     intern's own settings, only where that differs from their group's (so the rest keeps
     following the group), then store the result. The caller holds the enrollment's lock."""
     from . import rules
 
     wanted_off = set(off)
-    modules = modules_of(enrollment.version)
-    root_of = rules.roots([m.pk for m in modules])
+    kinds = rules.SWITCHABLE if lessons else (ContentNode.Kind.SEGMENT,)
+    nodes = list(
+        ContentNode.objects.filter(
+            course_version_id=enrollment.version_id, kind__in=kinds
+        ).values_list("pk", flat=True)
+    )
+    root_of = rules.roots(nodes)
     group_off = set()
     if enrollment.program_id is not None:
         group_off = set(
@@ -78,9 +125,9 @@ def write_choice(enrollment: Enrollment, off: Iterable[int], by=None) -> None:
             ).values_list("module_id", flat=True)
         )
     own = {}
-    for m in modules:
-        root = root_of[m.pk]
-        on = m.pk not in wanted_off
+    for pk in nodes:
+        root = root_of[pk]
+        on = pk not in wanted_off
         if on == (root in group_off):  # differs from the group
             own[root] = on
     write_overrides(enrollment, own, set(root_of.values()), by)
@@ -128,7 +175,7 @@ def open_ticket_blockers(enrollment: Enrollment, newly_off: set[int]) -> list[st
     )
     if live.exists():
         return [
-            "They have a practice ticket in progress in a module you are switching off. "
+            "They have a practice ticket in progress in something you are switching off. "
             "Let them finish it or close it first."
         ]
     return []
@@ -137,7 +184,7 @@ def open_ticket_blockers(enrollment: Enrollment, newly_off: set[int]) -> list[st
 @transaction.atomic
 def set_modules(enrollment: Enrollment, enabled: Iterable[int], by=None) -> Change:
     """Set exactly which modules the learner gets (the ticked ones), as their own settings where
-    that differs from their group's."""
+    that differs from their group's. Which lessons they get in them stays as it is."""
     from . import locks
 
     locks.course(enrollment.course_id)
@@ -148,7 +195,7 @@ def set_modules(enrollment: Enrollment, enabled: Iterable[int], by=None) -> Chan
     if row.state != Enrollment.State.ACTIVE:
         raise Conflict("They are withdrawn from this course; re-enroll them first.")
     after = excluded_ids(row.version, list(enabled))
-    before = excluded_of(row)
+    before = excluded_of(row) & {m.pk for m in modules_of(row.version)}
     problems = open_ticket_blockers(row, set(after) - before)
     if problems:
         raise Conflict(problems[0])

@@ -138,8 +138,9 @@ def load(enrollments: list) -> Batch:
     """One query per kind of row for every learner in `enrollments` (active enrollments with
     `user`, `course`, `program` and `version` loaded)."""
     from apps.bot_sim.models import SimSession
-    from apps.catalog.models import Activity
+    from apps.catalog.models import Activity, ContentNode
     from apps.certification.models import Certificate
+    from apps.enrollment import access as enrollment_access
     from apps.enrollment.models import ModuleExclusion
     from apps.live.models import SessionExclusion
     from apps.manual_sim.models import QuizReview, SimCase, SimSubmission
@@ -328,12 +329,20 @@ def load(enrollments: list) -> Batch:
     group(
         "exclusions",
         ModuleExclusion.objects.filter(enrollment_id__in=list(by_pk)).values_list(
-            "enrollment__user_id", "enrollment__version_id", "node_id"
+            "enrollment__user_id", "enrollment__version_id", "node_id", "node__kind"
         ),
         key=lambda r: (r[0], r[1]),
-        value=lambda r: r[2],
+        value=lambda r: (r[2], r[3]),
     )
-    b.rows["exclusions"] = {pair: frozenset(ids) for pair, ids in b.rows["exclusions"].items()}
+    b.rows["exclusions"] = enrollment_access.with_empty_modules(
+        {pair: {pk for pk, _ in rows} for pair, rows in b.rows["exclusions"].items()},
+        {
+            pk
+            for rows in b.rows["exclusions"].values()
+            for pk, kind in rows
+            if kind == ContentNode.Kind.TOPIC
+        },
+    )
     every("exclusions", frozenset)
 
     certificates: dict[tuple[int, int], Any] = {}

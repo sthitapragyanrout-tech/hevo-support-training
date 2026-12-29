@@ -90,6 +90,16 @@ def _name(user) -> str:
 # ----------------------------------------------------------------------- enrolling
 
 
+def _choice(
+    version: CourseVersion, modules: Iterable[int] | None, lessons_off: Iterable[int] | None
+) -> list[int] | None:
+    """What to switch off for a new enrollment (None: nothing was chosen, so the rules decide)."""
+    if modules is None and lessons_off is None:
+        return None
+    off = modules_.excluded_ids(version, modules)
+    return off + (modules_.check_lessons(version, lessons_off) if lessons_off is not None else [])
+
+
 @transaction.atomic
 def enroll(
     user,
@@ -98,6 +108,7 @@ def enroll(
     mentor=None,
     program: Program | None = None,
     modules: Iterable[int] | None = None,
+    lessons_off: Iterable[int] | None = None,
     by=None,
     source: str = Enrollment.Source.MANUAL,
     now=None,
@@ -109,13 +120,15 @@ def enroll(
     day they are enrolled, in the schedule's time zone).
 
     `modules` are the module ids to give them (None = every module). It sets a new or
-    re-activated enrollment; for someone already enrolled it is ignored (use `set_modules`)."""
+    re-activated enrollment; for someone already enrolled it is ignored (use `set_modules`).
+    `lessons_off` are the lessons, in those modules, they don't get (None = as their group has
+    it)."""
     if not user.is_active:
         raise EnrollmentError(f"{_name(user)}’s account is deactivated.")
     now = now or timezone.now()
     version = enrollable_version(course)
     _check_mentor(user, mentor)
-    off = modules_.excluded_ids(version, modules) if modules is not None else None
+    choice = _choice(version, modules, lessons_off)
     from apps.progress import weeks
 
     first_day = starts_on or weeks.local_date(now)
@@ -137,8 +150,8 @@ def enroll(
                     enrolled_by=by,
                     starts_on=first_day,
                 )
-                if off is not None:
-                    modules_.write_choice(row, off, by)
+                if choice is not None:
+                    modules_.write_choice(row, choice, by, lessons=lessons_off is not None)
                 else:
                     rules.refresh([row])
             outcome = ENROLLED
@@ -161,8 +174,8 @@ def enroll(
         # Start from what was asked for now: the old own settings go, unless kept below.
         ModuleOverride.objects.filter(enrollment=row).delete()
         weeks.freeze([row])
-        if off is not None:
-            modules_.write_choice(row, off, by)
+        if choice is not None:
+            modules_.write_choice(row, choice, by, lessons=lessons_off is not None)
         else:
             rules.refresh([row])
         outcome = REACTIVATED
@@ -401,6 +414,7 @@ def bulk(
     program: Program | None = None,
     default_mentor=None,
     modules: Iterable[int] | None = None,
+    lessons_off: Iterable[int] | None = None,
     by=None,
     apply: bool = False,
     now=None,
@@ -414,15 +428,16 @@ def bulk(
     in this run, so it only makes sense for a single course."""
     if (course is None) == (program is None):
         raise EnrollmentError("Choose a course or a group to enroll them on.")
-    if modules is not None:
-        modules = list(modules)
+    if modules is not None or lessons_off is not None:
+        modules = list(modules) if modules is not None else None
+        lessons_off = list(lessons_off) if lessons_off is not None else None
         if program is not None:
             raise EnrollmentError(
                 "Choosing modules works for one course at a time. Enroll the group with "
                 "every module, then trim individual learners."
             )
         try:  # a bad choice stops the whole run, before anyone is touched
-            modules_.excluded_ids(enrollable_version(course), modules)  # type: ignore[arg-type]
+            _choice(enrollable_version(course), modules, lessons_off)  # type: ignore[arg-type]
         except Conflict:
             pass  # no published version: every row will say so itself
     targets = [course] if course is not None else program_courses(program)  # type: ignore[arg-type]
@@ -441,7 +456,7 @@ def bulk(
     for row in rows:
         _judge(row, by_email, learner_ids, seen, targets, default_mentor, program)
         if apply and row.actionable:
-            _apply_row(row, targets, program, by, now, modules, starts_on)
+            _apply_row(row, targets, program, by, now, modules, starts_on, lessons_off)
     return rows
 
 
@@ -508,7 +523,9 @@ def _judge(row, by_email, learner_ids, seen, targets, default_mentor, program) -
         row.status, row.detail = "nothing_to_enroll", row.courses[0]["detail"]
 
 
-def _apply_row(row: Row, targets, program, by, now, modules=None, starts_on=None) -> None:
+def _apply_row(
+    row: Row, targets, program, by, now, modules=None, starts_on=None, lessons_off=None
+) -> None:
     try:
         with transaction.atomic():
             locks.courses(c.pk for c in targets)  # all of them first, in order
@@ -519,6 +536,7 @@ def _apply_row(row: Row, targets, program, by, now, modules=None, starts_on=None
                     mentor=row.mentor,
                     program=program,
                     modules=modules,
+                    lessons_off=lessons_off,
                     by=by,
                     source=Enrollment.Source.PROGRAM if program else Enrollment.Source.IMPORT,
                     now=now,

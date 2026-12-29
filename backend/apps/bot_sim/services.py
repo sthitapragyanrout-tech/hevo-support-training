@@ -220,7 +220,7 @@ def _check_module_under_lock(user, activity: Activity) -> None:
         raise NotFound("That activity isn’t available.")
     if rules.is_node_held(user, activity.content_node):
         raise Conflict(
-            "This module is no longer part of your group’s course. You can finish the "
+            "This is no longer part of your group’s course. You can finish the "
             "practice ticket you have open in it, but not start a new one."
         )
     weeks.freeze(rows)

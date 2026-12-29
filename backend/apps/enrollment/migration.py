@@ -24,11 +24,11 @@ lesson.
   the lesson complete, or a quiz failed with tries left) is no reason to take the tick away: it
   stays, `provisional`, as it was. One awaiting a mentor's rating stays awaiting.
 
-* **Modules** a trainer switched off for this learner stay off on the new version (followed
-  through lineage, so a renamed module is still the same module). A module with no ancestor is
-  **new**: on by default, and the trainer may switch it off in the same step. What the learner did
-  in a switched-off module is moved like anything else (history kept) but isn't listed or counted
-  in the preview, since it isn't part of their course.
+* **Modules and lessons** switched off for this learner stay off on the new version (followed
+  through lineage, so a renamed module is still the same module). One with no ancestor is
+  **new**: on unless their group has it off, and the trainer may switch it off in the same step.
+  What the learner did in anything switched off is moved like anything else (history kept) but
+  isn't listed or counted in the preview, since it isn't part of their course.
 
 Preview and apply are the same code. The preview runs it for real inside a transaction and rolls
 it back, so what is shown is what will happen. Applying is one transaction with the learner's
@@ -60,10 +60,10 @@ from apps.progress.models import (
     VideoWatch,
 )
 
-from . import locks
+from . import locks, rules
 from . import modules as modules_
 from .errors import Conflict, EnrollmentError
-from .models import Enrollment, VersionMove
+from .models import Enrollment, GroupModuleSetting, VersionMove
 
 # What kinds of work a learner can have on one activity, and the model that holds it.
 WORK_MODELS: dict[str, Any] = {
@@ -302,31 +302,35 @@ def _execute(
     )
     src_nodes = {n.pk: n for n in ContentNode.objects.filter(course_version=source)}
 
-    # Modules: off stays off (through lineage); a module with no ancestor is new, and on unless
-    # the trainer switched it off here.
+    # Modules and lessons: off stays off (through lineage); one with no ancestor is new, and on
+    # unless their group has it off or the trainer switched it off here.
     off_src = modules_.excluded_of(enrollment)
     tgt_modules = [n for n in tgt_nodes if n.kind == ContentNode.Kind.SEGMENT]
-    module_status: dict[int, str] = {}
-    for seg in tgt_modules:
-        ancestor = _ancestor(seg.pk, node_origin, src_node_ids)
-        module_status[seg.pk] = (
-            "new" if ancestor is None else "off" if ancestor in off_src else "on"
-        )
-    new_ids = {pk for pk, status in module_status.items() if status == "new"}
+    module_ids = {n.pk for n in tgt_modules}
+    part_status: dict[int, str] = {}
+    for part in tgt_nodes:
+        if part.kind not in rules.SWITCHABLE:
+            continue
+        ancestor = _ancestor(part.pk, node_origin, src_node_ids)
+        part_status[part.pk] = "new" if ancestor is None else "off" if ancestor in off_src else "on"
+    new_ids = {pk for pk, status in part_status.items() if status == "new"}
     if new_off - new_ids:
-        raise EnrollmentError("You can only switch off a module that is new in this version.")
-    off_target = {pk for pk, status in module_status.items() if status == "off"} | new_off
-    if tgt_modules and len(off_target) >= len(tgt_modules):
+        raise EnrollmentError(
+            "You can only switch off a module or lesson that is new in this version."
+        )
+    group_off = _off_for_group(enrollment, new_ids)
+    off_target = {pk for pk, status in part_status.items() if status == "off"} | new_off | group_off
+    if tgt_modules and module_ids <= off_target:
         raise Conflict(
             "Every module on the newest version is switched off for them (the ones they had "
             "were removed or are off). Give them a module first, then move them."
         )
 
     def hidden_in_target(node_id: int) -> bool:
-        return _module_of(node_id, tgt_by_id) in off_target
+        return _is_off(node_id, tgt_by_id, off_target)
 
     def hidden_in_source(node_id: int) -> bool:
-        return _module_of(node_id, src_nodes) in off_src
+        return _is_off(node_id, src_nodes, off_src)
 
     # Which old activity each new one continues (first one wins if lineage were ever ambiguous).
     taken: set[int] = set()
@@ -439,7 +443,7 @@ def _execute(
         if a.pk not in taken
     ]
 
-    # What the trainer is shown leaves out switched-off modules; the record below keeps it all.
+    # What the trainer is shown leaves out what is switched off; the record below keeps it all.
     hidden_activity_ids = {a.pk for a in src_acts.values() if hidden_in_source(a.content_node_id)}
     result = _describe(
         source,
@@ -454,20 +458,35 @@ def _execute(
         {
             "id": m.pk,
             "title": m.title,
-            "status": module_status[m.pk],  # on | off | new
+            "status": part_status[m.pk],  # on | off | new
             "enabled": m.pk not in off_target,
+            "group_off": m.pk in group_off,
+            # The lessons there is something to say about: new here, or off for them.
+            "lessons": [
+                {
+                    "id": n.pk,
+                    "title": n.title,
+                    "status": part_status[n.pk],
+                    "enabled": n.pk not in off_target,
+                    "group_off": n.pk in group_off,
+                }
+                for n in tgt_nodes
+                if n.kind == ContentNode.Kind.TOPIC
+                and n.parent_id == m.pk
+                and part_status[n.pk] != "on"
+            ],
         }
         for m in tgt_modules
     ]
-    result["counts"]["modules_new"] = len(new_ids)
-    result["counts"]["modules_new_off"] = len(new_off)
+    result["counts"]["modules_new"] = len(new_ids & module_ids)
+    result["counts"]["modules_new_off"] = len(new_off & module_ids)
     if record:
         from apps.progress import weeks
 
         weeks.freeze([enrollment])  # weeks already open for them stay open
         enrollment.version = target
         enrollment.save(update_fields=["version"])
-        modules_.write_choice(enrollment, off_target, by)
+        modules_.write_choice(enrollment, off_target, by, lessons=True)
         VersionMove.objects.create(
             enrollment=enrollment,
             from_version=source,
@@ -483,21 +502,39 @@ def _execute(
                 + [r["id"] for r in removed if r["has_work"]],
                 "reopened": [pk for pk, v in lesson_outcomes.items() if v == "reopened"],
                 "modules": {
-                    "off": sorted(off_target),
-                    "new": sorted(new_ids),
-                    "new_off": sorted(new_off),
+                    "off": sorted(off_target & module_ids),
+                    "new": sorted(new_ids & module_ids),
+                    "new_off": sorted(new_off & module_ids),
                 },
+                "lessons_off": sorted(off_target - module_ids),
             },
         )
     return result
 
 
-def _module_of(node_id: int, nodes: dict[int, ContentNode]) -> int | None:
-    """The module (`segment`) a node of one version sits in, walking up through `nodes`."""
+def _is_off(node_id: int, nodes: dict[int, ContentNode], off: set[int]) -> bool:
+    """Is this node of one version switched off, or inside something that is?"""
     node = nodes.get(node_id)
-    while node is not None and node.kind != ContentNode.Kind.SEGMENT:
+    while node is not None:
+        if node.pk in off:
+            return True
         node = nodes.get(node.parent_id) if node.parent_id is not None else None
-    return node.pk if node is not None else None
+    return False
+
+
+def _off_for_group(enrollment: Enrollment, node_ids: set[int]) -> set[int]:
+    """Of these modules and lessons, those the learner's group has switched off."""
+    if enrollment.program_id is None or not node_ids:
+        return set()
+    root_of = rules.roots(node_ids)
+    off = set(
+        GroupModuleSetting.objects.filter(
+            program_id=enrollment.program_id,
+            module_id__in=set(root_of.values()),
+            available=False,
+        ).values_list("module_id", flat=True)
+    )
+    return {pk for pk, root in root_of.items() if root in off}
 
 
 def _lesson_title(activity: Activity, nodes: dict[int, ContentNode]) -> str:

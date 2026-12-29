@@ -341,7 +341,7 @@ def plan_for(
     if disabled is None:
         from apps.enrollment import access
 
-        disabled = access.disabled_module_ids(enrollment.user, version)
+        disabled = access.disabled_node_ids(enrollment.user, version)
     if sessions is None:
         from apps.live import access as live
 

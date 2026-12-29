@@ -303,6 +303,23 @@
   font-size: var(--fs-13);
 }
 
+/* A module's lessons, folded under its row (the whole width of the module grid). */
+.lessonChoices {
+  grid-column: 1 / -1;
+  padding-left: var(--sp-5);
+  font-size: var(--fs-13);
+}
+
+.lessonChoices summary {
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.lessonChoices .moduleChoices,
+.lessonChoices ul {
+  margin-top: var(--sp-2);
+}
+
 /* A row of text fields and a button (adding a link or a recording). */
 .addRow {
   display: flex;

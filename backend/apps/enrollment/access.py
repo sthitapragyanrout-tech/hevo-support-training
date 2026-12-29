@@ -15,6 +15,9 @@ Drafts and in-review versions are never learner-visible. An unenrolled learner g
 
 from __future__ import annotations
 
+from collections import defaultdict
+from typing import Any
+
 from django.db.models import Q, QuerySet
 
 from apps.accounts.rbac import can
@@ -63,8 +66,42 @@ def module_id_of(node: ContentNode) -> int | None:
     return None
 
 
-def disabled_module_ids(user, version: CourseVersion) -> frozenset[int]:
-    """The modules of `version` switched off for `user` (one query).
+def lesson_id_of(node: ContentNode) -> int | None:
+    """The lesson (the `topic`) a lesson or one of its sections belongs to, else None."""
+    if node.kind == ContentNode.Kind.TOPIC:
+        return node.pk
+    if node.kind == ContentNode.Kind.SUBTOPIC:
+        return node.parent_id
+    return None
+
+
+def is_in(node: ContentNode, off: frozenset[int] | set[int]) -> bool:
+    """Is this node one of `off` (modules and lessons), or inside one of them?"""
+    return bool(off) and (module_id_of(node) in off or lesson_id_of(node) in off)
+
+
+def with_empty_modules(off: dict[Any, set[int]], lessons: set[int]) -> dict[Any, frozenset[int]]:
+    """Each set of switched-off nodes, plus every module left with no lesson at all because each
+    of its lessons is off: there is nothing in it for them, so it is off too. `lessons` are the
+    lessons among those nodes (one query, and none without any)."""
+    if not lessons:
+        return {key: frozenset(ids) for key, ids in off.items()}
+    lessons_of: dict[int, set[int]] = defaultdict(set)
+    for pk, parent_id in ContentNode.objects.filter(
+        kind=ContentNode.Kind.TOPIC,
+        parent__in=ContentNode.objects.filter(pk__in=lessons).values("parent"),
+    ).values_list("pk", "parent_id"):
+        if parent_id is not None:
+            lessons_of[parent_id].add(pk)
+    return {
+        key: frozenset(ids | {m for m, inside in lessons_of.items() if inside <= ids})
+        for key, ids in off.items()
+    }
+
+
+def disabled_node_ids(user, version: CourseVersion) -> frozenset[int]:
+    """The modules and lessons of `version` switched off for `user` (one query, or two when a
+    lesson is off). A module whose every lesson is off counts as off.
 
     Empty for anyone without an active enrollment on this version, so an author opening a
     published course without enrolling sees all of it. Deliberately **not** part of `can_use`:
@@ -77,21 +114,22 @@ def disabled_module_ids(user, version: CourseVersion) -> frozenset[int]:
     found = batch.preloaded("exclusions", (user.pk, version.pk))
     if found is not batch.MISSING:
         return found
-    return frozenset(
+    rows = list(
         ModuleExclusion.objects.filter(
             enrollment__user=user,
             enrollment__version=version,
             enrollment__state=Enrollment.State.ACTIVE,
-        ).values_list("node_id", flat=True)
+        ).values_list("node_id", "node__kind")
     )
+    lessons = {pk for pk, kind in rows if kind == ContentNode.Kind.TOPIC}
+    return with_empty_modules({None: {pk for pk, _ in rows}}, lessons)[None]
 
 
 def is_node_disabled(user, node: ContentNode) -> bool:
-    """Is this lesson/section/module inside a module switched off for `user`?"""
-    module_id = module_id_of(node)
-    if module_id is None:
+    """Is this lesson, section or module switched off for `user` (itself, or what it is in)?"""
+    if module_id_of(node) is None:
         return False
-    return module_id in disabled_module_ids(user, node.course_version)
+    return is_in(node, disabled_node_ids(user, node.course_version))
 
 
 def can_use(user, version: CourseVersion) -> bool:

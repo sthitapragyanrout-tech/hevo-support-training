@@ -31,15 +31,21 @@ def _tree_for(user, version) -> dict:
     """A version's nested tree as this person sees it."""
     from apps.progress import concealed, locks
 
-    # Modules a trainer switched off for this learner are not part of their course, and a
+    # Modules and lessons switched off for this learner are not part of their course, and a
     # quiz hidden from them isn't shown (with its lesson, if that holds nothing else). Read
     # under the course's quizzes' shared lock, so an admin hiding one can't land halfway.
     with locks.visibility_snapshot(version):
-        hidden = access.disabled_module_ids(user, version)
+        hidden = access.disabled_node_ids(user, version)
         later = concealed.for_learner(user, version)
+        # A module left with only hidden quizzes once its other lessons are off goes too.
+        emptied = (
+            concealed.whole_modules(version, later.lessons | hidden)
+            if hidden and later.lessons
+            else later.modules
+        )
         return build_course_tree(
             version,
-            hide_node_ids=hidden | later.lessons | later.modules,
+            hide_node_ids=hidden | later.lessons | emptied,
             hide_activity_ids=later.activities,
             locked_activity_ids=later.locked,
         )

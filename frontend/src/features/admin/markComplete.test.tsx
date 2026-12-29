@@ -143,7 +143,7 @@ describe('Mark lessons complete', () => {
     const blocked = await within(dialog).findByRole('list', {
       name: 'Can’t be marked: Warehousing',
     })
-    expect(blocked).toHaveTextContent('Ben Bell · this module is switched off for them')
+    expect(blocked).toHaveTextContent('Ben Bell · this lesson or its module is switched off for them')
     expect(within(dialog).getByRole('button', { name: 'Mark 1 lesson complete' })).toBeDisabled()
     expect(calls.some((c) => c.body?.confirm)).toBe(false)
   })

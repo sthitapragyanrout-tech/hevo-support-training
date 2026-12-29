@@ -528,7 +528,7 @@ describe('Learner detail', () => {
       'GET /api/v1/admin/results/learners/11/': { body: detail },
     })
     renderAt('/admin/results/learners/11')
-    const section = await screen.findByRole('region', { name: 'Switched-off modules' })
+    const section = await screen.findByRole('region', { name: 'Switched-off modules and lessons' })
     expect(section).toHaveTextContent('DBMS Assessment: Set A')
     expect(section).toHaveTextContent('doesn’t count towards this course’s progress or scores')
     const attempts = within(section).getByRole('list', {
@@ -543,7 +543,7 @@ describe('Learner detail', () => {
     mockApi([VIEW], { 'GET /api/v1/admin/results/learners/11/': { body: DETAIL } })
     renderAt('/admin/results/learners/11')
     await screen.findByRole('list', { name: 'Attempts at Sources quiz' })
-    expect(screen.queryByRole('region', { name: 'Switched-off modules' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Switched-off modules and lessons' })).not.toBeInTheDocument()
   })
 
   it('shows how often the learner left an exam-mode quiz when the API sends it', async () => {

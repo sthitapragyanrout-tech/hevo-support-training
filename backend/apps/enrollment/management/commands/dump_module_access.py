@@ -1,7 +1,8 @@
-"""Print every group module setting and every intern's own module setting as JSON.
+"""Print every group setting and every intern's own setting (modules and lessons) as JSON.
 
 Run before rolling back `enrollment 0005`: rolling back keeps everyone's modules as they are, but
-drops *why* (these settings). Keep the output to enter them again later."""
+drops *why* (these settings). `kind` says which are lessons. Keep the output to enter them again
+later."""
 
 import json
 
@@ -20,6 +21,7 @@ class Command(BaseCommand):
                     "group": s.program.name,
                     "group_id": s.program_id,
                     "module": s.module.title,
+                    "kind": s.module.kind,
                     "module_id": s.module_id,
                     "available": s.available,
                 }
@@ -31,6 +33,7 @@ class Command(BaseCommand):
                     "user": o.enrollment.user.email,
                     "course": o.enrollment.course.title,
                     "module": o.module.title,
+                    "kind": o.module.kind,
                     "module_id": o.module_id,
                     "available": o.available,
                 }

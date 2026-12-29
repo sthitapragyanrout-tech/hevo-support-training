@@ -683,8 +683,8 @@ describe('choosing modules', () => {
     ).toBeInTheDocument()
     const puts = calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/31/modules/'))
     expect(puts.map((c) => c.body)).toEqual([
-      { overrides: { 102: 'on', 103: 'on' } },
-      { overrides: { 102: 'on', 103: 'on' }, impact_token: 'tok' },
+      { overrides: { 102: 'on', 103: 'on' }, lesson_overrides: {} },
+      { overrides: { 102: 'on', 103: 'on' }, lesson_overrides: {}, impact_token: 'tok' },
     ])
   })
 

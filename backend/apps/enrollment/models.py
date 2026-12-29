@@ -128,13 +128,14 @@ class Enrollment(models.Model):
 
 
 class ModuleExclusion(models.Model):
-    """One module (a `segment` of the pinned version) that is **off** for one enrollment right
-    now: the result of the rules (`rules.py`: the intern's own override, else their group's
-    setting, else on), kept up to date by `rules.refresh` whenever a rule, a group or a version
-    changes. Never written by hand.
+    """One module or lesson (a `segment` or `topic` of the pinned version) that is **off** for
+    one enrollment right now: the result of the rules (`rules.py`: the intern's own
+    override, else their group's setting, else on), kept up to date by `rules.refresh` whenever a
+    rule, a group or a version changes. Never written by hand.
 
     Kept as rows so the reports can filter in SQL, and so rolling back to before the rules
-    leaves every intern with exactly the modules they have now.
+    leaves every intern with exactly the modules they have now. (The names say "module"; a lesson
+    is kept in the same three tables, by the same rules.)
     """
 
     enrollment = models.ForeignKey(
@@ -152,9 +153,9 @@ class ModuleExclusion(models.Model):
 
 
 class GroupModuleSetting(models.Model):
-    """A module switched on or off for everyone in a group (a `Program`) on a course.
+    """A module or lesson switched on or off for everyone in a group (a `Program`) on a course.
 
-    Keyed by the module's first copy (`ContentNode.origin` followed back), so it holds across
+    Keyed by its first copy (`ContentNode.origin` followed back), so it holds across
     course versions. No row: on. An intern's own `ModuleOverride` wins over it."""
 
     program = models.ForeignKey(Program, on_delete=models.PROTECT, related_name="module_settings")
@@ -175,9 +176,10 @@ class GroupModuleSetting(models.Model):
 
 
 class ModuleOverride(models.Model):
-    """One intern's own setting for a module ("always on" or "always off"), whatever their group
-    says. Keyed by the module's first copy. No row: they follow their group. A change to the
-    group's setting never touches it; deleting it ("reset") puts them back on the group's."""
+    """One intern's own setting for a module or lesson ("always on" or "always off"),
+    whatever their group says. Keyed by its first copy. No row: they follow their
+    group. A change to the group's setting never touches it; deleting it ("reset") puts them back
+    on the group's."""
 
     enrollment = models.ForeignKey(
         Enrollment, on_delete=models.CASCADE, related_name="module_overrides"

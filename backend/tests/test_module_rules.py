@@ -423,6 +423,4 @@ class TestSafety:
             (world["mods"][1].pk, False)
         ]
         assert rules.drifted([row]) == []  # the rules give exactly what they had
-        assert access.disabled_module_ids(world["learner"], world["version"]) == {
-            world["mods"][1].pk
-        }
+        assert access.disabled_node_ids(world["learner"], world["version"]) == {world["mods"][1].pk}

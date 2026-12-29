@@ -107,7 +107,7 @@ def for_learner(user, version: CourseVersion, now=None) -> Hidden:
         activities=whole,
         lessons=lessons,
         modules=batch.shared(
-            "whole_modules", (version.pk, lessons), lambda: _whole_modules(version, lessons)
+            "whole_modules", (version.pk, lessons), lambda: whole_modules(version, lessons)
         ),
         locked=frozenset(locked),
     )
@@ -158,7 +158,7 @@ def _whole_lessons(version: CourseVersion, hidden: frozenset[int]) -> frozenset[
     return frozenset(lesson for lesson, items in in_lessons.items() if items <= hidden)
 
 
-def _whole_modules(version: CourseVersion, hidden_lessons: frozenset[int]) -> frozenset[int]:
+def whole_modules(version: CourseVersion, hidden_lessons: frozenset[int]) -> frozenset[int]:
     """Modules with at least one lesson, every one of which is hidden, and no activity of their
     own: a module that was empty to begin with, or has anything else in it, stays."""
     if not hidden_lessons:

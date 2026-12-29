@@ -688,8 +688,8 @@ Details in [enrollment.md](enrollment.md).
   preview (`enrollment.migration`): activities and lessons are matched by `origin` lineage set in
   `clone_version`, unchanged results are re-pointed (not copied), changed ones stay as history unless
   carried by choice, and nothing is deleted. Preview and apply are the same code (the preview is rolled back).
-* **Modules per learner.** An enrollment may switch some modules (`segment`s) off
-  (`ModuleExclusion`). `access.disabled_module_ids` is read where the access rule is: the learner's
+* **Modules per learner.** An enrollment may switch some modules and lessons off
+  (`ModuleExclusion`). `access.disabled_node_ids` is read where the access rule is: the learner's
   tree, `progress._activity`/`_lesson`, media, the learning order (`_lessons_in_order`) and
   `course_progress`; the version move carries the choice through `origin` lineage.
 * **Seams kept.** `accounts` never imports enrollment; mentors are still written only through

@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 
 import { Dialog } from '../../components/Dialog'
 import { PageState } from '../../components/PageState'
-import { adminApi, type EnrollmentModules, type EnrollmentRow } from './adminApi'
+import { adminApi, type EnrollmentPart, type EnrollmentRow } from './adminApi'
 import { useImpact, workText } from './impact'
+import { LessonChoices } from './LessonChoices'
 import { useQuery } from './useQuery'
 import styles from './people.module.css'
 import page from './enrollment.module.css'
@@ -22,21 +23,31 @@ const STATE_TEXT = {
   held: 'On until their ticket ends',
 } as const
 
-/** Which modules of the course this learner gets: each follows their group, or is always on or
+/** Which modules and lessons of the course this learner gets: each follows their group, or is always on or
  * always off for them. Shows what changes before saving. */
 export function ModulesDialog({ row, onClose, onDone }: Props) {
   const loaded = useQuery(() => adminApi.enrollmentModules(row.id), `modules:${row.id}`)
   const [picked, setPicked] = useState<Record<number, Choice>>({})
   const modules = loaded.data?.modules ?? []
-  const choiceOf = (m: EnrollmentModules['modules'][number]): Choice =>
-    picked[m.id] ?? (m.own ? m.own : 'group')
-  const overrides: Record<number, 'on' | 'off'> = {}
-  for (const m of modules) {
-    const c = choiceOf(m)
-    if (c !== 'group') overrides[m.id] = c
+  const lessons = modules.flatMap((m) => m.lessons ?? [])
+  const choiceOf = (m: EnrollmentPart): Choice => picked[m.id] ?? (m.own ? m.own : 'group')
+  const own = (parts: EnrollmentPart[]) => {
+    const out: Record<number, 'on' | 'off'> = {}
+    for (const p of parts) {
+      const c = choiceOf(p)
+      if (c !== 'group') out[p.id] = c
+    }
+    return out
   }
-  const unchanged = modules.every((m) => choiceOf(m) === (m.own ?? 'group'))
-  const impact = useImpact((token) => adminApi.setOwnModules(row.id, overrides, token))
+  const isOff = (p: EnrollmentPart) => {
+    const c = choiceOf(p)
+    return (c === 'group' ? (p.group_says ?? 'on') : c) === 'off'
+  }
+  const unchanged = [...modules, ...lessons].every((m) => choiceOf(m) === (m.own ?? 'group'))
+  const impact = useImpact((token) =>
+    adminApi.setOwnModules(row.id, own(modules), own(lessons), token),
+  )
+  const choose = (id: number) => (c: Choice) => setPicked((p) => ({ ...p, [id]: c }))
 
   async function confirm() {
     if (await impact.confirm())
@@ -89,7 +100,7 @@ export function ModulesDialog({ row, onClose, onDone }: Props) {
           {impact.preview.work_lost && (
             <p className={page.note}>
               Done in what they lose: {workText(impact.preview.work_lost)}. It is kept and comes
-              back if they get the module again.
+              back if they get it again.
             </p>
           )}
         </div>
@@ -102,17 +113,28 @@ export function ModulesDialog({ row, onClose, onDone }: Props) {
                 , in <strong>{loaded.data.group}</strong>
               </>
             ) : null}
-            . A module follows the group unless you set it for them. A module that is off is hidden
-            and they can’t open it; what they did in it is kept.
+            . A module or lesson follows the group unless you set it for them. One that is off is
+            hidden and they can’t open it; what they did in it is kept.
           </p>
           <div className={page.moduleChoices} role="group" aria-label="Modules">
             {modules.map((m) => (
-              <ModuleRow
-                key={m.id}
-                module={m}
-                choice={choiceOf(m)}
-                onChange={(c) => setPicked((p) => ({ ...p, [m.id]: c }))}
-              />
+              <Fragment key={m.id}>
+                <PartRow part={m} choice={choiceOf(m)} onChange={choose(m.id)} />
+                <LessonChoices
+                  module={m.title}
+                  total={m.lessons?.length ?? 0}
+                  off={(m.lessons ?? []).filter(isOff).length}
+                >
+                  {isOff(m) && (
+                    <p className={page.note}>The module is off, so none of these are shown.</p>
+                  )}
+                  <div className={page.moduleChoices}>
+                    {(m.lessons ?? []).map((l) => (
+                      <PartRow key={l.id} part={l} choice={choiceOf(l)} onChange={choose(l.id)} />
+                    ))}
+                  </div>
+                </LessonChoices>
+              </Fragment>
             ))}
           </div>
         </div>
@@ -126,12 +148,13 @@ export function ModulesDialog({ row, onClose, onDone }: Props) {
   )
 }
 
-function ModuleRow({
-  module: m,
+/** A module or a lesson: what the group says, and this learner's own setting. */
+function PartRow({
+  part: m,
   choice,
   onChange,
 }: {
-  module: EnrollmentModules['modules'][number]
+  part: EnrollmentPart
   choice: Choice
   onChange: (c: Choice) => void
 }) {

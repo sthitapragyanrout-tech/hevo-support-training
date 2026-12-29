@@ -339,4 +339,42 @@ describe('Modules by group', () => {
     const tokens = calls.filter((c) => c.method === 'PUT').map((c) => (c.body as Record<string, unknown>).impact_token)
     expect(tokens).toEqual([undefined, 'one', 'two'])
   })
+
+  it('switches one lesson off for the group, and names it afterwards', async () => {
+    const grid = {
+      modules: [
+        { id: 11, title: 'Basics', lessons: [{ id: 21, title: 'Intro' }] },
+        {
+          id: 12,
+          title: 'Assessment',
+          lessons: [
+            { id: 22, title: 'Set A' },
+            { id: 23, title: 'Set B' },
+          ],
+        },
+      ],
+      groups: [
+        { id: 5, name: 'L1', linked: true, off_module_ids: [], off_lesson_ids: [22], people: 2 },
+      ],
+    }
+    const calls = mockApi([PUBLISH, ENROLL], {
+      'GET /api/v1/admin/courses/1/': { body: DETAIL },
+      'GET /api/v1/admin/courses/1/groups/modules/': { body: grid },
+      'PUT /api/v1/admin/courses/1/groups/5/modules/': { body: { preview: preview('one') } },
+    })
+    renderAt('/admin/courses/1')
+    const region = await screen.findByRole('region', { name: 'Modules by group' })
+    expect(region).toHaveTextContent('Without Assessment › Set A.')
+    fireEvent.click(within(region).getByRole('button', { name: 'Change…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Modules for L1' })
+    expect(within(dialog).getByLabelText('Set A')).not.toBeChecked()
+    expect(within(dialog).getByRole('button', { name: 'Review changes' })).toBeDisabled()
+    fireEvent.click(within(dialog).getByLabelText('Set B'))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Review changes' }))
+    await within(dialog).findByRole('button', { name: 'Confirm' })
+    expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({
+      off_module_ids: [],
+      off_lesson_ids: [22, 23],
+    })
+  })
 })

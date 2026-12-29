@@ -183,7 +183,7 @@ def _activity(activity_id: int, user) -> Activity:
         raise NotFound("That activity doesn’t exist.") from exc
     if not access.can_use(user, activity.content_node.course_version):
         raise NotFound("That activity isn’t available.")
-    # A module switched off for this learner is refused exactly like one they aren't on.
+    # A module or lesson switched off for this learner is refused like a course they aren't on.
     if access.is_node_disabled(user, activity.content_node):
         raise NotFound("That activity isn’t available.")
     # A quiz hidden until it opens is refused as if it didn't exist (see `concealed`).
@@ -239,20 +239,21 @@ def _lesson_of(activity: Activity) -> ContentNode | None:
 
 
 def _lessons_in_order(
-    version: CourseVersion, disabled_modules: frozenset[int] = frozenset()
+    version: CourseVersion, off: frozenset[int] = frozenset()
 ) -> list[sequencing.LessonRef]:
-    """The course's lessons, modules in order and lessons within them. Lessons in a module
-    switched off for this learner are left out, so the order never waits on one they can't open."""
+    """The course's lessons, modules in order and lessons within them. Lessons
+    switched off for this learner (or in a module that is) are left out, so the order never waits
+    on one they can't open."""
     from . import batch
 
     def load() -> list[sequencing.LessonRef]:
         nodes = ContentNode.objects.filter(course_version=version, kind=ContentNode.Kind.TOPIC)
-        if disabled_modules:
-            nodes = nodes.exclude(parent_id__in=disabled_modules)
+        if off:
+            nodes = nodes.exclude(Q(parent_id__in=off) | Q(pk__in=off))
         nodes = nodes.order_by("parent__order", "parent_id", "order", "id")
         return [sequencing.LessonRef(n.id, n.title, n.is_required) for n in nodes]
 
-    return list(batch.shared("lessons_in_order", (version.pk, frozenset(disabled_modules)), load))
+    return list(batch.shared("lessons_in_order", (version.pk, frozenset(off)), load))
 
 
 def _assert_lesson_open(user, lesson: ContentNode | None) -> None:
@@ -269,7 +270,7 @@ def lock_of(user, lesson: ContentNode | None) -> LessonLocked | None:
     if lesson is None:
         return None
     version = lesson.course_version
-    disabled = access.disabled_module_ids(user, version)
+    disabled = access.disabled_node_ids(user, version)
     # A weekly schedule: is the lesson's week open for them yet? (Any course, in order or not.)
     waiting = weeks.waiting_lessons(version, weeks.for_learner(user, version, disabled=disabled))
     if version.learning_order != sequencing.SEQUENTIAL and lesson.pk not in waiting:
@@ -1085,7 +1086,7 @@ def course_progress(user, version_id: int) -> dict:
     if not enrolled and not access.can_use(user, version):
         raise NotFound("That course isn’t available.")
     with locks_.visibility_snapshot(version):
-        disabled = access.disabled_module_ids(user, version)
+        disabled = access.disabled_node_ids(user, version)
         hidden_lessons, hidden_activities = _hidden_in(version, disabled)
         # Quizzes hidden until they open (and lessons holding only those) aren't shown either, but
         # unlike switched-off modules they still count: the order below keeps them.
@@ -1358,7 +1359,7 @@ def _session_links(
         ).exists(),
     ):
         with batch.fallback("session_links_held"):
-            held = rules.held_module_ids(user, version)
+            held = rules.held_node_ids(user, version)
     runs = {r[0]: (r[2], r[4]) for r in rows}  # activity: (attempt started, unlocked until)
     out: dict[int, dict[str, Any]] = {}
     for x in sessions:
@@ -1385,7 +1386,7 @@ def _session_links(
                 "state": "open",
             }
             gate = availability.get(lesson_id)
-            if module_id in held:
+            if module_id in held or lesson_id in held:
                 item["state"] = "read_only"
             elif gate is not None and gate.locked and lesson_id not in done:
                 item["state"] = "locked"
@@ -1469,8 +1470,8 @@ def _progress_rows(user, version: CourseVersion, *, fresh: bool = False) -> list
 
 
 def _hidden_in(version: CourseVersion, disabled: frozenset[int]) -> tuple[set[int], set[int]]:
-    """(lesson ids, activity ids) inside the modules switched off for this learner. Nothing to
-    look up (no queries) for the usual learner with every module on."""
+    """(lesson ids, activity ids) inside the modules and lessons switched off for this learner.
+    Nothing to look up (no queries) for the usual learner with everything on."""
     if not disabled:
         return set(), set()
     from . import batch
@@ -1484,7 +1485,9 @@ def _hidden_in(version: CourseVersion, disabled: frozenset[int]) -> tuple[set[in
 def _hidden_in_now(version: CourseVersion, disabled: frozenset[int]) -> tuple[set[int], set[int]]:
     lessons = set(
         ContentNode.objects.filter(
-            course_version=version, kind=ContentNode.Kind.TOPIC, parent_id__in=disabled
+            Q(parent_id__in=disabled) | Q(pk__in=disabled),
+            course_version=version,
+            kind=ContentNode.Kind.TOPIC,
         ).values_list("id", flat=True)
     )
     activities = set(

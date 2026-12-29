@@ -116,9 +116,14 @@ def learners_queryset(search: str = "", course_id: int | None = None, ordering: 
         lessons_completed=Count(
             "lesson_completions",
             filter=Q(lesson_completions__provisional=False)
-            # A lesson in a module switched off for them is not part of their course.
+            # A lesson switched off for them, or in a module that is, isn't part of their course.
             & ~Q(
                 lesson_completions__node__parent__in=ModuleExclusion.objects.filter(
+                    enrollment__user=OuterRef("pk")
+                ).values("node")
+            )
+            & ~Q(
+                lesson_completions__node__in=ModuleExclusion.objects.filter(
                     enrollment__user=OuterRef("pk")
                 ).values("node")
             )
@@ -387,12 +392,12 @@ def learner_detail(user, *, include_integrity: bool = False) -> dict[str, Any]:
     lab_results = debug_lab.results_for(user)
     courses = []
     for version in versions.order_by("course_id", "-version"):
-        # Modules a trainer switched off for this learner are not part of their course: they
+        # Modules and lessons switched off for this learner are not part of their course: they
         # don't count towards the totals and aren't listed (what they did there is kept).
-        off = access.disabled_module_ids(user, version)
+        off = access.disabled_node_ids(user, version)
         lessons = ContentNode.objects.filter(course_version=version, kind=ContentNode.Kind.TOPIC)
         if off:
-            lessons = lessons.exclude(parent_id__in=off)
+            lessons = lessons.exclude(Q(parent_id__in=off) | Q(pk__in=off))
         lessons_total = lessons.count()
         lessons_done = lessons.filter(pk__in=done_lessons).count()
         activities = []
@@ -411,10 +416,10 @@ def learner_detail(user, *, include_integrity: bool = False) -> dict[str, Any]:
         ):
             if not is_completable(activity.activity_type, activity.config):
                 continue
-            switched_off = bool(off) and access.module_id_of(activity.content_node) in off
+            switched_off = access.is_in(activity.content_node, off)
             row = progress_by_activity.get(activity.id)
-            # A switched-off module's work is kept, and shown apart (it no longer counts) so an
-            # admin can still see it, for example a first assessment set before the other one.
+            # Work in a switched-off module or lesson is kept, and shown apart (it no longer counts)
+            # so an admin can still see it, for example a first assessment set before the other one.
             if switched_off and row is None and activity.id not in waiting_marks:
                 continue
             scored = activity.activity_type in SCORED_TYPES
@@ -618,15 +623,16 @@ def _copy_learner_rows(activity: Activity, is_held: bool) -> list[dict[str, Any]
         marked[uid].append({"number": number, "review_id": pk})
     if is_held:
         # A scheduled quiz's page is where an admin runs the exam, so it lists everyone who can
-        # take it (enrolled on this version with its module on), not only those who started.
-        module_id = access.module_id_of(activity.content_node)
+        # take it (enrolled on this version with its module and lesson on), not only those who
+        # started.
+        node = activity.content_node
+        within = {i for i in (access.module_id_of(node), access.lesson_id_of(node)) if i}
         enrolled = Enrollment.objects.filter(
             version=activity.content_node.course_version, state=Enrollment.State.ACTIVE
         ).select_related("user")
-        if module_id is not None:
-            enrolled = enrolled.exclude(
-                pk__in=ModuleExclusion.objects.filter(node_id=module_id).values("enrollment_id")
-            )
+        enrolled = enrolled.exclude(
+            pk__in=ModuleExclusion.objects.filter(node_id__in=within).values("enrollment_id")
+        )
         for e in enrolled:
             users.setdefault(e.user_id, e.user)
     version = activity.content_node.course_version.version
