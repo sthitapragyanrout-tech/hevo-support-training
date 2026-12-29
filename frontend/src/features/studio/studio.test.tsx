@@ -718,6 +718,13 @@ describe('Quiz editor', () => {
     expect(patches(calls)[0]).toEqual({ config: expect.objectContaining({ exam_mode: true }) })
   })
 
+  it('turns part marks on, saved in the quiz settings', async () => {
+    const calls = await open()
+    fireEvent.click(await screen.findByLabelText(/Part marks/))
+    await waitFor(() => expect(patches(calls)).toHaveLength(1))
+    expect(patches(calls)[0]).toEqual({ config: expect.objectContaining({ part_marks: true }) })
+  })
+
   it('saves a schedule: opening time as a full date-time, and a time limit', async () => {
     const calls = await open()
     fireEvent.change(await screen.findByLabelText('Opens at'), {

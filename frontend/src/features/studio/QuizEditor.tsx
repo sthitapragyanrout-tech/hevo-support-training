@@ -46,6 +46,7 @@ export function QuizEditor({ activity, disabled, save }: EditorProps) {
 
   const threshold = typeof config.pass_threshold === 'number' ? config.pass_threshold : 0.7
   const hasWritten = questions.some(isWritten)
+  const partMarks = config.part_marks === true
 
   // Edits build on the latest working copy, so two quick edits both survive.
   const write = useConfigWriter(config, (next) => save({ config: next }))
@@ -97,8 +98,10 @@ export function QuizEditor({ activity, disabled, save }: EditorProps) {
             disabled={disabled}
             onSave={savePassMark}
             hint={
-              hasWritten
-                ? 'Share of the points to earn. A choice question is worth 1, a written one its marks.'
+              hasWritten || partMarks
+                ? `Share of the points to earn. A choice question is worth 1${
+                    partMarks ? ' (a multiple-answer one, 1 per correct option)' : ''
+                  }${hasWritten ? ', a written one its marks' : ''}.`
                 : 'Share of questions to get right.'
             }
           />
@@ -123,6 +126,16 @@ export function QuizEditor({ activity, disabled, save }: EditorProps) {
         />
         Exam mode: turn off copy and paste, and record how often the learner leaves the quiz
         (visible to admins only)
+      </label>
+      <label className={styles.check}>
+        <input
+          type="checkbox"
+          checked={partMarks}
+          disabled={disabled}
+          onChange={(e) => run(write((cfg) => ({ ...cfg, part_marks: e.target.checked })))}
+        />
+        Part marks: a multiple-answer question is worth 1 mark per correct option. Each correct
+        option picked earns 1 mark; picking any wrong option scores 0 for that question
       </label>
       <ScheduleSettings
         activityId={activity.id}

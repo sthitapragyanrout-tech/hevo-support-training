@@ -80,7 +80,7 @@ def submit(
     answers: list[Any],
     auto_earned: int,
     auto_possible: int,
-    choice_results: list[bool | None],
+    choice_results: list[bool | dict[str, Any] | None],
     now,
     integrity: dict | None = None,
 ) -> QuizReview:
@@ -246,7 +246,7 @@ def rate(rater, review_id: int, marks, comments=None, overall=None, *, now=None)
             written_total += top
             details.append({"marks": given[index], "max": top, "comment": notes.get(index, "")})
         else:
-            details.append(bool(review.choice_results[index]))
+            details.append(quiz.stored_choice(review.choice_results[index]))
     earned = quiz.points(review.auto_earned + sum(given.values()))
     possible = review.auto_possible + written_total
     needed = quiz.required_points(possible, quiz.pass_threshold(config))

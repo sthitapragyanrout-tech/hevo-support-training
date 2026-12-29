@@ -817,10 +817,12 @@ export interface QuizReviewQuestion {
   index: number
   kind: 'choice' | 'written'
   text: string
-  /** Choice questions: the options, what the learner picked, and whether it was right. */
+  /** Choice questions: the options, what the learner picked, and whether it was right. With part
+   * marks, a multiple-answer question also carries `marks` earned out of `max`. */
   choices?: string[]
   picked?: number[]
   correct?: boolean | null
+  max?: number
   /** Written questions: what it is worth, what the learner wrote, what to look for, and the
    * marks given so far. */
   max_marks?: number

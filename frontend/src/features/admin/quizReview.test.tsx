@@ -180,6 +180,19 @@ describe('marking the written answers', () => {
     expect(screen.getByText(/In the shared pool: any mentor may take it\./)).toBeInTheDocument()
   })
 
+  it('shows the marks a multiple-answer question earned when the quiz gives part marks', async () => {
+    const base = thread()
+    const questions = base.questions.map((q) =>
+      q.index === 1 ? { ...q, picked: [0], correct: false, marks: 1, max: 2 } : q,
+    )
+    setup({ questions, auto: { earned: 2, possible: 3 }, points_possible: 7 })
+    renderAt('/admin/ratings/quiz/9')
+    expect(
+      await screen.findByText('Partly correct: 1 of 2 marks (scored automatically).'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Correct (scored automatically).')).toBeInTheDocument()
+  })
+
   it('gives a mark box and comment per written question, and only those', async () => {
     setup()
     renderAt('/admin/ratings/quiz/9')
