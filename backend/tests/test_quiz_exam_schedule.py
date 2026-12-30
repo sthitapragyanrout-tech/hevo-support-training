@@ -143,9 +143,7 @@ class TestRefusals:
     def test_a_quiz_without_a_schedule_in_the_course_cant_get_one(self, make_role_user):
         plain = build(make_role_user, config(), title="Plain")
         response = put(plain["root"], plain, times(limit=30))
-        assert (
-            response.status_code == 400 and "in exam mode" in response.json()["detail"]
-        )
+        assert response.status_code == 400 and "in exam mode" in response.json()["detail"]
         assert clear(plain["root"], plain).status_code == 400
         assert not QuizSchedule.objects.exists()
 
